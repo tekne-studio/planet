@@ -1419,12 +1419,15 @@ impl Client {
             .filter(move |(giver, _)| holder.is_none_or(|holder| holder == *giver))
     }
 
-    /// What is offered to act on: while the controls are lent, the holder's
-    /// offers alone, so the key that acts reaches nothing else.
+    /// What is offered to act on: nothing while a tool is in hand, as the
+    /// pointer, its click and the key are the tool's and no card lies over
+    /// what it works on; while the controls are lent, the holder's offers
+    /// alone, so the key that acts reaches nothing else.
     fn offers(&self) -> impl Iterator<Item = (&'static str, &Offer)> + Clone {
         let holder = self.controls.holder();
+        let tool = self.pointing();
         offer::every(&self.offered)
-            .filter(move |(plugin, _)| holder.is_none_or(|holder| holder == *plugin))
+            .filter(move |(plugin, _)| !tool && holder.is_none_or(|holder| holder == *plugin))
     }
 
     /// Says what the prompt shows when the front end was told otherwise: a

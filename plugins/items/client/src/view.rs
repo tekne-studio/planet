@@ -1095,6 +1095,38 @@ mod tests {
     }
 
     #[test]
+    fn with_the_menu_open_a_picture_is_offered_nothing_and_a_click_picks_it() {
+        let (mut client, mut input, row) = before_a_row();
+        update(&mut client, &mut input);
+        assert!(client.pointed(), "the picture before the eye is pointed at");
+        // The menu open, the picture pointed at and within reach: nothing
+        // is offered, and nothing is on the prompt.
+        client.command_json(r#"{"type":"items.edit","on":true}"#);
+        update(&mut client, &mut input);
+        assert!(!client.pointed());
+        client.command_json(r#"{"type":"offers"}"#);
+        let offered = client
+            .drain_events()
+            .into_iter()
+            .find_map(|event| match event {
+                Event::Offers { offers } => Some(offers),
+                _ => None,
+            });
+        assert_eq!(offered.map(|offers| offers.len()), Some(0));
+        // A click on it picks it: the tool's, never a view.
+        crate::tests::click(&mut client, [0.5, 0.5]);
+        let said = events(&mut client);
+        let picked = said
+            .iter()
+            .rev()
+            .find(|e| e["type"] == "items.picked")
+            .unwrap();
+        assert_eq!(picked["id"], row[0].0);
+        assert!(!said.iter().any(|e| e["type"] == "items.viewing"));
+        assert!(!client.controls_lent());
+    }
+
+    #[test]
     fn an_agent_views_a_picture_however_far() {
         let (mut client, mut input, row) = before_a_row();
         // The last one taken sixty metres along.

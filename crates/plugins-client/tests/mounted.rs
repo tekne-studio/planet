@@ -43,8 +43,9 @@ fn landmark(client: &mut Client, input: &mut Input, name: &str, over: f64) -> u6
         r#"{{"type":"items.set","at":[{},{},{}]}}"#,
         at[0], at[1], at[2]
     ));
-    client.command_json(r#"{"type":"items.pick","id":null}"#);
-    client.command_json(r#"{"type":"items.take","item":null}"#);
+    // The menu closed: open, the pointer is its, and nothing else is
+    // offered.
+    client.command_json(r#"{"type":"items.edit","on":false}"#);
     run(client, input, 0.1);
     id
 }
