@@ -384,6 +384,12 @@ impl Controls {
         between(&camera, &to, smooth(self.eased))
     }
 
+    /// The part the eye is held on, while a holder gives a look that names
+    /// one: what plays before every other picture that moves.
+    pub(crate) fn held_on(&self) -> Option<PartId> {
+        self.looking.then_some(self.look?.shows).flatten()
+    }
+
     /// The part whose screen the look shows, and how far its picture is
     /// laid over the view: from nothing at [`LAID_FROM`] of the ease to
     /// whole at its end, and back as the eye leaves.

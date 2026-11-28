@@ -108,8 +108,8 @@ fn coarser(level: Level) -> Option<Level> {
 }
 
 /// A picture as its part places it: where the unit quad stands, its size in
-/// metres in it, how it is lit, how far it is heard (0 by its size) and
-/// whether its back is drawn.
+/// metres in it, how it is lit, how far it is heard (0 by its size),
+/// whether its back is drawn and whether the eye is held on it.
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct Placed {
     pub world_from_quad: DAffine3,
@@ -118,6 +118,9 @@ pub(crate) struct Placed {
     pub both_sides: bool,
     /// How loud a video sounds, 0 to 1; 0 is silenced, and not heard.
     pub volume: f32,
+    /// Whether the eye is held on its part, by a holder of the controls:
+    /// moving, it plays before every other.
+    pub eye_on: bool,
 }
 
 /// How a view sees: what turns a quad's height in metres into texels on the
@@ -211,6 +214,7 @@ impl Pictures {
             reach_m,
             both_sides,
             volume,
+            eye_on,
         } = placed;
         let transform = world_from_quad;
         let width_m = transform.matrix3.x_axis.length();
@@ -247,7 +251,10 @@ impl Pictures {
             pick(media, showing, px)
         };
         if wanted == Level::Full && media.moves() {
-            live.want(Source::Moving(media.full), px);
+            match eye_on {
+                true => live.want_first(Source::Moving(media.full), px),
+                false => live.want(Source::Moving(media.full), px),
+            }
             self.paths
                 .entry(media.full)
                 .or_insert_with(|| media.name(Level::Full));
@@ -672,6 +679,7 @@ mod tests {
             reach_m,
             both_sides: false,
             volume: 1.0,
+            eye_on: false,
         }
     }
 
@@ -1205,6 +1213,71 @@ mod tests {
         // Gone: a close for each, answered or not.
         pictures.clear();
         assert_eq!(pictures.drain_moving().len(), ONE_KIND_AT_MOST);
+    }
+
+    #[test]
+    fn a_video_the_eye_is_held_on_plays_though_three_taller_hold_the_places() {
+        let mut pictures = Held::default();
+        let mut requests = Requests::default();
+        let gif = |i: u8| Media {
+            thumb: id(10 + i),
+            low: id(30 + i),
+            full: id(50 + i),
+            ..moving()
+        };
+        let video = Media {
+            kind: ImageKind::Mp4,
+            ..gif(3)
+        };
+        // Three GIFs nearer than the video, so taller on the screen.
+        let frame = |pictures: &mut Held, requests: &mut Requests, eye_on: bool| {
+            pictures.begin_frame();
+            for i in 0..3u8 {
+                let near = placed(ahead(1.0 + f64::from(i) * 0.1), 0.0);
+                pictures.draw(&gif(i), near, &screen(3000.0), requests);
+            }
+            let held = Placed {
+                eye_on,
+                ..placed(ahead(2.0), 0.0)
+            };
+            pictures.draw(&video, held, &screen(3000.0), requests);
+            pictures.end_frame();
+            pictures.drain_moving()
+        };
+        let opens = |orders: &[Moving]| -> Vec<String> {
+            orders
+                .iter()
+                .filter_map(|order| match order {
+                    Moving::Open { path, .. } => Some(path.clone()),
+                    Moving::Close(_) => None,
+                })
+                .collect()
+        };
+        let first = frame(&mut pictures, &mut requests, false);
+        assert_eq!(
+            opens(&first),
+            (0..3).map(|i| gif(i).name(Level::Full)).collect::<Vec<_>>()
+        );
+        assert!(
+            frame(&mut pictures, &mut requests, false).is_empty(),
+            "the video waits"
+        );
+        // The eye held on it: it plays, in the place of the shortest GIF.
+        let held = frame(&mut pictures, &mut requests, true);
+        assert_eq!(opens(&held), [video.name(Level::Full)]);
+        let closed = |orders: &[Moving]| {
+            orders
+                .iter()
+                .filter(|order| matches!(order, Moving::Close(_)))
+                .count()
+        };
+        assert_eq!(closed(&held), 1);
+        for _ in 0..UNWANTED_FRAMES * 2 {
+            assert!(
+                frame(&mut pictures, &mut requests, true).is_empty(),
+                "no churn"
+            );
+        }
     }
 
     #[test]

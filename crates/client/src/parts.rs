@@ -1552,13 +1552,15 @@ impl Parts {
     /// Every part that is a picture within `reach_m` of the body, and where
     /// it stands in the world this frame. A picture in a light finish is a
     /// screen, shining with its own colour; any other is lit as a print.
+    /// The one `eye_on` names is the one the eye is held on.
     pub(crate) fn pictures<'a>(
         &'a self,
         generator: &'a Generator,
         body: (Body, DVec3),
         reach_m: f64,
+        eye_on: Option<PartId>,
     ) -> impl Iterator<Item = (Media, Placed)> + 'a {
-        self.all().filter_map(move |(_, seat, part)| {
+        self.all().filter_map(move |(id, seat, part)| {
             let Shape::Image(media) = part.shape else {
                 return None;
             };
@@ -1580,6 +1582,7 @@ impl Parts {
                 reach_m: part.reach_m,
                 both_sides: true,
                 volume: part.loudness(),
+                eye_on: eye_on == Some(id),
             };
             Some((media, placed))
         })

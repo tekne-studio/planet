@@ -3,7 +3,9 @@
 //! cartridge it runs ([`crate::carts`]). One budget holds them all, so a
 //! wall of videos and a row of cabinets share what a phone can write: a few
 //! at once, the tallest on the screen first, and either kind at most
-//! [`ONE_KIND_AT_MOST`] of them, so the other always has a place.
+//! [`ONE_KIND_AT_MOST`] of them, so the other always has a place. What the
+//! eye is held on comes before them all ([`Live::want_first`]): a video
+//! viewed plays, whatever else is in view.
 //!
 //! Each owner says, as it draws, which of its sources it wants live this
 //! frame; at the frame's end this orders what opens and what closes, and
@@ -85,6 +87,8 @@ struct Feed {
     wanted: u64,
     /// Whether its owner holds it open while nobody wants it.
     held: bool,
+    /// How tall on the screen it stood when last wanted, pixels.
+    px: f64,
 }
 
 /// A source that failed: when last, and how many times running.
@@ -128,6 +132,8 @@ pub(crate) struct Live {
     /// Wanted this frame and not open: how tall on the screen, and which.
     /// Opened at the frame's end, tallest first.
     wanting: Vec<(f64, Source)>,
+    /// What the eye is held on this frame, opened before the rest.
+    first: Option<Source>,
     failed: HashMap<Source, Failure>,
     frame: u64,
 }
@@ -140,9 +146,21 @@ impl Live {
         if let Some(feed) = self.feeds.get_mut(&source) {
             feed.wanted = self.frame;
             feed.held = false;
+            feed.px = px;
         } else if !self.failing(source) && self.wanting.iter().all(|(_, s)| *s != source) {
             self.wanting.push((px, source));
         }
+    }
+
+    /// `source` is what the eye is held on this frame, `px` tall on the
+    /// screen: wanted as [`Live::want`] says, and opened at the frame's end
+    /// before the rest, in the place of one open when there is no room:
+    /// one held first, else the shortest on the screen of those it may
+    /// take. Once open it is wanted as any is, so it keeps its place while
+    /// the eye stays, and what it took the place of waits for room.
+    pub(crate) fn want_first(&mut self, source: Source, px: f64) {
+        self.first = Some(source);
+        self.want(source, px);
     }
 
     /// Holds `source` open while nobody wants it, until it is wanted again
@@ -223,10 +241,11 @@ impl Live {
 
     /// Closes a frame: what went unwanted too long is closed, but what is
     /// held, and what the shell never answered, which waits as a failure
-    /// does; what is wanted is opened, the tallest on the screen first,
-    /// while there is room and its kind holds fewer than
-    /// [`ONE_KIND_AT_MOST`], a source held giving its place when that is
-    /// the only room.
+    /// does; what is wanted is opened, what the eye is held on first and
+    /// then the tallest on the screen, while there is room and its kind
+    /// holds fewer than [`ONE_KIND_AT_MOST`], a source held giving its
+    /// place when that is the only room, and the shortest open one giving
+    /// it to what the eye is held on when none is held.
     /// The orders, for the owners to carry out in turn. Called once every
     /// frame after every owner drew.
     pub(crate) fn end_frame(&mut self) -> Vec<Order> {
@@ -253,18 +272,33 @@ impl Live {
         }
         self.wanting
             .sort_by(|a, b| b.0.partial_cmp(&a.0).unwrap_or(core::cmp::Ordering::Equal));
+        let first = self.first.take();
+        if let Some(held_on) = first
+            && let Some(at) = self
+                .wanting
+                .iter()
+                .position(|&(_, source)| source == held_on)
+        {
+            let wanted = self.wanting.remove(at);
+            self.wanting.insert(0, wanted);
+        }
         let mut games = self.feeds.keys().filter(|source| source.is_game()).count();
         let mut moving = self.feeds.len() - games;
-        for (_, source) in core::mem::take(&mut self.wanting) {
+        for (px, source) in core::mem::take(&mut self.wanting) {
             let kind_full = match source.is_game() {
                 true => games >= ONE_KIND_AT_MOST,
                 false => moving >= ONE_KIND_AT_MOST,
             };
             if kind_full || games + moving >= LIVE_AT_ONCE {
                 // Its kind full, only one of its kind frees a place for it.
-                let Some(given) =
-                    self.held_longest(|held| !kind_full || held.is_game() == source.is_game())
-                else {
+                let may = |open: Source| !kind_full || open.is_game() == source.is_game();
+                let given = self
+                    .held_longest(may)
+                    .or_else(|| match Some(source) == first {
+                        true => self.shortest(may),
+                        false => None,
+                    });
+                let Some(given) = given else {
                     continue;
                 };
                 self.feeds.remove(&given);
@@ -282,6 +316,7 @@ impl Live {
                 asked: Some(frame),
                 wanted: frame,
                 held: false,
+                px,
             };
             self.feeds.insert(source, feed);
             orders.push(Order::Open(source));
@@ -300,11 +335,22 @@ impl Live {
             .map(|(&source, _)| source)
     }
 
+    /// The open source shortest on the screen of those `may` takes, by its
+    /// name among those alike.
+    fn shortest(&self, may: impl Fn(Source) -> bool) -> Option<Source> {
+        self.feeds
+            .iter()
+            .filter(|&(&source, _)| may(source))
+            .min_by(|(a, one), (b, other)| one.px.total_cmp(&other.px).then(a.cmp(b)))
+            .map(|(&source, _)| source)
+    }
+
     /// Forgets every source: the world they stood in is gone, and each
     /// owner closes its own.
     pub(crate) fn clear(&mut self) {
         self.feeds.clear();
         self.wanting.clear();
+        self.first = None;
         self.failed.clear();
     }
 }
@@ -352,6 +398,49 @@ mod tests {
             games.want(game(n), 100.0 + n as f64);
         }
         assert_eq!(opened(&games.end_frame()), [game(3), game(2), game(1)]);
+    }
+
+    #[test]
+    fn what_the_eye_is_held_on_opens_at_once_in_the_place_of_the_shortest_of_its_kind() {
+        let mut live = Live::default();
+        // A short game, and three moving pictures filling their kind's places.
+        let others = |live: &mut Live| {
+            live.want(game(1), 10.0);
+            for n in 0..3u8 {
+                live.want(moving(n), 300.0 + f64::from(n));
+            }
+        };
+        others(&mut live);
+        assert_eq!(
+            opened(&live.end_frame()),
+            [moving(2), moving(1), moving(0)]
+                .into_iter()
+                .chain([game(1)])
+                .collect::<Vec<_>>()
+        );
+        // A fourth moving picture waits, whatever its height.
+        others(&mut live);
+        live.want(moving(3), 1000.0);
+        assert!(live.end_frame().is_empty());
+        // Held on by the eye, it opens at once, in the place of the
+        // shortest of its kind: the shorter game keeps its own.
+        others(&mut live);
+        live.want_first(moving(3), 100.0);
+        assert_eq!(
+            live.end_frame(),
+            [Order::Close(moving(0)), Order::Open(moving(3))]
+        );
+        // While the eye stays nothing churns: the one closed waits for room.
+        for _ in 0..UNWANTED_FRAMES * 2 {
+            others(&mut live);
+            live.want_first(moving(3), 100.0);
+            assert!(live.end_frame().is_empty());
+        }
+        // With room, it takes nobody's place.
+        let mut roomy = Live::default();
+        roomy.want(moving(1), 300.0);
+        roomy.want_first(moving(2), 100.0);
+        assert_eq!(opened(&roomy.end_frame()), [moving(2), moving(1)]);
     }
 
     #[test]

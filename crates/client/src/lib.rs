@@ -3227,10 +3227,11 @@ impl Client {
         };
         let body = self.controller.held_by();
         let reach_m = f64::from(self.effects.picture_reach_m);
+        let eye_on = self.controls.held_on();
         self.pictures.begin_frame();
         let mut drawn: Vec<scene::PictureDraw> = self
             .parts
-            .pictures(&self.generator, body, reach_m)
+            .pictures(&self.generator, body, reach_m, eye_on)
             .map(|(media, placed)| {
                 self.pictures
                     .draw(&media, placed, &screen, &mut self.requests, &mut self.live)

@@ -38,7 +38,20 @@ use crate::play::{self, facing};
 /// The words its offers say, keys of the panel's words.
 pub mod word {
     pub const PICTURE: &str = "picture";
+    pub const VIDEO: &str = "video";
     pub const VIEW: &str = "view";
+}
+
+/// What a picture is called on its card: a video by its own word.
+fn word_of(host: &Host<'_>, id: PartId) -> &'static str {
+    match host
+        .parts()
+        .get(id)
+        .map(|(_, part)| crate::item_of(part.shape))
+    {
+        Some(crate::Item::Video) => word::VIDEO,
+        _ => word::PICTURE,
+    }
 }
 
 /// Leaving the view, as the prompt offers it and an act names it: past
@@ -162,11 +175,11 @@ impl Items {
         }
         let Some(viewing) = self.viewing else {
             return offered(host, &turn.eye)
-                .map(|(_, on, card)| Offer {
+                .map(|(id, on, card)| Offer {
                     id: OFFER_VIEW,
                     on,
                     card: Some(card),
-                    thing: word::PICTURE,
+                    thing: word_of(host, id),
                     tap: Some(word::VIEW),
                     hold: None,
                 })
@@ -220,11 +233,14 @@ impl Items {
                 self.say_viewing(host);
             }
         }
+        let thing = self
+            .viewing
+            .map_or(word::PICTURE, |viewing| word_of(host, viewing.picture));
         vec![Offer {
             id: OFFER_LEAVE,
             on: On::Body,
             card: None,
-            thing: word::PICTURE,
+            thing,
             tap: Some(play::word::LEAVE),
             hold: None,
         }]
@@ -756,6 +772,94 @@ mod tests {
         // a line of sight goes over the ground drawn.
         client.settled_frame();
         (client, input, row)
+    }
+
+    #[test]
+    fn a_video_viewed_plays_though_three_taller_moving_pictures_hold_the_places() {
+        let mut client = client();
+        let mut input = Input::default();
+        update(&mut client, &mut input);
+        let hex = |byte: u8| format!("{byte:02x}").repeat(32);
+        // Three GIFs and a video where the body looks, the GIFs twice its
+        // size about it, so taller on the screen and in view around it.
+        let mut at = None;
+        for (n, full, scale) in [
+            (1, "gif", 8.0),
+            (4, "gif", 8.0),
+            (7, "gif", 8.0),
+            (10, "mp4", 4.0),
+        ] {
+            let media = format!(
+                r#"{{"width":320,"height":240,"millis":1500,"thumb":"asset://{}.webp","low":"asset://{}.webp","full":"asset://{}.{full}"}}"#,
+                hex(n),
+                hex(n + 1),
+                hex(n + 2)
+            );
+            let item = if full == "mp4" { "video" } else { "picture" };
+            client.command_json(&format!(
+                r#"{{"type":"items.take","item":"{item}","media":{media},"ahead":true}}"#
+            ));
+            update(&mut client, &mut input);
+            let [u, v, h] = *at.get_or_insert_with(|| {
+                let at = client.parts().all().next().unwrap().2.pose.at;
+                [at[0], at[1], at[2] + 0.8 / topology::BLOCK_M]
+            });
+            let height = scale * 0.75;
+            client.command_json(&format!(
+                r#"{{"type":"items.set","at":[{u},{v},{}],"scale":[{scale},0.1,{height}]}}"#,
+                h - height / 2.0
+            ));
+        }
+        client.command_json(r#"{"type":"items.edit","on":false}"#);
+        let video = client
+            .parts()
+            .all()
+            .find(|(_, _, part)| matches!(part.shape, Shape::Image(media) if media.sounds()))
+            .map(|(id, ..)| id)
+            .unwrap();
+        let path = |client: &Client| match client.parts().get(video).unwrap().1.shape {
+            Shape::Image(media) => media.name(part::PictureLevel::Full),
+            _ => unreachable!(),
+        };
+        let opened = |client: &mut Client| -> Vec<String> {
+            let mut paths = Vec::new();
+            for order in client.drain_moving() {
+                if let client::Moving::Open { picture, path } = order {
+                    client.moving_opened(picture, Ok((320, 240)));
+                    paths.push(path);
+                }
+            }
+            paths
+        };
+        for _ in 0..10 {
+            update(&mut client, &mut input);
+        }
+        let first = opened(&mut client);
+        assert_eq!(first.len(), 3, "the GIFs hold the moving pictures' places");
+        assert!(!first.contains(&path(&client)), "the video waits");
+        client.command_json(&format!(r#"{{"type":"items.view","part":{}}}"#, video.0));
+        for _ in 0..60 {
+            update(&mut client, &mut input);
+        }
+        let said = client.drain_events();
+        let viewed = said.iter().rev().find_map(|event| match event {
+            Event::Plugin(event) if event["type"] == "items.viewing" => Some(event["part"].clone()),
+            _ => None,
+        });
+        assert_eq!(viewed, Some(Value::from(video.0)));
+        // Its card says what it is: "Video [E] Leave".
+        let card = said.iter().rev().find_map(|event| match event {
+            Event::Prompt { prompt } => Some(prompt.map(|prompt| prompt.thing)),
+            _ => None,
+        });
+        assert_eq!(card, Some(Some(word::VIDEO)));
+        assert_eq!(
+            opened(&mut client),
+            [path(&client)],
+            "viewed, the video plays"
+        );
+        update(&mut client, &mut input);
+        assert_eq!(client.sounds().len(), 1, "and is heard");
     }
 
     /// The part last said viewed, in the events drained.
