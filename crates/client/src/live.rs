@@ -155,9 +155,9 @@ impl Live {
     /// `source` is what the eye is held on this frame, `px` tall on the
     /// screen: wanted as [`Live::want`] says, and opened at the frame's end
     /// before the rest, in the place of one open when there is no room:
-    /// one held first, else the shortest on the screen of those it may
-    /// take. Once open it is wanted as any is, so it keeps its place while
-    /// the eye stays, and what it took the place of waits for room.
+    /// one held first, else the shortest on the screen of its kind. Once
+    /// open it is wanted as any is, so it keeps its place while the eye
+    /// stays, and what it took the place of waits for room.
     pub(crate) fn want_first(&mut self, source: Source, px: f64) {
         self.first = Some(source);
         self.want(source, px);
@@ -244,8 +244,8 @@ impl Live {
     /// does; what is wanted is opened, what the eye is held on first and
     /// then the tallest on the screen, while there is room and its kind
     /// holds fewer than [`ONE_KIND_AT_MOST`], a source held giving its
-    /// place when that is the only room, and the shortest open one giving
-    /// it to what the eye is held on when none is held.
+    /// place when that is the only room, and the shortest open one of its
+    /// kind giving it to what the eye is held on when none is held.
     /// The orders, for the owners to carry out in turn. Called once every
     /// frame after every owner drew.
     pub(crate) fn end_frame(&mut self) -> Vec<Order> {
@@ -291,11 +291,15 @@ impl Live {
             };
             if kind_full || games + moving >= LIVE_AT_ONCE {
                 // Its kind full, only one of its kind frees a place for it.
-                let may = |open: Source| !kind_full || open.is_game() == source.is_game();
+                // What the eye is held on takes the place of the shortest of
+                // its own kind, whatever room the other has: never a game
+                // someone plays for a video, nor a video for a game.
+                let alike = |open: Source| open.is_game() == source.is_game();
+                let may = |open: Source| !kind_full || alike(open);
                 let given = self
                     .held_longest(may)
                     .or_else(|| match Some(source) == first {
-                        true => self.shortest(may),
+                        true => self.shortest(alike),
                         false => None,
                     });
                 let Some(given) = given else {
@@ -436,6 +440,23 @@ mod tests {
             live.want_first(moving(3), 100.0);
             assert!(live.end_frame().is_empty());
         }
+        // Its kind not full but every place taken, it still takes the
+        // place of its own kind's shortest: the shorter game plays on.
+        let mut mixed = Live::default();
+        let two = |live: &mut Live| {
+            live.want(game(1), 10.0);
+            live.want(game(2), 20.0);
+            live.want(moving(0), 300.0);
+            live.want(moving(1), 400.0);
+        };
+        two(&mut mixed);
+        assert_eq!(opened(&mixed.end_frame()).len(), LIVE_AT_ONCE);
+        two(&mut mixed);
+        mixed.want_first(moving(2), 100.0);
+        assert_eq!(
+            mixed.end_frame(),
+            [Order::Close(moving(0)), Order::Open(moving(2))]
+        );
         // With room, it takes nobody's place.
         let mut roomy = Live::default();
         roomy.want(moving(1), 300.0);
