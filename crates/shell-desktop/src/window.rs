@@ -77,9 +77,6 @@ struct Stage {
     /// Where the pointer was when the right button went down, while it is
     /// down: let go there, it was a tap.
     right_down: Option<Option<[f32; 2]>>,
-    /// The left button went down on a captured pointer and holds the key
-    /// that acts until it is let go.
-    acting: bool,
 }
 
 impl Stage {
@@ -115,7 +112,6 @@ impl Stage {
             last_frame: Instant::now(),
             looking: false,
             right_down: None,
-            acting: false,
         })
     }
 
@@ -334,7 +330,8 @@ impl ApplicationHandler for App {
             // While a plugin has the pointer, the left button is its tool's
             // and the right one looks while it is held. Otherwise a click on
             // what is offered under the pointer clicks it, and anywhere else
-            // captures the pointer, the camera's until Escape; while the
+            // captures the pointer, the camera's until Escape; captured, a
+            // click goes through the middle of the view, and while the
             // controls are lent a click is their holder's.
             WindowEvent::MouseInput { state, button, .. } => {
                 let down = state == ElementState::Pressed;
@@ -354,23 +351,14 @@ impl ApplicationHandler for App {
                     }
                 }
                 match (self.client.pointing(), button) {
-                    // Let go, though what it acted on may have taken the
-                    // pointer since.
-                    (_, MouseButton::Left) if !down && stage.acting => {
-                        stage.acting = false;
-                        self.input.key(Key::Act, false);
-                    }
                     (true, MouseButton::Left) => self.input.key(Key::Use, down),
                     (true, MouseButton::Right) => stage.set_looking(down),
-                    // Captured, the button is the key that acts, on what
-                    // the eye looks at; the pointer is nowhere on the view.
+                    // Captured, the pointer is nowhere on the view: a click
+                    // goes through its middle, to what the eye is on there,
+                    // never to what is only near.
                     (false, MouseButton::Left) if down => {
                         let lent = self.client.controls_lent();
                         match (stage.looking, self.input.pointer) {
-                            (true, _) if !lent => {
-                                stage.acting = true;
-                                self.input.key(Key::Act, true);
-                            }
                             (true, _) => self.input.click([0.5, 0.5]),
                             (false, Some(at)) if lent || self.client.pointed() => {
                                 self.input.click(at);

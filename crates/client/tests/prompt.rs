@@ -110,6 +110,12 @@ fn pointed(host: &Host<'_>) -> On {
     On::Pointed(body.position + body.facing * 40.0)
 }
 
+/// A thing the pointer is on within reach, past the one ahead.
+fn pointed_close(host: &Host<'_>) -> On {
+    let body = host.body();
+    On::Pointed(body.position + body.facing * 2.5)
+}
+
 /// A client standing on dry land with these plugins on.
 fn with(things: Vec<Thing>) -> Client {
     let mut client = Client::new(Recipe::new(1)).expect("a world");
@@ -283,24 +289,36 @@ fn an_act_reaches_the_plugin_whose_offer_the_prompt_shows() {
 }
 
 #[test]
-fn what_the_pointer_is_on_comes_first_and_a_click_acts_on_it_alone() {
+fn what_the_pointer_is_on_within_reach_comes_first_and_a_click_acts_on_it_alone() {
+    let mut input = Input::default();
+    // Pointed at within reach, it comes before the point nearer, and a
+    // click acts on it.
+    let mut client = with(vec![
+        Thing::tapped("front", ahead),
+        Thing::tapped("close", pointed_close),
+    ]);
+    let events = frame(&mut client, &mut input);
+    assert_eq!(prompts(&events), vec![Some(("close", "thing"))]);
+    assert!(client.pointed());
+    input.click([0.5, 0.5]);
+    assert_eq!(acted(&frame(&mut client, &mut input)), vec!["close"]);
+    // Pointed at beyond reach, what is near comes first, and a click on
+    // what is only near does nothing: the click is the pointer's.
     let mut client = with(vec![
         Thing::tapped("front", ahead),
         Thing::tapped("far", pointed),
     ]);
-    let mut input = Input::default();
     let events = frame(&mut client, &mut input);
-    assert_eq!(prompts(&events), vec![Some(("far", "thing"))]);
-    assert!(client.pointed());
-    input.click([0.5, 0.5]);
-    assert_eq!(acted(&frame(&mut client, &mut input)), vec!["far"]);
-    // A click on what is only near does nothing: the click is the
-    // pointer's.
-    let mut client = with(vec![Thing::tapped("front", ahead)]);
-    frame(&mut client, &mut input);
+    assert_eq!(prompts(&events), vec![Some(("front", "thing"))]);
     assert!(!client.pointed());
     input.click([0.5, 0.5]);
     assert_eq!(acted(&frame(&mut client, &mut input)), Vec::<String>::new());
+    // With nothing near, it is offered at any distance.
+    let mut client = with(vec![Thing::tapped("far", pointed)]);
+    let events = frame(&mut client, &mut input);
+    assert_eq!(prompts(&events), vec![Some(("far", "thing"))]);
+    input.click([0.5, 0.5]);
+    assert_eq!(acted(&frame(&mut client, &mut input)), vec!["far"]);
 }
 
 #[test]

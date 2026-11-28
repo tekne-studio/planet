@@ -324,7 +324,7 @@ impl Input {
     /// The primary button clicked on a free pointer, or a finger tapped,
     /// at `at`, fractions of the view from the top left: what is pointed
     /// at there is acted on, and while the controls are lent their holder
-    /// hears it. A captured pointer's click is [`Key::Act`] instead.
+    /// hears it. A captured pointer clicks through the middle of the view.
     pub fn click(&mut self, at: [f32; 2]) {
         self.clicked = Some(at);
     }

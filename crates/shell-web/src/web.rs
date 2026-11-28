@@ -167,9 +167,6 @@ pub(crate) struct State {
     /// Where the secondary button went down, in client pixels, while it is
     /// down: let go within a few pixels of it, it was a tap.
     secondary_down: Option<(f64, f64)>,
-    /// The primary button went down on a captured pointer and holds the
-    /// key that acts until it is let go.
-    acting: bool,
     /// The fingers on the canvas: the stick, the one that looks, the pinch.
     fingers: touch::Fingers,
     /// The part of the canvas the page leaves clear of what it lays over
@@ -284,7 +281,6 @@ impl Engine {
             looking: false,
             files: FILES.to_owned(),
             secondary_down: None,
-            acting: false,
             fingers: touch::Fingers::default(),
             clear: None,
             playing: moving::Playing::default(),
@@ -1072,9 +1068,10 @@ fn listen(canvas: &HtmlCanvasElement, state: &Rc<RefCell<State>>) -> Vec<Listene
     // the secondary one looks while it is held, so the pointer stays free to
     // aim. Otherwise a press on what is offered under the pointer clicks it,
     // and anywhere else captures the pointer, the camera's until Escape;
-    // while the controls are lent the press clicks, for their holder. A
-    // finger on a world no tool aims at walks and looks instead, captures
-    // nothing, and a tap clicks.
+    // captured, a press clicks through the middle of the view, and while
+    // the controls are lent the press clicks, for their holder. A finger on
+    // a world no tool aims at walks and looks instead, captures nothing,
+    // and a tap clicks.
     let down = {
         let (state, canvas) = (state.clone(), canvas.clone());
         move |event: web_sys::Event| {
@@ -1109,13 +1106,10 @@ fn listen(canvas: &HtmlCanvasElement, state: &Rc<RefCell<State>>) -> Vec<Listene
                 }
             } else if event.button() == PRIMARY {
                 let at = fraction(&canvas, &event);
-                // Captured, the button is the key that acts, on what the
-                // eye looks at: the mouse looks and clicks, no cursor.
+                // Captured, the mouse looks and clicks through the middle of
+                // the view: what the eye is on there is clicked, nothing
+                // that is only near.
                 match locked(&canvas) {
-                    true if !state.client.controls_lent() => {
-                        state.acting = true;
-                        state.input.key(Key::Act, true);
-                    }
                     true => state.input.click([0.5, 0.5]),
                     false if state.client.controls_lent() || state.client.pointed() => {
                         state.input.pointer = Some(at);
@@ -1146,13 +1140,7 @@ fn listen(canvas: &HtmlCanvasElement, state: &Rc<RefCell<State>>) -> Vec<Listene
                 return;
             }
             match event.button() {
-                PRIMARY => {
-                    state.input.key(Key::Use, false);
-                    // Let go though what it acted on took the pointer.
-                    if core::mem::take(&mut state.acting) {
-                        state.input.key(Key::Act, false);
-                    }
-                }
+                PRIMARY => state.input.key(Key::Use, false),
                 SECONDARY => {
                     state.looking = false;
                     // Let go where it went down, it was a tap: what is under

@@ -9,8 +9,10 @@
 //! pressed, nothing is picked and nothing is measured.
 //!
 //! A thing is offered by nearness, within [`REACH_M`] of the feet, or by
-//! the pointer, at any distance: what the pointer is on is the person's own
-//! choice, and comes before whatever is near.
+//! the pointer, at any distance. What is within reach comes before what is
+//! pointed at from beyond it, and among what is within reach, what the
+//! pointer is on comes first: the person's own choice. A click acts on a
+//! prompt the pointer is on alone; the key acts on any.
 
 use glam::DVec3;
 use serde::Serialize;
@@ -65,8 +67,9 @@ pub enum On {
     Point(DVec3),
     /// A thing the eye's pointer is on, at any distance, at this point of
     /// it: the plugin found it under the pointer with nothing drawn before
-    /// it. Offered before every point within reach, the nearest of
-    /// several; a click on it acts.
+    /// it. Within reach, offered before every point; beyond it, after
+    /// every point and what the body is in or on; the nearest of several.
+    /// A click on it acts.
     Pointed(DVec3),
     /// What the body is in or on, to leave it: offered when no point is
     /// within reach.
@@ -156,20 +159,22 @@ pub(crate) fn every(offered: &Offered) -> impl Iterator<Item = (&'static str, &O
         .flat_map(|(plugin, offers)| offers.iter().map(move |offer| (*plugin, offer)))
 }
 
-/// The one offer the prompt shows: what the pointer is on, first; else
-/// the point within reach nearest the feet, whichever way the body faces,
-/// so a thing beside or just passed keeps its prompt; of two as near, the
-/// one nearer the middle of where the body faces. Only when no point is
-/// within reach, what the body is in or on.
+/// The one offer the prompt shows, what is within reach first: what the
+/// pointer is on there; else the point nearest the feet, whichever way the
+/// body faces, so a thing beside or just passed keeps its prompt, and of
+/// two as near the one nearer the middle of where the body faces; else
+/// what the body is in or on. Only then what the pointer is on beyond
+/// reach, the nearest.
 pub(crate) fn choose<'a>(
     offers: impl Iterator<Item = (&'static str, &'a Offer)> + Clone,
     body: &Standing,
 ) -> Option<Prompt> {
-    let nearest = |pointed: bool| {
+    let nearest = |pointed: bool, within: bool| {
         offers
             .clone()
             .filter(|(_, offer)| matches!(offer.on, On::Pointed(_)) == pointed)
             .filter_map(|(plugin, offer)| Some((plugin, offer, sight(body, offer.on)?)))
+            .filter(|(_, _, seen)| (seen.away_m <= REACH_M) == within)
             .min_by(|(_, _, a), (_, _, b)| {
                 a.away_m
                     .total_cmp(&b.away_m)
@@ -177,9 +182,10 @@ pub(crate) fn choose<'a>(
             })
             .map(|(plugin, offer, _)| (plugin, offer))
     };
-    nearest(true)
-        .or_else(|| nearest(false))
+    nearest(true, true)
+        .or_else(|| nearest(false, true))
         .or_else(|| offers.clone().find(|(_, offer)| offer.on == On::Body))
+        .or_else(|| nearest(true, false))
         .map(|(plugin, offer)| Prompt::of(plugin, offer))
 }
 
@@ -419,22 +425,37 @@ mod tests {
     }
 
     #[test]
-    fn what_the_pointer_is_on_is_offered_at_any_distance_before_what_is_near() {
-        let far = |away_m: f64| On::Pointed(DVec3::new(0.0, 0.0, -away_m));
-        let offered = vec![
-            ("near", vec![offer(1, at(1.0, 0.0))]),
-            ("pointed", vec![offer(2, far(200.0))]),
-            ("body", vec![offer(3, On::Body)]),
-        ];
-        assert_eq!(chosen(&offered), Some(("pointed", 2)));
+    fn what_is_within_reach_comes_before_what_is_pointed_at_beyond_it() {
+        let pointed = |away_m: f64| On::Pointed(DVec3::new(0.0, 0.0, -away_m));
+        let offered = |pointed_m: f64| {
+            vec![
+                ("near", vec![offer(1, at(1.0, 0.0))]),
+                ("pointed", vec![offer(2, pointed(pointed_m))]),
+                ("body", vec![offer(3, On::Body)]),
+            ]
+        };
+        // Pointed at within reach, it comes before the point nearer.
+        let within = offered(2.5);
+        assert_eq!(chosen(&within), Some(("pointed", 2)));
         assert!(is_pointed(
-            &offered,
-            &choose(every(&offered), &body()).unwrap()
+            &within,
+            &choose(every(&within), &body()).unwrap()
         ));
-        let near = choose(every(&offered[..1].to_vec()), &body()).unwrap();
-        assert!(!is_pointed(&offered, &near));
+        // Pointed at beyond reach, the point near comes first, and a click
+        // on it acts on nothing.
+        let beyond = offered(200.0);
+        assert_eq!(chosen(&beyond), Some(("near", 1)));
+        assert!(!is_pointed(
+            &beyond,
+            &choose(every(&beyond), &body()).unwrap()
+        ));
+        // With nothing near, what the body is on: a mount's leave is not
+        // taken by a picture across the valley.
+        assert_eq!(chosen(&beyond[1..].to_vec()), Some(("body", 3)));
+        // Alone, it is offered at any distance.
+        assert_eq!(chosen(&beyond[1..2].to_vec()), Some(("pointed", 2)));
         // Of two pointed, the nearer; an agent reads it as within reach.
-        let offered = vec![("a", vec![offer(1, far(40.0)), offer(2, far(9.0))])];
+        let offered = vec![("a", vec![offer(1, pointed(40.0)), offer(2, pointed(9.0))])];
         assert_eq!(chosen(&offered), Some(("a", 2)));
         let reached = within_reach(every(&offered), &body());
         assert_eq!(reached.len(), 2);
