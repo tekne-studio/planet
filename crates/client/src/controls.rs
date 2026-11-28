@@ -205,11 +205,9 @@ pub(crate) struct Controls {
     /// back before the eye arrived, it carries how far the eye had eased:
     /// from there home, it fades into the body's own camera.
     from: Option<(scene::Camera, f64)>,
-    /// Where the eye stood when the look was held on another part, and how
-    /// far it has eased across from there, 0 to 1.
-    across: Option<(scene::Camera, f64)>,
-    /// The eye as last drawn: what a move across starts from.
-    drawn: Option<scene::Camera>,
+    /// Where the eye was held when a look on another part came, and how
+    /// far the hold has moved across from there to the look, 0 to 1.
+    across: Option<(Look, f64)>,
     /// What a command holds down, until a command changes it.
     commanded: Pad,
     /// What the front end was last told of them.
@@ -236,38 +234,53 @@ impl Controls {
         if !held {
             self.commanded = Pad::NONE;
         }
-        if look.is_some() && !self.looking {
+        let Some(look) = look else {
+            self.look_away();
+            self.holder = Some(plugin);
+            self.reads = reads;
+            return true;
+        };
+        if !self.looking {
             self.from = self.base.map(|base| (base, 1.0));
         }
-        // Held on another part by the same holder, the eye eases across
-        // from where it stands, wholly the holder's from there.
-        let keeps = held && self.looking && look.is_some();
-        let moved = matches!((look, self.look), (Some(to), Some(was)) if to.shows != was.shows);
-        if keeps
-            && moved
-            && let Some(drawn) = self.drawn
-        {
-            self.eased = 1.0;
-            self.from = None;
-            self.across = Some((drawn, 0.0));
-        } else if !keeps {
-            self.across = None;
+        // The same holder's look on the same part follows it at once. Any
+        // other moves the hold across from where it stands, as far as the
+        // eye has come, so the eye never cuts: arriving, leaving, or
+        // already on its way across.
+        let follows = held && self.looking && self.look.is_some_and(|was| was.shows == look.shows);
+        if !follows {
+            self.across = self
+                .hold()
+                .filter(|_| self.eased > 0.0)
+                .map(|hold| (hold, 0.0));
         }
         self.holder = Some(plugin);
         self.reads = reads;
-        self.looking = look.is_some();
-        if let Some(look) = look {
-            self.look = Some(Look {
-                rotation: look.rotation.normalize(),
-                ..look
-            });
-        }
+        self.looking = true;
+        self.look = Some(Look {
+            rotation: look.rotation.normalize(),
+            ..look
+        });
         true
     }
 
-    /// Takes the controls home: the body moves again at once, and the eye
-    /// eases back.
-    pub(crate) fn take_back(&mut self) {
+    /// Where the eye is held now: the look, or on its way across to it.
+    fn hold(&self) -> Option<Look> {
+        let look = self.look?;
+        let Some((from, across)) = self.across else {
+            return Some(look);
+        };
+        let t = smooth(across);
+        Some(Look {
+            position: from.position.lerp(look.position, t),
+            rotation: from.rotation.slerp(look.rotation, t),
+            ..look
+        })
+    }
+
+    /// The eye leaves the look: it eases home from where it stands, the
+    /// hold kept where it is, partway across or not.
+    fn look_away(&mut self) {
         if self.looking
             && let Some((_, left)) = &mut self.from
         {
@@ -276,17 +289,17 @@ impl Controls {
         if self.eased == 0.0 {
             self.from = None;
         }
-        // Taken back on its way across, the eye goes home from where it
-        // stands.
-        if self.across.take().is_some()
-            && let (Some(look), Some(drawn)) = (&mut self.look, self.drawn)
-        {
-            look.position = drawn.position;
-            look.rotation = drawn.rotation;
-        }
+        self.look = self.hold();
+        self.across = None;
+        self.looking = false;
+    }
+
+    /// Takes the controls home: the body moves again at once, and the eye
+    /// eases back.
+    pub(crate) fn take_back(&mut self) {
+        self.look_away();
         self.holder = None;
         self.reads = Pad::NONE;
-        self.looking = false;
         self.commanded = Pad::NONE;
     }
 
@@ -317,6 +330,7 @@ impl Controls {
         };
         if self.eased == 0.0 && !self.looking {
             self.look = None;
+            self.across = None;
         }
         // Arrived, or home, the eye eases from the body's camera again.
         if self.eased == toward {
@@ -349,34 +363,20 @@ impl Controls {
             Some((from, left)) => between(&camera, &from, smooth(self.eased) / smooth(left)),
         };
         self.base = Some(camera);
-        let eye = self.toward(camera);
-        self.drawn = Some(eye);
-        eye
+        self.toward(camera)
     }
 
-    /// The camera eased from `camera` toward the look, and across from
-    /// where the eye stood to it while it moves to another part.
+    /// The camera eased from `camera` toward where the eye is held.
     fn toward(&self, camera: scene::Camera) -> scene::Camera {
-        let Some(look) = self.look.filter(|_| self.eased > 0.0) else {
+        let Some(hold) = self.hold().filter(|_| self.eased > 0.0) else {
             return camera;
         };
         let to = scene::Camera {
-            position: look.position,
-            rotation: look.rotation,
+            position: hold.position,
+            rotation: hold.rotation,
             ..camera
         };
-        let to = match self.across {
-            Some((from, across)) => {
-                let from = scene::Camera {
-                    position: from.position,
-                    rotation: from.rotation,
-                    ..to
-                };
-                between(&from, &to, smooth(across))
-            }
-            None => to,
-        };
-        // Eased all the way, the eye is the look itself, whatever it eased
+        // Eased all the way, the eye is the hold itself, whatever it eased
         // from.
         if self.eased >= 1.0 {
             return to;
@@ -391,11 +391,15 @@ impl Controls {
     }
 
     /// The part whose screen the look shows, and how far its picture is
-    /// laid over the view: from nothing at [`LAID_FROM`] of the ease to
-    /// whole at its end, and back as the eye leaves.
+    /// laid over the view: from nothing at [`LAID_FROM`] of the ease, or of
+    /// the way across to it, to whole at its end, and back as the eye
+    /// leaves.
     pub(crate) fn shown(&self) -> Option<(PartId, f32)> {
         let shows = self.look?.shows?;
-        let laid = ((self.eased - LAID_FROM) / (1.0 - LAID_FROM)).clamp(0.0, 1.0);
+        let there = self
+            .across
+            .map_or(self.eased, |(_, across)| self.eased.min(across));
+        let laid = ((there - LAID_FROM) / (1.0 - LAID_FROM)).clamp(0.0, 1.0);
         (laid > 0.0).then_some((shows, laid as f32))
     }
 
@@ -758,9 +762,11 @@ mod tests {
         // The same part moved: the eye is on it at once.
         controls.lend("p", Some(on(1, 0.5)), Pad::ALL);
         assert_eq!(controls.eye(camera()).position, on(1, 0.5).position);
-        // Another part: from where the eye stands, with no cut, eased.
+        // Another part: from where the eye stands, with no cut, eased; its
+        // screen laid only once the eye is nearly there.
         controls.lend("p", Some(on(2, 2.5)), Pad::ALL);
         assert_eq!(controls.eye(camera()).position, on(1, 0.5).position);
+        assert_eq!(controls.shown(), None);
         let mut last = 0.5;
         for _ in 0..30 {
             controls.ease(EASE_S / 30.0);
@@ -799,6 +805,65 @@ mod tests {
         }
         controls.ease(EASE_S);
         assert_eq!(controls.eye(camera()).position, DVec3::ZERO);
+    }
+
+    /// The eye eased a whole ease's frames on from `there`, never more than
+    /// `most` metres in one: where it ends.
+    fn glide(controls: &mut Controls, there: DVec3, most: f64) -> DVec3 {
+        let mut last = there;
+        for _ in 0..30 {
+            controls.ease(EASE_S / 30.0);
+            let now = controls.eye(camera()).position;
+            assert!((now - last).length() < most, "a cut, {last} to {now}");
+            last = now;
+        }
+        controls.ease(EASE_S);
+        controls.eye(camera()).position
+    }
+
+    #[test]
+    fn a_look_that_comes_while_the_eye_is_on_its_way_moves_it_from_where_it_stands() {
+        let (a, b) = (on(1, -3.0), on(2, 3.0));
+        // Left, and held on another part while the eye eases home.
+        let mut controls = Controls::default();
+        controls.eye(camera());
+        controls.lend("p", Some(a), Pad::ALL);
+        controls.ease(EASE_S);
+        controls.eye(camera());
+        controls.take_back();
+        controls.ease(EASE_S * 0.3);
+        let there = controls.eye(camera()).position;
+        controls.lend("p", Some(b), Pad::ALL);
+        assert_eq!(controls.eye(camera()).position, there, "no cut");
+        assert_eq!(glide(&mut controls, there, 0.5), b.position);
+        // Taken over by another holder on its way in.
+        let mut controls = Controls::default();
+        controls.eye(camera());
+        controls.lend("p", Some(a), Pad::ALL);
+        controls.ease(EASE_S / 2.0);
+        let there = controls.eye(camera()).position;
+        controls.lend("q", Some(b), Pad::ALL);
+        assert_eq!(controls.eye(camera()).position, there, "no cut");
+        assert_eq!(glide(&mut controls, there, 0.5), b.position);
+        // Left and held again in one turn, as an agent's leave and view.
+        let mut controls = Controls::default();
+        controls.eye(camera());
+        controls.lend("p", Some(a), Pad::ALL);
+        controls.ease(EASE_S);
+        let there = controls.eye(camera()).position;
+        controls.take_back();
+        controls.lend("p", Some(b), Pad::ALL);
+        assert_eq!(controls.eye(camera()).position, there, "no cut");
+        assert_eq!(glide(&mut controls, there, 0.5), b.position);
+        // Lent on its way in with no look: home from where it stands.
+        let mut controls = Controls::default();
+        controls.eye(camera());
+        controls.lend("p", Some(a), Pad::ALL);
+        controls.ease(EASE_S / 2.0);
+        let there = controls.eye(camera()).position;
+        controls.lend("p", None, Pad::ALL);
+        assert_eq!(controls.eye(camera()).position, there, "no cut");
+        assert_eq!(glide(&mut controls, there, 0.5), DVec3::ZERO);
     }
 
     #[test]
