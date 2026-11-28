@@ -372,6 +372,8 @@ pub struct Parts {
     /// Counts the changes to what the home and favourites mark: the
     /// choices, the landmarks known or held, the moon under one of them.
     revision: u64,
+    /// Counts every part held, changed or let go ([`Parts::changed`]).
+    changed: u64,
     /// The home as the first chart in a world said it, until taken: where
     /// a body is born. `Some(None)` with no home.
     home_said: Option<Option<(Seat, Part)>>,
@@ -481,6 +483,7 @@ impl Parts {
     ) -> Option<(Seat, Part)> {
         let before = self.let_go(id);
         self.revision += u64::from(matches!(part.shape, Shape::Landmark(_)));
+        self.changed += 1;
         self.held.insert(id, (seat, part));
         let side = f64::from(seat.sphere(generator).blocks().side());
         let reach = part.reach() + BODY_HALF;
@@ -512,6 +515,7 @@ impl Parts {
     fn let_go(&mut self, id: PartId) -> Option<(Seat, Part)> {
         let was = self.held.remove(&id)?;
         self.revision += u64::from(matches!(was.1.shape, Shape::Landmark(_)));
+        self.changed += 1;
         for cell in self.bucketed.remove(&id).unwrap_or_default() {
             if let Some(bucket) = self.buckets.get_mut(&cell) {
                 bucket.retain(|held| *held != id);
@@ -528,6 +532,7 @@ impl Parts {
 
     /// Lets go of every part, out of every index kept of them.
     fn let_go_all(&mut self) {
+        self.changed += 1;
         self.held.clear();
         self.buckets.clear();
         self.bucketed.clear();
@@ -1251,6 +1256,13 @@ impl Parts {
     pub fn by(&self, id: PartId) -> Option<&By> {
         let link = self.link.as_ref()?;
         link.by.get(link.world_of.get(&id)?)
+    }
+
+    /// Counts every part held, changed or let go: the same count, the
+    /// same parts, so what is read off them is read again only once it
+    /// moves.
+    pub fn changed(&self) -> u64 {
+        self.changed
     }
 
     /// Every part held, with its name and seat.

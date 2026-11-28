@@ -90,6 +90,9 @@ pub(crate) struct Viewing {
     /// The ways its wall steps: none for a picture alone, left and right
     /// for a row, up and down too for more than one.
     reads: Pad,
+    /// The count of the parts' changes its wall was read at
+    /// ([`client::Parts::changed`]): read again once it moves.
+    walled: u64,
 }
 
 #[derive(Serialize)]
@@ -230,11 +233,19 @@ impl Items {
         if let Some(mut viewing) = self.viewing
             && let Some((look, at)) = self.framing(host, viewing.picture)
         {
+            // A picture hung, moved or taken away: the wall is read again
+            // for the ways it steps.
+            let changes = host.parts().changed();
+            if changes != viewing.walled {
+                viewing.walled = changes;
+                viewing.reads = wall_of(host, viewing.picture, look.position)
+                    .map_or(Pad::NONE, |wall| wall.reads());
+            }
             host.hold_controls(Some(look), viewing.reads);
             let moved = (0..4).any(|i| (at[i] - viewing.at[i]).abs() > 1e-4);
+            viewing.at = at;
+            self.viewing = Some(viewing);
             if moved {
-                viewing.at = at;
-                self.viewing = Some(viewing);
                 self.say_viewing(host);
             }
         }
@@ -274,18 +285,20 @@ impl Items {
             return host.reject(format!("part {} is no picture to view", picture.0));
         };
         let reads = wall_of(host, picture, look.position).map_or(Pad::NONE, |wall| wall.reads());
-        if host.hold_controls(Some(look), reads) {
-            // Every way counts as held as a view starts: one held then, a
-            // stick pushed as the other thumb taps, steps only pressed again.
-            let held = self.viewing.map_or(Pad::ALL, |viewing| viewing.held);
-            self.viewing = Some(Viewing {
-                picture,
-                held,
-                at,
-                reads,
-            });
-            self.say_viewing(host);
+        if !host.hold_controls(Some(look), reads) {
+            return host.reject(play::IN_PASSAGE.into());
         }
+        // Every way counts as held as a view starts: one held then, a stick
+        // pushed as the other thumb taps, steps only pressed again.
+        let held = self.viewing.map_or(Pad::ALL, |viewing| viewing.held);
+        self.viewing = Some(Viewing {
+            picture,
+            held,
+            at,
+            reads,
+            walled: host.parts().changed(),
+        });
+        self.say_viewing(host);
     }
 
     /// Steps the view along the wall of the picture viewed, `along` one
@@ -431,10 +444,7 @@ fn near(host: &Host<'_>, eye: &Eye) -> Option<(PartId, On)> {
         .parts()
         .near(feet.seat, feet.point, OFFER_REACH_M)
         .filter(|(_, _, part)| matches!(part.shape, Shape::Image(_)))
-        .map(|(id, ..)| id)
-        .collect::<Vec<_>>()
-        .into_iter()
-        .filter_map(|id| {
+        .filter_map(|(id, ..)| {
             let quad = Hung::of(host, id)?.quad;
             let at = nearest(&quad, body);
             let before = (quad.translation - eye.position)
@@ -549,10 +559,7 @@ fn wall_of(host: &Host<'_>, picture: PartId, from: DVec3) -> Option<Wall> {
         .parts()
         .all()
         .filter(|(_, _, part)| matches!(part.shape, Shape::Image(_)))
-        .map(|(id, ..)| id)
-        .collect::<Vec<_>>()
-        .into_iter()
-        .filter_map(|id| Some((id, Hung::of(host, id)?)))
+        .filter_map(|(id, ..)| Some((id, Hung::of(host, id)?)))
         .collect();
     Some(Wall::of((picture, viewed), from, &pictures))
 }
@@ -1061,6 +1068,19 @@ mod tests {
         assert_eq!(refused, 2);
     }
 
+    #[test]
+    fn a_body_in_a_passage_views_nothing_and_is_told_why() {
+        let (mut client, mut input, row) = before_a_row();
+        client.command_json(r#"{"type":"travel","place":"0-1"}"#);
+        update(&mut client, &mut input);
+        client.drain_events();
+        client.command_json(&format!(r#"{{"type":"items.view","part":{}}}"#, row[0].0));
+        let refused = client.drain_events().into_iter().any(|event| {
+            matches!(event, Event::Rejected { message } if message.ends_with(play::IN_PASSAGE))
+        });
+        assert!(refused && !client.controls_lent());
+    }
+
     /// A picture `wide` by `tall` metres hung at `x` along a wall facing
     /// `-y`, its middle `z` up: across `+x` as one before it sees it, up
     /// `+z`.
@@ -1342,6 +1362,21 @@ mod tests {
     }
 
     #[test]
+    fn the_ways_a_wall_steps_are_read_again_as_its_pictures_change() {
+        let (mut client, mut input, row) = before_a_row();
+        client.command_json(&format!(r#"{{"type":"items.view","part":{}}}"#, row[0].0));
+        settle(&mut client, &mut input);
+        let reads = |client: &mut Client| said(client).1.map(|(_, reads)| reads);
+        assert_eq!(reads(&mut client), Some(vec!["left", "right"]));
+        client.host("items").remove_part(row[2]).unwrap();
+        update(&mut client, &mut input);
+        assert_eq!(reads(&mut client), None, "two of a row step as three do");
+        client.host("items").remove_part(row[1]).unwrap();
+        update(&mut client, &mut input);
+        assert_eq!(reads(&mut client), Some(vec![]), "alone, it steps nowhere");
+    }
+
+    #[test]
     fn the_menu_opened_leaves_the_view() {
         let (mut client, mut input, row) = before_a_row();
         client.command_json(&format!(r#"{{"type":"items.view","part":{}}}"#, row[0].0));
@@ -1367,11 +1402,10 @@ mod tests {
         // away by someone else.
         press(&mut client, &mut input, Pad::RIGHT);
         settle(&mut client, &mut input);
-        let viewed = viewing(&mut client).expect("viewing");
-        client.command_json(r#"{"type":"items.edit","on":true}"#);
-        client.command_json(&format!(r#"{{"type":"items.pick","id":{viewed}}}"#));
-        client.command_json(r#"{"type":"items.remove"}"#);
-        client.command_json(r#"{"type":"items.edit","on":false}"#);
+        let viewed = viewing(&mut client)
+            .and_then(|part| part.as_u64())
+            .expect("viewing");
+        client.host("items").remove_part(PartId(viewed)).unwrap();
         settle(&mut client, &mut input);
         assert!(!client.controls_lent());
         // Told no game stopped, and the same key walks at once.

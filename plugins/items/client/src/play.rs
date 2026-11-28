@@ -35,6 +35,10 @@ pub mod word {
     pub const LEAVE: &str = "leave";
 }
 
+/// Why the controls are not held, for a game or a view: a body a passage
+/// takes is the passage's.
+pub(crate) const IN_PASSAGE: &str = "a passage holds the body";
+
 /// Leaving the cabinet played, as the prompt offers it and an act names
 /// it. A cabinet to play is offered as one more than its place among those
 /// near.
@@ -149,11 +153,12 @@ impl Items {
         let Some(station) = self.sit(host, cabinet) else {
             return host.reject("every station of its game is held".into());
         };
-        if host.hold_controls(self.look(host, cabinet), Pad::ALL) {
-            step_to_station(host, cabinet, station);
-            host.play_game(cabinet);
-            self.played = Some(cabinet);
+        if !host.hold_controls(self.look(host, cabinet), Pad::ALL) {
+            return host.reject(IN_PASSAGE.into());
         }
+        step_to_station(host, cabinet, station);
+        host.play_game(cabinet);
+        self.played = Some(cabinet);
     }
 
     /// The look at a cabinet's screen, framed in the eye last seen.
