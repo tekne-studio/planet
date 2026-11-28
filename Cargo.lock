@@ -1382,6 +1382,7 @@ dependencies = [
  "items-world",
  "libm",
  "part",
+ "proptest",
  "prost",
  "protocol",
  "scene",

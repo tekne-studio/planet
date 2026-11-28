@@ -650,16 +650,30 @@ impl Wall {
 /// faced one way, and no farther apart along it than the wider of the two
 /// is wide, nor up it than the taller is tall. Their own sizes bound the
 /// gap, so a gallery's spacing holds whatever its scale, and a picture on
-/// another building along the same line is apart.
+/// another building along the same line is apart. Measured in a frame the
+/// two share, faced between their facings and across between their
+/// acrosses, so each is the other's neighbour or neither is, however
+/// either is turned.
 fn neighbours(a: &Hung, b: &Hung) -> bool {
-    let faces = a.faces();
-    let right = a.quad.matrix3.x_axis.normalize_or_zero();
-    let up = a.quad.matrix3.y_axis.normalize_or_zero();
+    let (a_faces, b_faces) = (a.faces(), b.faces());
+    if a_faces.dot(b_faces) < SAME_FACING {
+        return false;
+    }
+    let faces = (a_faces + b_faces).normalize_or_zero();
+    let a_across = a.quad.matrix3.x_axis.normalize_or_zero();
+    let b_across = b.quad.matrix3.x_axis.normalize_or_zero();
+    // One turned upside down runs along the same line.
+    let b_across = match a_across.dot(b_across) < 0.0 {
+        true => -b_across,
+        false => b_across,
+    };
+    let across = a_across + b_across;
+    let right = (across - faces * across.dot(faces)).normalize_or_zero();
+    let up = faces.cross(right);
     let off = b.quad.translation - a.quad.translation;
     let ([a_wide, a_tall], [b_wide, b_tall]) = (a.extent(right, up), b.extent(right, up));
     let close = |apart: f64, a: f64, b: f64| apart.abs() - (a + b) / 2.0 <= a.max(b);
-    b.faces().dot(faces) >= SAME_FACING
-        && off.dot(faces).abs() <= PLANE_M
+    off.dot(faces).abs() <= PLANE_M
         && close(off.dot(right), a_wide, b_wide)
         && close(off.dot(up), a_tall, b_tall)
 }
@@ -728,6 +742,8 @@ fn bands(sorted: Vec<OnWall>, along: bool) -> Vec<Vec<OnWall>> {
 
 #[cfg(test)]
 mod tests {
+    use core::f64::consts::{FRAC_PI_2, FRAC_PI_4, PI};
+
     use client::{Client, Event, Input, Key};
     use glam::DQuat;
     use serde_json::Value;
@@ -1348,6 +1364,77 @@ mod tests {
     fn wall_of(from: u64, body: DVec3, pictures: &[(PartId, Hung)]) -> Wall {
         let viewed = *pictures.iter().find(|(id, _)| id.0 == from).unwrap();
         Wall::of(viewed, body, pictures)
+    }
+
+    proptest::proptest! {
+        /// On any wall, its pictures moved off it, turned on it and every
+        /// way a little, scaled: each picture is the neighbour of those that
+        /// are its neighbours, and the wall is one set, read in one order
+        /// from each of its pictures.
+        #[test]
+        fn a_wall_is_one_set_in_one_order_from_each_of_its_pictures(
+            placed in proptest::collection::vec(
+                (
+                    -6.0f64..6.0,
+                    -0.5f64..0.5,
+                    0.0f64..4.0,
+                    proptest::array::uniform2(0.3f64..2.5),
+                    -0.2f64..0.2,
+                    proptest::sample::select(vec![0.0, 0.1, FRAC_PI_4, FRAC_PI_2, PI]),
+                ),
+                2..10,
+            ),
+        ) {
+            let pictures: Vec<(PartId, Hung)> = placed
+                .iter()
+                .enumerate()
+                .map(|(i, &(x, off, z, [wide, tall], yaw, turn))| {
+                    let quad = hung(0.0, 0.0, wide, tall);
+                    let turned = DQuat::from_rotation_z(yaw) * DQuat::from_axis_angle(DVec3::NEG_Y, turn);
+                    let quad = DAffine3 {
+                        matrix3: DMat3::from_quat(turned) * quad.matrix3,
+                        translation: DVec3::new(x, off, z),
+                    };
+                    (PartId(i as u64 + 1), Hung { quad })
+                })
+                .collect();
+            for (a, one) in &pictures {
+                for (b, other) in &pictures {
+                    proptest::prop_assert_eq!(
+                        neighbours(one, other),
+                        neighbours(other, one),
+                        "{} and {}", a.0, b.0
+                    );
+                }
+            }
+            for (a, _) in &pictures {
+                let wall = wall_of(a.0, BEFORE, &pictures);
+                for (b, _) in &pictures {
+                    let from_b = wall_of(b.0, BEFORE, &pictures);
+                    let has = |wall: &Wall, id: &PartId| wall.order().contains(&id.0);
+                    proptest::prop_assert_eq!(has(&wall, b), has(&from_b, a), "{} and {}", a.0, b.0);
+                    if has(&wall, b) {
+                        proptest::prop_assert_eq!(wall.order(), from_b.order());
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn a_picture_yawed_a_little_beside_another_is_its_neighbour_from_both() {
+        let one = Hung {
+            quad: hung(0.0, 1.5, 1.2, 1.2),
+        };
+        let yawed = Hung {
+            quad: DAffine3 {
+                matrix3: DMat3::from_rotation_z(9f64.to_radians())
+                    * hung(0.0, 0.0, 1.2, 1.2).matrix3,
+                translation: DVec3::new(2.0, 0.0, 1.5),
+            },
+        };
+        assert!(neighbours(&one, &yawed));
+        assert!(neighbours(&yawed, &one));
     }
 
     const EVERY_WAY: Pad =
