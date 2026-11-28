@@ -77,6 +77,9 @@ struct Stage {
     /// Where the pointer was when the right button went down, while it is
     /// down: let go there, it was a tap.
     right_down: Option<Option<[f32; 2]>>,
+    /// The left button went down on a captured pointer and holds the key
+    /// that acts until it is let go.
+    acting: bool,
 }
 
 impl Stage {
@@ -112,6 +115,7 @@ impl Stage {
             last_frame: Instant::now(),
             looking: false,
             right_down: None,
+            acting: false,
         })
     }
 
@@ -348,10 +352,24 @@ impl ApplicationHandler for App {
                     }
                 }
                 match (self.client.pointing(), button) {
+                    // Let go, though what it acted on may have taken the
+                    // pointer since.
+                    (_, MouseButton::Left) if !down && stage.acting => {
+                        stage.acting = false;
+                        self.input.key(Key::Act, false);
+                    }
                     (true, MouseButton::Left) => self.input.key(Key::Use, down),
                     (true, MouseButton::Right) => stage.set_looking(down),
+                    // Captured, the button is the key that acts, on what
+                    // the eye looks at.
                     (false, MouseButton::Left) if down && !self.client.controls_lent() => {
-                        stage.set_looking(true)
+                        match stage.looking {
+                            true => {
+                                stage.acting = true;
+                                self.input.key(Key::Act, true);
+                            }
+                            false => stage.set_looking(true),
+                        }
                     }
                     _ => {}
                 }

@@ -167,6 +167,9 @@ pub(crate) struct State {
     /// Where the secondary button went down, in client pixels, while it is
     /// down: let go within a few pixels of it, it was a tap.
     secondary_down: Option<(f64, f64)>,
+    /// The primary button went down on a captured pointer and holds the
+    /// key that acts until it is let go.
+    acting: bool,
     /// The fingers on the canvas: the stick, the one that looks, the pinch.
     fingers: touch::Fingers,
     /// The part of the canvas the page leaves clear of what it lays over
@@ -281,6 +284,7 @@ impl Engine {
             looking: false,
             files: FILES.to_owned(),
             secondary_down: None,
+            acting: false,
             fingers: touch::Fingers::default(),
             clear: None,
             playing: moving::Playing::default(),
@@ -1097,7 +1101,15 @@ fn listen(canvas: &HtmlCanvasElement, state: &Rc<RefCell<State>>) -> Vec<Listene
                     _ => {}
                 }
             } else if event.button() == PRIMARY && !state.client.controls_lent() {
-                canvas.request_pointer_lock();
+                // Captured, the button is the key that acts, on what the
+                // eye looks at: the mouse looks and clicks, no cursor.
+                match locked(&canvas) {
+                    true => {
+                        state.acting = true;
+                        state.input.key(Key::Act, true);
+                    }
+                    false => canvas.request_pointer_lock(),
+                }
             }
         }
     };
@@ -1113,7 +1125,13 @@ fn listen(canvas: &HtmlCanvasElement, state: &Rc<RefCell<State>>) -> Vec<Listene
                 return;
             }
             match event.button() {
-                PRIMARY => state.input.key(Key::Use, false),
+                PRIMARY => {
+                    state.input.key(Key::Use, false);
+                    // Let go though what it acted on took the pointer.
+                    if core::mem::take(&mut state.acting) {
+                        state.input.key(Key::Act, false);
+                    }
+                }
                 SECONDARY => {
                     state.looking = false;
                     // Let go where it went down, it was a tap: what is under
