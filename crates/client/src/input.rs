@@ -161,6 +161,9 @@ pub struct Input {
     /// Whether the pointer's secondary button was tapped since the last
     /// update: pressed and let go without a drag.
     inspected: bool,
+    /// Where the primary button clicked, or a finger tapped, since the last
+    /// update, as fractions of the view from the top left.
+    clicked: Option<[f32; 2]>,
     /// Pointer motion in pixels, x right, y down.
     pub look: [f32; 2],
     /// Wheel motion in lines, positive zooms in: a line brings the camera a
@@ -318,6 +321,19 @@ impl Input {
         self.inspected = true;
     }
 
+    /// The primary button clicked on a free pointer, or a finger tapped,
+    /// at `at`, fractions of the view from the top left: what is pointed
+    /// at there is acted on, and while the controls are lent their holder
+    /// hears it. A captured pointer's click is [`Key::Act`] instead.
+    pub fn click(&mut self, at: [f32; 2]) {
+        self.clicked = Some(at);
+    }
+
+    /// Where a click waits for the next update, while one does.
+    pub fn clicked(&self) -> Option<[f32; 2]> {
+        self.clicked
+    }
+
     /// Takes the one shot input, leaving held keys in place.
     pub(crate) fn take_frame(&mut self) -> Taken {
         let taken = Taken {
@@ -328,6 +344,7 @@ impl Input {
             zoom: self.zoom,
             interrupted: self.interrupted,
             inspected: self.inspected,
+            clicked: self.clicked.take(),
         };
         self.look = [0.0; 2];
         self.zoom = 0.0;
@@ -351,6 +368,8 @@ pub(crate) struct Taken {
     pub interrupted: bool,
     /// Whether the pointer's secondary button was tapped.
     pub inspected: bool,
+    /// Where the primary button clicked, or a finger tapped.
+    pub clicked: Option<[f32; 2]>,
 }
 
 /// The keys read held until they come up, each at its slot of

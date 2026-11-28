@@ -392,6 +392,7 @@ impl Plugin for Ride {
                 vec![Offer {
                     id: OFFER_LEAVE,
                     on: On::Body,
+                    card: None,
                     thing: if way == HORSE {
                         word::HORSE
                     } else {
@@ -415,6 +416,7 @@ impl Plugin for Ride {
                     .map(|near| Offer {
                         id: near.number,
                         on: On::Point(near.at + up * (carry.saddle.y + OVER_SADDLE_M)),
+                        card: None,
                         thing: word::HORSE,
                         tap: None,
                         hold: Some(Hold {

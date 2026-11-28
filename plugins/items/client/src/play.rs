@@ -72,6 +72,7 @@ impl Items {
                 vec![Offer {
                     id: OFFER_LEAVE,
                     on: On::Body,
+                    card: None,
                     thing: word::CABINET,
                     tap: Some(word::LEAVE),
                     hold: None,
@@ -92,6 +93,7 @@ impl Items {
                         open.then_some(Offer {
                             id: offer,
                             on: On::Point(top),
+                            card: None,
                             thing: word::CABINET,
                             tap: Some(tap),
                             hold: None,

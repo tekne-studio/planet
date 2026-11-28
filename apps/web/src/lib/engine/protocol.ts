@@ -433,11 +433,11 @@ export type EngineEvent =
 	/** What the prompt offers, whenever that changes; null when nothing is offered. */
 	| { type: 'prompt'; prompt: Prompt | null }
 	/**
-	 * Where the prompt's point, the thing's top, is on the screen, every frame while the prompt is a point in view, as a
-	 * head's anchor; and where the body stands on the screen while it is seen, `[left, top, right, bottom]`, which the
-	 * prompt keeps clear of.
+	 * Where the prompt's point is on the screen, every frame while the prompt is a point in view, as a head's anchor;
+	 * where the body stands on the screen while it is seen, `[left, top, right, bottom]`, which the prompt keeps clear
+	 * of; and `within`, whether the card hangs centred on the point, on the thing itself, or just over its top.
 	 */
-	| { type: 'prompt_at'; x: number; y: number; distance_m: number; body: [number, number, number, number] | null }
+	| { type: 'prompt_at'; x: number; y: number; distance_m: number; body: [number, number, number, number] | null; within: boolean }
 	/** How far the ring around the prompt's key has closed, 0 to 1, every frame a hold is held past a tap; 1 as it closes, then null once it is done, let go or broken. */
 	| { type: 'ring'; closed: number | null }
 	/** An offer was acted on, by the key, a finger or an agent: the card showing it sweeps its ring on a tap, pulses on a hold. */

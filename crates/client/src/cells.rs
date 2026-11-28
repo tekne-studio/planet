@@ -985,6 +985,24 @@ impl Cells {
         }
     }
 
+    /// How far along a line of sight the first cell built is, metres, to
+    /// the side of it the line meets: over every seat near enough to aim
+    /// at, as [`Cells::sight`] reaches. `None` when it meets none.
+    pub fn built_m(&self, from: DVec3, toward: DVec3) -> Option<f64> {
+        self.sites
+            .iter()
+            .filter(|site| !site.afar())
+            .filter_map(|site| {
+                let from = from - self.centre(site.seat.body());
+                let (_, path) = site.sight(from, toward);
+                let hit = site.volumes.trace(&path)?;
+                let axis = hit.face.axis;
+                let side = f64::from(hit.cell[axis] + i32::from(hit.face.positive));
+                Some((site.at(crossing(&path, axis, side)?) - from).dot(toward))
+            })
+            .reduce(f64::min)
+    }
+
     /// Where a line of sight goes into the ground of a body within
     /// `clear_m` of where it starts, both said from the body's centre:
     /// `None` when it does not. Where it does, how far along, and the

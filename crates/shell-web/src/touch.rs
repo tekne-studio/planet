@@ -1,6 +1,7 @@
 //! Fingers on the canvas, as a phone is held: a finger put down on the left
 //! half opens a stick where it lands and walks, one on the right looks, and
-//! a second one beside it pinches the eye nearer or farther. What they come
+//! a second one beside it pinches the eye nearer or farther. A finger that
+//! lifts where it went down, alone, taps: a click there. What they come
 //! to reaches the client through [`Input`], as a key's does: the client never
 //! knows a finger from a key.
 //!
@@ -36,6 +37,9 @@ pub(crate) struct Fingers {
 struct Finger {
     id: i32,
     at: [f32; 2],
+    /// Where it went down, while it has stayed within [`WAKE_PX`] of it
+    /// and pinched nothing: lifted, it taps there.
+    still: Option<[f32; 2]>,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -71,7 +75,11 @@ impl Fingers {
     /// that does pinches. Says whether the finger is held: a third that
     /// would only look is left alone.
     pub fn down(&mut self, id: i32, at: [f32; 2], width: f32) -> bool {
-        let finger = Finger { id, at };
+        let finger = Finger {
+            id,
+            at,
+            still: Some(at),
+        };
         if self.stick.is_none() && at[0] < width / 2.0 {
             self.stick = Some(Stick {
                 id,
@@ -82,7 +90,14 @@ impl Fingers {
         } else if self.look.is_none() {
             self.look = Some(finger);
         } else if self.pinch.is_none() {
-            self.pinch = Some(finger);
+            // Two fingers pinch: neither taps.
+            self.pinch = Some(Finger {
+                still: None,
+                ..finger
+            });
+            if let Some(look) = self.look.as_mut() {
+                look.still = None;
+            }
         } else {
             return false;
         }
@@ -120,22 +135,35 @@ impl Fingers {
                 input.look[0] += dx * LOOK_GAIN;
                 input.look[1] += dy * LOOK_GAIN;
                 look.at = at;
+                look.still = look.still.filter(|&from| len(sub(at, from)) <= WAKE_PX);
                 true
             }
             _ => false,
         }
     }
 
-    /// A finger lifts, or the browser takes it back. Says whether it was
-    /// one of these.
-    pub fn up(&mut self, id: i32, input: &mut Input) -> bool {
+    /// A finger lifts from a canvas `lifted` pixels wide and tall, or the
+    /// browser takes it back, `None`. Says whether it was one of these.
+    /// Lifted where it went down, alone, it taps there.
+    pub fn up(&mut self, id: i32, lifted: Option<[f32; 2]>, input: &mut Input) -> bool {
+        let tap = |at: [f32; 2], input: &mut Input| {
+            if let Some([width, height]) = lifted {
+                input.click([at[0] / width.max(1.0), at[1] / height.max(1.0)]);
+            }
+        };
         if let Some(stick) = self.stick.filter(|stick| stick.id == id) {
             self.moved |= stick.awake;
             self.stick = None;
             input.stick = [0.0; 2];
-        } else if self.look.is_some_and(|look| look.id == id) {
+            if !stick.awake {
+                tap(stick.center, input);
+            }
+        } else if let Some(look) = self.look.filter(|look| look.id == id) {
             // The one left of a pinch looks on from where it is.
             self.look = self.pinch.take();
+            if let Some(at) = look.still {
+                tap(at, input);
+            }
         } else if self.pinch.is_some_and(|pinch| pinch.id == id) {
             self.pinch = None;
         } else {
@@ -185,6 +213,7 @@ mod tests {
     use super::*;
 
     const WIDTH: f32 = 400.0;
+    const SIZE: [f32; 2] = [WIDTH, 800.0];
 
     #[test]
     fn a_stick_wakes_past_a_few_pixels_and_walks_where_it_points() {
@@ -203,7 +232,7 @@ mod tests {
                 .is_some_and(|said| said.contains(r#""center":[100.0,600.0]"#))
         );
         assert_eq!(fingers.told(), None);
-        assert!(fingers.up(1, &mut input));
+        assert!(fingers.up(1, Some(SIZE), &mut input));
         assert_eq!(input.stick, [0.0; 2]);
         assert_eq!(
             fingers.told().as_deref(),
@@ -239,7 +268,7 @@ mod tests {
         twice.zoom_by(2.0);
         assert!((input.zoom - twice.zoom).abs() < 1e-5);
         // The first lifts: the second looks on from where it is.
-        fingers.up(1, &mut input);
+        fingers.up(1, Some(SIZE), &mut input);
         fingers.moved(2, [320.0, 595.0], &mut input);
         assert_eq!(input.look, [10.0 * LOOK_GAIN, 0.0]);
     }
@@ -254,7 +283,33 @@ mod tests {
         assert!(fingers.down(3, [300.0, 300.0], WIDTH));
         assert!(!fingers.down(4, [350.0, 300.0], WIDTH));
         assert!(!fingers.moved(4, [360.0, 300.0], &mut input));
-        assert!(!fingers.up(4, &mut input));
+        assert!(!fingers.up(4, Some(SIZE), &mut input));
+    }
+
+    #[test]
+    fn a_finger_lifted_where_it_went_down_alone_taps_there() {
+        // On the look's half, and on the stick's before it wakes.
+        for at in [[300.0, 400.0], [100.0, 200.0]] {
+            let (mut fingers, mut input) = (Fingers::default(), Input::default());
+            fingers.down(1, at, WIDTH);
+            fingers.moved(1, [at[0] + 2.0, at[1]], &mut input);
+            assert!(fingers.up(1, Some(SIZE), &mut input));
+            assert_eq!(input.clicked(), Some([at[0] / SIZE[0], at[1] / SIZE[1]]));
+        }
+        // Dragged away and back, it looked; two fingers pinched; taken
+        // back by the browser, it lifted nowhere: no tap.
+        let (mut fingers, mut input) = (Fingers::default(), Input::default());
+        fingers.down(1, [300.0, 400.0], WIDTH);
+        fingers.moved(1, [340.0, 400.0], &mut input);
+        fingers.moved(1, [300.0, 400.0], &mut input);
+        fingers.up(1, Some(SIZE), &mut input);
+        fingers.down(1, [300.0, 400.0], WIDTH);
+        fingers.down(2, [320.0, 500.0], WIDTH);
+        fingers.up(2, Some(SIZE), &mut input);
+        fingers.up(1, Some(SIZE), &mut input);
+        fingers.down(1, [300.0, 400.0], WIDTH);
+        fingers.up(1, None, &mut input);
+        assert_eq!(input.clicked(), None);
     }
 
     #[test]

@@ -7,6 +7,10 @@
 //! times a press of the key into a tap or a hold, [`Press`], and hands the
 //! act to the plugin that offered it. With nothing offered and nothing
 //! pressed, nothing is picked and nothing is measured.
+//!
+//! A thing is offered by nearness, within [`REACH_M`] of the feet, or by
+//! the pointer, at any distance: what the pointer is on is the person's own
+//! choice, and comes before whatever is near.
 
 use glam::DVec3;
 use serde::Serialize;
@@ -37,6 +41,11 @@ pub struct Offer {
     /// Under 2^53, so it is whole wherever JSON is read.
     pub id: u64,
     pub on: On,
+    /// Where its card hangs, centred on this point of the thing itself, so
+    /// the card is on what it offers and pressed where it is seen: a
+    /// picture's, on the part of it in view. `None` hangs the card just
+    /// over the point it stands at.
+    pub card: Option<DVec3>,
     /// What it is: `board`, `horse`, `cabinet`.
     pub thing: &'static str,
     /// What a tap does: `ride`, `leave`, `play`. With none, a tap does
@@ -54,6 +63,11 @@ pub enum On {
     /// offered when it is within [`REACH_M`], whichever way the body faces,
     /// the nearest of several.
     Point(DVec3),
+    /// A thing the eye's pointer is on, at any distance, at this point of
+    /// it: the plugin found it under the pointer with nothing drawn before
+    /// it. Offered before every point within reach, the nearest of
+    /// several; a click on it acts.
+    Pointed(DVec3),
     /// What the body is in or on, to leave it: offered when no point is
     /// within reach.
     Body,
@@ -96,7 +110,7 @@ impl Prompt {
             plugin,
             id: offer.id,
             on: match offer.on {
-                On::Point(_) => Stands::Point,
+                On::Point(_) | On::Pointed(_) => Stands::Point,
                 On::Body => Stands::Body,
             },
             thing: offer.thing,
@@ -142,31 +156,41 @@ pub(crate) fn every(offered: &Offered) -> impl Iterator<Item = (&'static str, &O
         .flat_map(|(plugin, offers)| offers.iter().map(move |offer| (*plugin, offer)))
 }
 
-/// The one offer the prompt shows: the point within reach nearest the
-/// feet, whichever way the body faces, so a thing beside or just passed
-/// keeps its prompt; of two as near, the one nearer the middle of where
-/// the body faces. Only when no point is within reach, what the body is in
-/// or on.
+/// The one offer the prompt shows: what the pointer is on, first; else
+/// the point within reach nearest the feet, whichever way the body faces,
+/// so a thing beside or just passed keeps its prompt; of two as near, the
+/// one nearer the middle of where the body faces. Only when no point is
+/// within reach, what the body is in or on.
 pub(crate) fn choose<'a>(
     offers: impl Iterator<Item = (&'static str, &'a Offer)> + Clone,
     body: &Standing,
 ) -> Option<Prompt> {
-    let nearest = offers
-        .clone()
-        .filter_map(|(plugin, offer)| Some((plugin, offer, sight(body, offer.on)?)))
-        .min_by(|(_, _, a), (_, _, b)| {
-            a.away_m
-                .total_cmp(&b.away_m)
-                .then(b.middle.total_cmp(&a.middle))
-        })
-        .map(|(plugin, offer, _)| (plugin, offer));
-    nearest
+    let nearest = |pointed: bool| {
+        offers
+            .clone()
+            .filter(|(_, offer)| matches!(offer.on, On::Pointed(_)) == pointed)
+            .filter_map(|(plugin, offer)| Some((plugin, offer, sight(body, offer.on)?)))
+            .min_by(|(_, _, a), (_, _, b)| {
+                a.away_m
+                    .total_cmp(&b.away_m)
+                    .then(b.middle.total_cmp(&a.middle))
+            })
+            .map(|(plugin, offer, _)| (plugin, offer))
+    };
+    nearest(true)
+        .or_else(|| nearest(false))
         .or_else(|| offers.clone().find(|(_, offer)| offer.on == On::Body))
         .map(|(plugin, offer)| Prompt::of(plugin, offer))
 }
 
-/// Every offer within reach, whichever way the body faces: what an agent
-/// reads, and may act on by name.
+/// Whether the prompt is a thing the pointer is on: a click there acts on
+/// it.
+pub(crate) fn is_pointed(offered: &Offered, prompt: &Prompt) -> bool {
+    offer_of(offered, prompt).is_some_and(|offer| matches!(offer.on, On::Pointed(_)))
+}
+
+/// Every offer within reach, whichever way the body faces, and what the
+/// pointer is on: what an agent reads, and may act on by name.
 pub(crate) fn within_reach<'a>(
     offers: impl Iterator<Item = (&'static str, &'a Offer)>,
     body: &Standing,
@@ -180,7 +204,7 @@ pub(crate) fn within_reach<'a>(
                     away_m: None,
                     in_front: true,
                 },
-                On::Point(_) => {
+                On::Point(_) | On::Pointed(_) => {
                     let seen = sight(body, offer.on)?;
                     Reached {
                         prompt,
@@ -193,17 +217,25 @@ pub(crate) fn within_reach<'a>(
         .collect()
 }
 
-/// Where the prompt's offer stands in the world, while it is a point.
-pub(crate) fn point_of(offered: &Offered, prompt: &Prompt) -> Option<DVec3> {
+/// Where the prompt's card hangs in the world, while its offer is a
+/// point, and whether on the thing itself ([`Offer::card`]) or just over
+/// the point.
+pub(crate) fn card_of(offered: &Offered, prompt: &Prompt) -> Option<(DVec3, bool)> {
+    let offer = offer_of(offered, prompt)?;
+    match (offer.card, offer.on) {
+        (_, On::Body) => None,
+        (Some(card), _) => Some((card, true)),
+        (None, On::Point(point) | On::Pointed(point)) => Some((point, false)),
+    }
+}
+
+/// The prompt's offer, as its plugin offered it.
+fn offer_of<'a>(offered: &'a Offered, prompt: &Prompt) -> Option<&'a Offer> {
     offered
         .iter()
         .filter(|(plugin, _)| *plugin == prompt.plugin)
         .flat_map(|(_, offers)| offers)
         .find(|offer| offer.id == prompt.id)
-        .and_then(|offer| match offer.on {
-            On::Point(point) => Some(point),
-            On::Body => None,
-        })
 }
 
 /// The key held on an offer that has a hold: a tap if it is let go within
@@ -290,15 +322,17 @@ impl Sight {
     }
 }
 
-/// How an offered point is seen from the body: `None` past reach, and for
-/// an offer that stands at no point.
+/// How an offered point is seen from the body: `None` past reach, a
+/// pointed one at any distance, and for an offer that stands at no point.
 fn sight(body: &Standing, on: On) -> Option<Sight> {
-    let On::Point(point) = on else {
-        return None;
+    let (point, reach_m) = match on {
+        On::Point(point) => (point, REACH_M),
+        On::Pointed(point) => (point, f64::INFINITY),
+        On::Body => return None,
     };
     let toward = point - body.position;
     let away_m = toward.length();
-    if away_m > REACH_M {
+    if away_m > reach_m {
         return None;
     }
     let along = toward - body.up * toward.dot(body.up);
@@ -327,6 +361,7 @@ mod tests {
         Offer {
             id,
             on,
+            card: None,
             thing: "thing",
             tap: Some("use"),
             hold: None,
@@ -381,6 +416,29 @@ mod tests {
         }
         let offered = vec![("p", vec![offer(1, at(REACH_M + 0.1, 0.0))])];
         assert_eq!(chosen(&offered), None);
+    }
+
+    #[test]
+    fn what_the_pointer_is_on_is_offered_at_any_distance_before_what_is_near() {
+        let far = |away_m: f64| On::Pointed(DVec3::new(0.0, 0.0, -away_m));
+        let offered = vec![
+            ("near", vec![offer(1, at(1.0, 0.0))]),
+            ("pointed", vec![offer(2, far(200.0))]),
+            ("body", vec![offer(3, On::Body)]),
+        ];
+        assert_eq!(chosen(&offered), Some(("pointed", 2)));
+        assert!(is_pointed(
+            &offered,
+            &choose(every(&offered), &body()).unwrap()
+        ));
+        let near = choose(every(&offered[..1].to_vec()), &body()).unwrap();
+        assert!(!is_pointed(&offered, &near));
+        // Of two pointed, the nearer; an agent reads it as within reach.
+        let offered = vec![("a", vec![offer(1, far(40.0)), offer(2, far(9.0))])];
+        assert_eq!(chosen(&offered), Some(("a", 2)));
+        let reached = within_reach(every(&offered), &body());
+        assert_eq!(reached.len(), 2);
+        assert_eq!(reached[0].away_m, Some(40.0));
     }
 
     #[test]

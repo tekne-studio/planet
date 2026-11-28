@@ -147,6 +147,7 @@ fn update(build: &mut Build, client: &mut Client, eye: &Eye, using: bool, turnin
         keys,
         interrupted: false,
         inspected: false,
+        clicked: false,
         chord: Chord::default(),
         now_s: 0.0,
     };
@@ -814,6 +815,7 @@ fn escape_drops_a_stroke_half_drawn_and_so_does_a_shell_that_lets_go() {
         keys: &[],
         interrupted: true,
         inspected: false,
+        clicked: false,
         chord: Chord::default(),
         now_s: 0.0,
     };

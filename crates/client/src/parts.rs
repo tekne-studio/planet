@@ -1322,6 +1322,20 @@ impl Parts {
             * seat::seated(seat.sphere(generator), seat.sector(), pose)
     }
 
+    /// Whether a part is a picture drawn for a body: within `reach_m` of
+    /// it, the eye's reach for pictures, as [`Parts::pictures`] draws them.
+    pub(crate) fn picture_drawn(
+        &self,
+        generator: &Generator,
+        id: PartId,
+        body: (Body, DVec3),
+        reach_m: f64,
+    ) -> bool {
+        self.get(id).is_some_and(|(seat, part)| {
+            matches!(part.shape, Shape::Image(_)) && within(generator, seat, part, body, reach_m)
+        })
+    }
+
     /// The nearest part a line from `from` toward `toward`, unit, meets,
     /// and how far along, metres.
     pub fn pick(&self, generator: &Generator, from: DVec3, toward: DVec3) -> Option<(PartId, f64)> {
@@ -1548,7 +1562,7 @@ impl Parts {
             let Shape::Image(media) = part.shape else {
                 return None;
             };
-            if away_m(generator, seat, &part.pose, body) > reach_m {
+            if !within(generator, seat, part, body, reach_m) {
                 return None;
             }
             let world_from_quad = self.place_of(generator, seat, &part.pose) * part::IMAGE_QUAD;
@@ -1959,6 +1973,17 @@ fn waiting_mark(world: &DAffine3, clock_s: f64) -> DAffine3 {
 fn reach_of(reach_per_block_m: f64, pose: &Pose) -> f64 {
     let [x, y, z] = pose.scale;
     reach_per_block_m * x.max(y).max(z).max(1.0)
+}
+
+/// Whether a part stands within `reach_m` of a body: what is drawn of it.
+fn within(
+    generator: &Generator,
+    seat: Seat,
+    part: &Part,
+    body: (Body, DVec3),
+    reach_m: f64,
+) -> bool {
+    away_m(generator, seat, &part.pose, body) <= reach_m
 }
 
 pub(crate) fn away_m(generator: &Generator, seat: Seat, pose: &Pose, body: (Body, DVec3)) -> f64 {

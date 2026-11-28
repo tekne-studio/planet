@@ -734,6 +734,11 @@ impl State {
         self.client.set_view([width, height]);
         self.client
             .set_clear(self.clear.map(|part| part.map(|css| css * ratio)));
+        // Captured, the pointer is nowhere on the view: the eye aims
+        // through its middle.
+        if locked(&self.canvas) {
+            self.input.pointer = None;
+        }
         let frame = self.client.update(dt, &mut self.input);
         self.audio.tick(&frame.camera, self.client.sounds());
         let struck = self.client.drain_strikes();
@@ -1065,9 +1070,11 @@ fn listen(canvas: &HtmlCanvasElement, state: &Rc<RefCell<State>>) -> Vec<Listene
     };
     // While a plugin has the pointer, the primary button is its tool's and
     // the secondary one looks while it is held, so the pointer stays free to
-    // aim. Otherwise a press captures the pointer, and the camera has it
-    // until Escape. A finger on a world no tool aims at walks and looks
-    // instead, and captures nothing.
+    // aim. Otherwise a press on what is offered under the pointer clicks it,
+    // and anywhere else captures the pointer, the camera's until Escape;
+    // while the controls are lent the press clicks, for their holder. A
+    // finger on a world no tool aims at walks and looks instead, captures
+    // nothing, and a tap clicks.
     let down = {
         let (state, canvas) = (state.clone(), canvas.clone());
         move |event: web_sys::Event| {
@@ -1100,13 +1107,19 @@ fn listen(canvas: &HtmlCanvasElement, state: &Rc<RefCell<State>>) -> Vec<Listene
                     SECONDARY => state.looking = true,
                     _ => {}
                 }
-            } else if event.button() == PRIMARY && !state.client.controls_lent() {
+            } else if event.button() == PRIMARY {
+                let at = fraction(&canvas, &event);
                 // Captured, the button is the key that acts, on what the
                 // eye looks at: the mouse looks and clicks, no cursor.
                 match locked(&canvas) {
-                    true => {
+                    true if !state.client.controls_lent() => {
                         state.acting = true;
                         state.input.key(Key::Act, true);
+                    }
+                    true => state.input.click([0.5, 0.5]),
+                    false if state.client.controls_lent() || state.client.pointed() => {
+                        state.input.pointer = Some(at);
+                        state.input.click(at);
                     }
                     false => canvas.request_pointer_lock(),
                 }
@@ -1114,14 +1127,22 @@ fn listen(canvas: &HtmlCanvasElement, state: &Rc<RefCell<State>>) -> Vec<Listene
         }
     };
     // Let go, or taken back by the browser: a finger lifts either way.
-    let up = || {
-        let state = state.clone();
+    let up = |cancel: bool| {
+        let (state, canvas) = (state.clone(), canvas.clone());
         move |event: web_sys::Event| {
             let event: PointerEvent = event.unchecked_into();
             let mut state = state.borrow_mut();
             let state = &mut *state;
             keys::settle(&mut state.input, held(&event));
-            if finger(&event) && state.fingers.up(event.pointer_id(), &mut state.input) {
+            // Lifted, a finger that stayed put taps where it is; taken back,
+            // it taps nothing.
+            let size = [canvas.client_width() as f32, canvas.client_height() as f32];
+            let lifted = (!cancel).then_some(size);
+            if finger(&event)
+                && state
+                    .fingers
+                    .up(event.pointer_id(), lifted, &mut state.input)
+            {
                 return;
             }
             match event.button() {
@@ -1262,8 +1283,8 @@ fn listen(canvas: &HtmlCanvasElement, state: &Rc<RefCell<State>>) -> Vec<Listene
         Listener::add(page, "blur", blur(true)),
         Listener::add(page, "focus", focus),
         Listener::add(target, "pointerdown", down),
-        Listener::add(target, "pointerup", up()),
-        Listener::add(target, "pointercancel", up()),
+        Listener::add(target, "pointerup", up(false)),
+        Listener::add(target, "pointercancel", up(true)),
         Listener::add(target, "pointermove", motion),
         Listener::add(target, "contextmenu", menu),
         Listener::add(target, "touchstart", keep),

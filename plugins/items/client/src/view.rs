@@ -149,6 +149,7 @@ impl Items {
                 .map(|(_, top)| Offer {
                     id: OFFER_VIEW,
                     on: On::Point(top),
+                    card: None,
                     thing: word::PICTURE,
                     tap: Some(word::VIEW),
                     hold: None,
@@ -185,6 +186,7 @@ impl Items {
         vec![Offer {
             id: OFFER_LEAVE,
             on: On::Body,
+            card: None,
             thing: word::PICTURE,
             tap: Some(play::word::LEAVE),
             hold: None,

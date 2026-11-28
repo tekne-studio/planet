@@ -407,14 +407,17 @@ pub enum Event {
     },
     /// Where the prompt's point is on the screen, every frame while the
     /// prompt is a point in view: fractions of the viewport from the top
-    /// left, and how far it is, as [`Anchor`]; and where the body stands on
+    /// left, and how far it is, as [`Anchor`]; where the body stands on
     /// the screen while it is seen, `[left, top, right, bottom]`, which the
-    /// prompt keeps clear of.
+    /// prompt keeps clear of; and whether the card hangs centred on the
+    /// point, on the thing itself ([`crate::Offer::card`]), or just over
+    /// it.
     PromptAt {
         x: f32,
         y: f32,
         distance_m: f32,
         body: Option<[f32; 4]>,
+        within: bool,
     },
     /// How far the ring around the prompt's key has closed, 0 to 1, every
     /// frame a hold is held past a tap; 1 as it closes, then `None` once it

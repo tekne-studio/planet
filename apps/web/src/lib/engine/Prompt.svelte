@@ -8,7 +8,9 @@
 	// the key, the thing's name and what a tap and a hold do, in the
 	// offering plugin's own words. A thing in front has it floating by it,
 	// just over its top where the engine says, so card and thing read as
-	// one; it eases in as the thing becomes the choice and out as it stops
+	// one, or on the thing itself when the engine says `within`, a
+	// picture's on the part of it in view, so it is pressed where it is
+	// seen; it eases in as the thing becomes the choice and out as it stops
 	// being it, each where it stood, so two things in front never pop. With
 	// nothing in front, what the body is on is offered by the same card low
 	// in the middle, "Board [E] Leave"; on a touch screen under the left
@@ -100,7 +102,7 @@
 		const key = `${prompt.plugin}:${prompt.id}`;
 		const point: [number, number] = [at.x * width, at.y * height];
 		const body: Rect | null = at.body && [at.body[0] * width, at.body[1] * height, at.body[2] * width, at.body[3] * height];
-		const [dx, dy] = offset(place(key, point, body));
+		const [dx, dy] = at.within ? [-cardW / 2, -cardH / 2] : offset(place(key, point, body));
 		// Held inside the screen.
 		const x = Math.min(Math.max(point[0] + dx, EDGE.side), width - EDGE.side - cardW) - point[0];
 		const y = Math.min(Math.max(point[1] + dy, EDGE.top), height - EDGE.bottom - cardH) - point[1];

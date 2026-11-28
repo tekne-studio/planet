@@ -70,6 +70,7 @@ impl Plugin for Thing {
         host.offer(vec![Offer {
             id: 7,
             on,
+            card: None,
             thing: "thing",
             tap: self.tap,
             hold: self.hold,
@@ -101,6 +102,12 @@ fn past_reach(host: &Host<'_>) -> On {
 
 fn on_body(_: &Host<'_>) -> On {
     On::Body
+}
+
+/// A thing far ahead of the body that the pointer is on.
+fn pointed(host: &Host<'_>) -> On {
+    let body = host.body();
+    On::Pointed(body.position + body.facing * 40.0)
 }
 
 /// A client standing on dry land with these plugins on.
@@ -276,6 +283,27 @@ fn an_act_reaches_the_plugin_whose_offer_the_prompt_shows() {
 }
 
 #[test]
+fn what_the_pointer_is_on_comes_first_and_a_click_acts_on_it_alone() {
+    let mut client = with(vec![
+        Thing::tapped("front", ahead),
+        Thing::tapped("far", pointed),
+    ]);
+    let mut input = Input::default();
+    let events = frame(&mut client, &mut input);
+    assert_eq!(prompts(&events), vec![Some(("far", "thing"))]);
+    assert!(client.pointed());
+    input.click([0.5, 0.5]);
+    assert_eq!(acted(&frame(&mut client, &mut input)), vec!["far"]);
+    // A click on what is only near does nothing: the click is the
+    // pointer's.
+    let mut client = with(vec![Thing::tapped("front", ahead)]);
+    frame(&mut client, &mut input);
+    assert!(!client.pointed());
+    input.click([0.5, 0.5]);
+    assert_eq!(acted(&frame(&mut client, &mut input)), Vec::<String>::new());
+}
+
+#[test]
 fn a_plugin_switched_off_takes_its_offers_at_once() {
     let mut client = with(vec![
         Thing::tapped("front", ahead),
@@ -302,6 +330,7 @@ fn an_offer_with_no_tap_and_no_hold_is_refused_and_left_out() {
     let offer = |tap, hold| Offer {
         id: 1,
         on: On::Body,
+        card: None,
         thing: "pet",
         tap,
         hold,

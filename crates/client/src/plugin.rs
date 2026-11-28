@@ -204,6 +204,11 @@ pub struct Turn<'a> {
     /// has the pointer, so a thing in the world is picked to be looked at
     /// again from anywhere.
     pub inspected: bool,
+    /// Whether the primary button clicked on the view, or a finger tapped
+    /// it, since the last turn, where the eye's pointer is: the holder's
+    /// to read while the controls are lent, false for every other. Unlent,
+    /// a click acts on what the pointer is on ([`crate::On::Pointed`]).
+    pub clicked: bool,
     /// The clock, seconds: what a plugin moves by itself moves by it, so a
     /// shot at a fixed clock draws it the same every time.
     pub now_s: f64,
@@ -310,6 +315,8 @@ pub(crate) struct Lent<'a> {
     pub markers: &'a mut Markers,
     /// Where the moon is now.
     pub moon: DVec3,
+    /// How far from the body a picture is drawn, metres: the eye's own.
+    pub picture_reach_m: f64,
 }
 
 impl<'a> Lent<'a> {
@@ -341,6 +348,7 @@ impl<'a> Lent<'a> {
             offered: self.offered,
             markers: self.markers,
             moon: self.moon,
+            picture_reach_m: self.picture_reach_m,
         }
     }
 
@@ -1080,6 +1088,28 @@ impl Host<'_> {
             .take_charted(self.lent.generator, self.lent.controller.held_by())
     }
 
+    /// How far a line of sight from a point of the world along a direction,
+    /// unit, runs clear of what is built and of the ground, metres, up to
+    /// `reach_m`: whether a thing that far along it is seen. Cells are met
+    /// within the reach a hand aims in, the ground all the way.
+    pub fn clear_m(&self, from: DVec3, toward: DVec3, reach_m: f64) -> f64 {
+        let built_m = self.lent.cells.built_m(from, toward);
+        let reach_m = built_m.map_or(reach_m, |built_m| built_m.min(reach_m));
+        self.ground_hit(from, toward, reach_m)
+            .map_or(reach_m, |(_, away_m)| away_m)
+    }
+
+    /// Whether a picture is drawn: within the eye's reach for pictures of
+    /// the body, as the frame draws them.
+    pub fn picture_drawn(&self, id: PartId) -> bool {
+        self.lent.parts.picture_drawn(
+            self.lent.generator,
+            id,
+            self.lent.controller.held_by(),
+            self.lent.picture_reach_m,
+        )
+    }
+
     /// The nearest part a line from a point of the world along a direction,
     /// unit, meets, and how far along, metres.
     pub fn pick(&self, from: DVec3, toward: DVec3) -> Option<(PartId, f64)> {
@@ -1429,7 +1459,7 @@ impl Plugins {
         eye: &Eye,
         input: &Input,
         pad: Option<Pad>,
-        (interrupted, inspected): (bool, bool),
+        (interrupted, inspected, clicked): (bool, bool, bool),
         mut lent: Lent<'_>,
     ) {
         let before = *lent.pointer;
@@ -1449,6 +1479,7 @@ impl Plugins {
                 keys: &keys,
                 interrupted,
                 inspected,
+                clicked: clicked && lent.controls.holder() == Some(name),
                 now_s: lent.clock_s,
             };
             held.plugin.turn(&turn, &mut lent.again().host(name));

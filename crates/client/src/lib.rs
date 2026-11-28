@@ -85,7 +85,7 @@ use live::Live;
 use marker::Markers;
 pub use marker::{At as MarkerAt, Choice as MarkerChoice, Marked, Marker, Said as MarkerSaid};
 pub use model3d::ModelRefusal;
-pub use offer::{Act, Hold, Offer, On, Prompt, Reached, Stands, TAP_S};
+pub use offer::{Act, Hold, Offer, On, Prompt, REACH_M as OFFER_REACH_M, Reached, Stands, TAP_S};
 use offer::{Offered, Press, Pressed};
 pub use paces::{Arc, Backing, Flight, Jump, Least, Pace, Paces, Spring};
 pub use part::{
@@ -1248,6 +1248,7 @@ impl Client {
             offered: &mut self.offered,
             markers: &mut self.markers,
             moon,
+            picture_reach_m: f64::from(self.effects.picture_reach_m),
         };
         (&mut self.plugins, lent)
     }
@@ -1435,6 +1436,25 @@ impl Client {
         }
     }
 
+    /// Whether the prompt is a thing the pointer is on: a shell hands a
+    /// click on a free pointer to it ([`Input::click`]), where otherwise
+    /// the click would capture the pointer.
+    pub fn pointed(&self) -> bool {
+        self.prompt()
+            .is_some_and(|prompt| offer::is_pointed(&self.offered, &prompt))
+    }
+
+    /// A click: a tap on the prompt, when the prompt is what the pointer is
+    /// on and has one. A click on nothing pointed at does nothing.
+    fn click(&mut self) {
+        let pointed = self
+            .prompt()
+            .filter(|prompt| prompt.tap.is_some() && offer::is_pointed(&self.offered, prompt));
+        if let Some(prompt) = pointed {
+            self.act(prompt.plugin, prompt.id, Act::Tap);
+        }
+    }
+
     /// Hands an act on an offer to the plugin that offered it.
     fn act(&mut self, plugin: &'static str, id: u64, act: Act) {
         let (plugins, lent) = self.lend();
@@ -1496,7 +1516,7 @@ impl Client {
         let Some(prompt) = self.told_prompt.filter(|prompt| prompt.on == Stands::Point) else {
             return;
         };
-        let Some(point) = offer::point_of(&self.offered, &prompt) else {
+        let Some((point, within)) = offer::card_of(&self.offered, &prompt) else {
             return;
         };
         let projection = Projection::of(camera, self.aspect);
@@ -1523,6 +1543,7 @@ impl Client {
             y,
             distance_m,
             body,
+            within,
         });
     }
 
@@ -2426,18 +2447,36 @@ impl Client {
             fov_y: f64::from(camera.fov_y),
             aspect: f64::from(self.aspect),
             clear: self.clear(),
-            // A captured pointer aims through the middle of the view.
-            pointer: input.pointer.unwrap_or([0.5, 0.5]).map(f64::from),
+            // A click aims where it fell, a captured pointer through the
+            // middle of the view.
+            pointer: taken
+                .clicked
+                .or(input.pointer)
+                .unwrap_or([0.5, 0.5])
+                .map(f64::from),
         };
         // Each plugin's turn, then the cells drawn as the turns left them,
         // and kept in step with what the world holds near the body.
         // Away, the holder keeps the controls and is pressed nothing.
-        let pad = (self.controls_lent() && !self.away).then(|| self.controls.pad(input, tapped));
+        let held = self.controls_lent();
+        let pad = (held && !self.away).then(|| self.controls.pad(input, tapped));
         let (plugins, lent) = self.lend();
-        plugins.turn(&eye, input, pad, (taken.interrupted, taken.inspected), lent);
+        let clicked = taken.clicked.is_some();
+        plugins.turn(
+            &eye,
+            input,
+            pad,
+            (taken.interrupted, taken.inspected, clicked),
+            lent,
+        );
         self.tell_mode();
         self.tell_controls(input.playing());
         self.tell_prompt();
+        // A click on what the pointer is on acts on it; while the controls
+        // are lent the click was their holder's, in its turn.
+        if clicked && !held {
+            self.click();
+        }
         self.hold_on(dt, input.held(Key::Act) && !taken.interrupted);
         self.prompt_at(&camera);
         self.tell_markers(&camera);
