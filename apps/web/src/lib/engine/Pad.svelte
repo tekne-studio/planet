@@ -26,7 +26,8 @@
 	// sides held sideways, and what it leaves clear between is the game's:
 	// the page hands that part to the engine, which lays the game in it as
 	// large as it fits. With the cross, the whole glass is the pad's, so a
-	// finger off it opens no stick.
+	// finger off it opens no stick. No finger on the pad is the phone's
+	// (`Fingers.listen`).
 	interface Props {
 		/** What the holder is pressed by, each drawn once. */
 		controls: readonly Control[];
@@ -43,7 +44,6 @@
 	let { controls, sticking, words, onkey, onclear }: Props = $props();
 
 	const fingers = new Fingers((code, down) => onkey(code, down));
-	$effect(() => fingers.listen());
 
 	let ways = $state<Ways>(readWays(kept('ways')));
 	function switchWays() {
@@ -84,7 +84,14 @@
 	});
 </script>
 
-<div class="pad" class:glass={steers && ways === 'cross'} role="group" aria-label={t('engine.controls')} bind:this={pad}>
+<div
+	class="pad"
+	class:glass={steers && ways === 'cross'}
+	role="group"
+	aria-label={t('engine.controls')}
+	bind:this={pad}
+	{@attach (buttons) => fingers.listen(buttons)}
+>
 	<div class="clear" bind:this={clear}></div>
 	{#if steers}
 		<div class="ways">
@@ -92,9 +99,7 @@
 				type="button"
 				class="switch"
 				aria-label={t(ways === 'cross' ? 'engine.controls.toStick' : 'engine.controls.toCross')}
-				onpointerdown={(event) => event.preventDefault()}
-				onclick={switchWays}
-				oncontextmenu={(event) => event.preventDefault()}
+				{...fingers.tapped(switchWays)}
 			>
 				<Icon name={ways === 'cross' ? 'circle' : 'plus'} />
 			</button>
@@ -200,7 +205,6 @@
 		height: calc(2 * var(--thumb-h));
 		pointer-events: auto;
 		touch-action: none;
-		-webkit-touch-callout: none;
 	}
 	svg {
 		display: block;
@@ -248,11 +252,8 @@
 		font-weight: var(--fw-bold);
 		pointer-events: auto;
 		touch-action: none;
-		user-select: none;
-		-webkit-user-select: none;
-		-webkit-touch-callout: none;
 	}
-	button:active,
+	button[data-down],
 	button.held {
 		background: var(--action);
 		color: var(--action-text);

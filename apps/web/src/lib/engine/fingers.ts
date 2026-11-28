@@ -16,6 +16,11 @@ import { SvelteMap } from 'svelte/reactivity';
  * stick. A finger lifts wherever it is, off its button or off one gone,
  * and what is held when the buttons leave the screen is let go: no key
  * outlives its finger or its button.
+ *
+ * Every touch on the buttons is the page's alone: the phone never selects,
+ * magnifies, calls out, zooms or scrolls for a finger there, nor takes the
+ * finger away for it. A tap is heard as its finger lifts, since a touch the
+ * page keeps makes no click.
  */
 export class Fingers {
 	/** The keys each finger holds, by the pointer it is; read where a button shows it held. */
@@ -81,12 +86,40 @@ export class Fingers {
 
 	/** A button that presses `code` once, as a tap. */
 	tap(code: string): HTMLButtonAttributes {
+		return this.tapped(() => {
+			this.#onkey(code, true);
+			this.#onkey(code, false);
+		});
+	}
+
+	/**
+	 * A button that does `done` once a finger that landed on it lifts over
+	 * it; one that slid off first does nothing. While a finger is down on
+	 * it, it says so by `data-down`, since a touch the page keeps is never
+	 * `:active`.
+	 */
+	tapped(done: () => void): HTMLButtonAttributes {
+		const landed = new Set<number>();
+		/** Lets the finger go, and says whether it was one that landed here. */
+		const lift = (event: PointerEvent & { currentTarget: EventTarget & HTMLElement }) => {
+			const was = landed.delete(event.pointerId);
+			event.currentTarget.toggleAttribute('data-down', landed.size > 0);
+			return was;
+		};
 		return {
-			onpointerdown: (event) => event.preventDefault(),
-			onclick: () => {
-				this.#onkey(code, true);
-				this.#onkey(code, false);
+			onpointerdown: (event) => {
+				event.preventDefault();
+				event.currentTarget.setPointerCapture(event.pointerId);
+				landed.add(event.pointerId);
+				event.currentTarget.toggleAttribute('data-down', true);
 			},
+			onpointerup: (event) => {
+				const box = event.currentTarget.getBoundingClientRect();
+				const x = event.clientX - box.left;
+				const y = event.clientY - box.top;
+				if (lift(event) && x >= 0 && x <= box.width && y >= 0 && y <= box.height) done();
+			},
+			onpointercancel: lift,
 			oncontextmenu: (event) => event.preventDefault()
 		};
 	}
@@ -97,12 +130,29 @@ export class Fingers {
 		return false;
 	}
 
-	/** Hears fingers lift while the buttons are on the screen, and lets every key go when they leave: an `$effect`'s. */
-	listen(): () => void {
+	/**
+	 * Keeps every touch that lands in `buttons` from the phone, hears
+	 * fingers lift while they are on the screen, and lets every key go when
+	 * they leave: an attachment's.
+	 *
+	 * Only a touch cancelled as it starts is the page's alone: neither
+	 * `touch-action` nor `user-select` stops a phone's long press, its
+	 * second finger or its magnifier, and a pointer cancelled cancels only
+	 * the mouse's events. Svelte hears touches passively, so the cancel is
+	 * a listener of its own. A finger the browser still takes, the system's
+	 * gesture over the page, comes as `pointercancel`, which lets go what it
+	 * held as a lift does; the next touch is heard afresh.
+	 */
+	listen(buttons: EventTarget): () => void {
+		const keep = (event: Event) => {
+			if (event.cancelable) event.preventDefault();
+		};
 		const lift = (event: PointerEvent) => this.#lift(event.pointerId);
+		buttons.addEventListener('touchstart', keep, { passive: false });
 		window.addEventListener('pointerup', lift);
 		window.addEventListener('pointercancel', lift);
 		return () => {
+			buttons.removeEventListener('touchstart', keep);
 			window.removeEventListener('pointerup', lift);
 			window.removeEventListener('pointercancel', lift);
 			const codes = new Set([...this.#held.values()].flat());

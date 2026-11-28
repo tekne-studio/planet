@@ -10,8 +10,9 @@
 	// foot and rises in flight, down held sinks in flight, on one's own or
 	// aloft on a pegasus, the plane takes flight or lands, and the eye
 	// swings the camera into the head and out. They sit in the bottom right
-	// corner, where the right thumb rests. While the controls are lent, a
-	// holder's `Pad` takes their place.
+	// corner, where the right thumb rests, and no finger on them is the
+	// phone's (`Fingers.listen`). While the controls are lent, a holder's
+	// `Pad` takes their place.
 	interface Props {
 		/** Whether the body flies, on its own or aloft on what it rides. */
 		flying: boolean;
@@ -22,10 +23,9 @@
 	let { flying, onkey }: Props = $props();
 
 	const fingers = new Fingers((code, down) => onkey(code, down));
-	$effect(() => fingers.listen());
 </script>
 
-<div class="thumbs" role="group" aria-label={t('engine.touch')}>
+<div class="thumbs" role="group" aria-label={t('engine.touch')} {@attach (buttons) => fingers.listen(buttons)}>
 	<button type="button" class="eye" aria-label={t('engine.touch.eye')} {...fingers.tap('KeyP')}>
 		<Icon name="eye" />
 	</button>
@@ -66,11 +66,8 @@
 		color: var(--text);
 		font-size: calc(2 * var(--fs));
 		touch-action: none;
-		user-select: none;
-		-webkit-user-select: none;
-		-webkit-touch-callout: none;
 	}
-	button:active,
+	button[data-down],
 	button[aria-pressed='true'],
 	.held {
 		background: var(--action);

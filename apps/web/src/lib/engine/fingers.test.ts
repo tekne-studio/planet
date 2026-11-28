@@ -21,7 +21,8 @@ afterEach(() => {
 function pad() {
 	const pressed: string[] = [];
 	const fingers = new Fingers((code, down) => pressed.push(`${code} ${down ? 'down' : 'up'}`));
-	return { fingers, pressed, stop: fingers.listen() };
+	const buttons = new EventTarget();
+	return { fingers, pressed, buttons, stop: fingers.listen(buttons) };
 }
 
 /** A finger landing on the button `attrs` makes, by its pointer. */
@@ -37,6 +38,11 @@ function slide(attrs: ReturnType<Fingers['hold']>, finger: number, x: number, y:
 /** A finger lifting, wherever it is: the page hears it. */
 function lift(finger: number) {
 	page.window.dispatchEvent(Object.assign(new Event('pointerup'), { pointerId: finger }));
+}
+
+/** The browser taking a finger back: the page hears it as it hears a lift. */
+function cancel(finger: number) {
+	page.window.dispatchEvent(Object.assign(new Event('pointercancel'), { pointerId: finger }));
 }
 
 describe('fingers on buttons that stand in for keys', () => {
@@ -166,9 +172,67 @@ describe('fingers on buttons that stand in for keys', () => {
 		expect(pressed.at(-1)).toBe('ArrowLeft up');
 	});
 
-	test('a tap presses once', () => {
+	test('a finger the browser takes lets go what it held, and the next is heard', () => {
 		const { fingers, pressed } = pad();
-		fingers.tap('Escape').onclick!({} as never);
+		const a = fingers.hold('KeyZ', true);
+		land(a, 1);
+		land(fingers.hold('KeyX', true), 2);
+		cancel(1);
+		expect(pressed).toEqual(['KeyZ down', 'KeyX down', 'KeyZ up']);
+		expect(fingers.holds('KeyX')).toBe(true);
+		land(a, 1);
+		expect(pressed.at(-1)).toBe('KeyZ down');
+	});
+
+	test('a touch on the buttons is the page\'s alone, until they leave', () => {
+		const { buttons, stop } = pad();
+		const touch = () => {
+			const event = new Event('touchstart', { cancelable: true });
+			buttons.dispatchEvent(event);
+			return event.defaultPrevented;
+		};
+		expect(touch()).toBe(true);
+		stop();
+		expect(touch()).toBe(false);
+	});
+});
+
+describe('a tap', () => {
+	// A button 100 across at 0, 0, and a finger on it by its pointer.
+	const box = { left: 0, top: 0, width: 100, height: 60 };
+	const target = {
+		down: false,
+		setPointerCapture() {},
+		getBoundingClientRect: () => box,
+		toggleAttribute(name: string, on: boolean) {
+			if (name === 'data-down') this.down = on;
+		}
+	};
+	const at = (finger: number, x: number, y: number) =>
+		({ pointerId: finger, clientX: x, clientY: y, preventDefault() {}, currentTarget: target }) as never;
+
+	test('presses once as its finger lifts over it', () => {
+		const { fingers, pressed } = pad();
+		const leave = fingers.tap('Escape');
+		leave.onpointerdown!(at(1, 50, 30));
+		expect(pressed).toEqual([]);
+		expect(target.down).toBe(true);
+		leave.onpointerup!(at(1, 60, 40));
 		expect(pressed).toEqual(['Escape down', 'Escape up']);
+		expect(target.down).toBe(false);
+	});
+
+	test('does nothing for a finger that slid off, was taken, or landed elsewhere', () => {
+		let done = 0;
+		const { fingers } = pad();
+		const tap = fingers.tapped(() => done++);
+		tap.onpointerdown!(at(1, 50, 30));
+		tap.onpointerup!(at(1, 150, 30));
+		tap.onpointerdown!(at(2, 50, 30));
+		tap.onpointercancel!(at(2, 50, 30));
+		tap.onpointerup!(at(2, 50, 30));
+		tap.onpointerup!(at(3, 50, 30));
+		expect(done).toBe(0);
+		expect(target.down).toBe(false);
 	});
 });
