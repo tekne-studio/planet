@@ -131,6 +131,21 @@ describe('fingers on buttons that stand in for keys', () => {
 		]);
 	});
 
+	test('a finger that lands on the middle of the cross steers once it moves off it', () => {
+		const { fingers, pressed } = pad();
+		const box = { left: 55, top: 55, width: 90, height: 90 };
+		const target = { setPointerCapture() {}, getBoundingClientRect: () => box };
+		const cross = fingers.steer((x, y) => (Math.hypot(x, y) < 15 ? [] : x > 0 ? ['ArrowRight'] : ['ArrowLeft']));
+		const at = (x: number, y: number) =>
+			({ pointerId: 1, clientX: x, clientY: y, preventDefault() {}, currentTarget: target }) as never;
+		cross.onpointerdown!(at(100, 100));
+		expect(pressed).toEqual([]);
+		cross.onpointermove!(at(130, 100));
+		cross.onpointermove!(at(70, 100));
+		lift(1);
+		expect(pressed).toEqual(['ArrowRight down', 'ArrowLeft down', 'ArrowRight up', 'ArrowLeft up']);
+	});
+
 	test('a key the cross and a button both hold goes up with the last finger', () => {
 		const { fingers, pressed } = pad();
 		const target = {

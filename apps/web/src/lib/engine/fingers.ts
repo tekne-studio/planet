@@ -4,16 +4,18 @@ import { SvelteMap } from 'svelte/reactivity';
 /**
  * The keys that buttons on a touch screen press, by the name the web gives
  * each key. A finger holds the keys of the button it lands on until it
- * lifts or the page takes them: one for a button, one or two on a cross,
- * by where on it the finger is. Two fingers hold what both hold, and a key
- * two fingers hold goes up with the last. A finger that slides onto
- * another button that rolls lets the first go and holds the other, as a
- * thumb rolls across a game's A and B; off every button it keeps what it
- * held. On a cross it presses what is under it as it moves, off the cross
- * too. A press keeps the focus where it was, so the canvas holds on to the
- * finger on the stick. A finger lifts wherever it is, off its button or
- * off one gone, and what is held when the buttons leave the screen is let
- * go: no key outlives its finger or its button.
+ * lifts or the page takes them: one for a button, none, one or two on a
+ * cross, by where on it the finger is. Two fingers hold what both hold,
+ * and a key two fingers hold goes up with the last. A finger that slides
+ * onto another button that rolls lets the first go and holds the other, as
+ * a thumb rolls across a game's A and B; off every button it keeps what it
+ * held. On a cross it presses what is under it from the moment it lands
+ * until it lifts, off the cross too: one that lands where nothing is
+ * pressed, the cross's middle, presses as it moves off it. A press keeps
+ * the focus where it was, so the canvas holds on to the finger on the
+ * stick. A finger lifts wherever it is, off its button or off one gone,
+ * and what is held when the buttons leave the screen is let go: no key
+ * outlives its finger or its button.
  */
 export class Fingers {
 	/** The keys each finger holds, by the pointer it is; read where a button shows it held. */
@@ -109,13 +111,13 @@ export class Fingers {
 		};
 	}
 
-	/** The new keys go down before the old ones go up, so a roll never leaves a frame with neither. */
+	/** The new keys go down before the old ones go up, so a roll never leaves a frame with neither. A finger is held even where it presses nothing, so its moves are heard. */
 	#press(finger: number, codes: readonly string[]) {
-		const was = this.#held.get(finger) ?? [];
-		if (was.length === codes.length && was.every((code) => codes.includes(code))) return;
+		const was = this.#held.get(finger);
+		if (was && was.length === codes.length && was.every((code) => codes.includes(code))) return;
 		for (const code of codes) if (!this.holds(code)) this.#onkey(code, true);
 		this.#held.set(finger, codes);
-		this.#letGo(was);
+		this.#letGo(was ?? []);
 	}
 
 	#lift(finger: number) {
