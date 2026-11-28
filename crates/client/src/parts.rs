@@ -393,6 +393,12 @@ pub struct Parts {
     /// which buckets each is in, to take it out again.
     buckets: HashMap<(Seat, [i32; 2]), Vec<PartId>>,
     bucketed: HashMap<PartId, Vec<(Seat, [i32; 2])>>,
+    /// Every part's frame and ball, by its name: what a line of the world
+    /// is asked against before a part's own box.
+    bounds: BTreeMap<PartId, Bound>,
+    /// The parts that are pictures, by their names: what a line asks
+    /// first when it looks for one.
+    pictures: BTreeSet<PartId>,
     /// The parts whose box reaches past the edge of their sector: a body on
     /// the next sector may stand on them, so every column of their body
     /// asks them.
@@ -410,6 +416,38 @@ pub struct Parts {
     /// The marks a hand shows over the world this frame: cubes in a paint,
     /// each where its transform puts it, drawn over everything.
     marks: Vec<ModelDraw>,
+}
+
+/// Where a part stands, kept as it is held: the flat frame of its anchor,
+/// and the ball its box stays within. A line of the world asks a part's box
+/// only where it passes through its ball, and the frame, which the seat's
+/// curve makes dear, is made once.
+#[derive(Clone, Copy, Debug)]
+struct Bound {
+    body: Body,
+    /// The world, from the centre of the part's body, from the flat frame
+    /// of its anchor ([`seat::frame`]): the ball's centre is its
+    /// translation.
+    frame: DAffine3,
+    /// How far a corner of the box reaches from the anchor, metres: the
+    /// ball's radius.
+    reach_m: f64,
+}
+
+impl Bound {
+    fn of(generator: &Generator, seat: Seat, part: &Part) -> Self {
+        Self {
+            body: seat.body(),
+            frame: seat::frame(seat.sphere(generator), seat.sector(), part.pose.at),
+            reach_m: part.reach() * BLOCK_M,
+        }
+    }
+
+    /// Whether the part's anchor is within `reach_m` of a body, on the
+    /// body it stands on: as [`within`] measures it.
+    fn within(&self, body: (Body, DVec3), reach_m: f64) -> bool {
+        self.body == body.0 && self.frame.translation.distance(body.1) <= reach_m
+    }
 }
 
 /// A mark a hand shows over the world: a unit cube in a paint, placed by a
@@ -460,6 +498,10 @@ impl Parts {
             }
         }
         self.bucketed.insert(id, cells);
+        self.bounds.insert(id, Bound::of(generator, seat, &part));
+        if matches!(part.shape, Shape::Image(_)) {
+            self.pictures.insert(id);
+        }
         before
     }
 
@@ -476,7 +518,19 @@ impl Parts {
             }
         }
         self.edges.retain(|held| *held != id);
+        self.bounds.remove(&id);
+        self.pictures.remove(&id);
         Some(was)
+    }
+
+    /// Lets go of every part, out of every index kept of them.
+    fn let_go_all(&mut self) {
+        self.held.clear();
+        self.buckets.clear();
+        self.bucketed.clear();
+        self.edges.clear();
+        self.bounds.clear();
+        self.pictures.clear();
     }
 
     /// A world keeps the parts from here on: what was held is forgotten,
@@ -484,7 +538,7 @@ impl Parts {
     /// the chart, whose answer says the home. An account's choices are the
     /// world's from here on.
     pub(crate) fn link(&mut self, me: u32, account: bool) {
-        self.held.clear();
+        self.let_go_all();
         self.revision += 1;
         self.done.clear();
         self.undone.clear();
@@ -500,7 +554,7 @@ impl Parts {
 
     /// The world is gone, and what it kept with it.
     pub(crate) fn unlink(&mut self) {
-        self.held.clear();
+        self.let_go_all();
         self.revision += 1;
         self.done.clear();
         self.undone.clear();
@@ -1324,49 +1378,97 @@ impl Parts {
 
     /// Whether a part is a picture drawn for a body: within `reach_m` of
     /// it, the eye's reach for pictures, as [`Parts::pictures`] draws them.
-    pub(crate) fn picture_drawn(
-        &self,
-        generator: &Generator,
-        id: PartId,
-        body: (Body, DVec3),
-        reach_m: f64,
-    ) -> bool {
-        self.get(id).is_some_and(|(seat, part)| {
-            matches!(part.shape, Shape::Image(_)) && within(generator, seat, part, body, reach_m)
-        })
+    pub(crate) fn picture_drawn(&self, id: PartId, body: (Body, DVec3), reach_m: f64) -> bool {
+        self.pictures.contains(&id)
+            && self
+                .bounds
+                .get(&id)
+                .is_some_and(|bound| bound.within(body, reach_m))
     }
 
     /// The nearest part a line from `from` toward `toward`, unit, meets,
     /// and how far along, metres.
-    pub fn pick(&self, generator: &Generator, from: DVec3, toward: DVec3) -> Option<(PartId, f64)> {
-        self.hit(generator, from, toward)
+    pub fn pick(&self, from: DVec3, toward: DVec3) -> Option<(PartId, f64)> {
+        self.hit(from, toward)
             .map(|(id, away_m, _, _)| (id, away_m))
     }
 
     /// The first part a line of the world meets: which, how far along the
     /// line in metres, which way the side it meets faces in the world, and
     /// which side of the part's own box that is (`+z` its top).
-    pub fn hit(
-        &self,
-        generator: &Generator,
-        from: DVec3,
-        toward: DVec3,
-    ) -> Option<(PartId, f64, DVec3, DVec3)> {
-        self.all()
-            .filter_map(|(id, seat, part)| {
-                // The line in the flat frame of the part's anchor, in blocks.
-                let frame = seat::frame(seat.sphere(generator), seat.sector(), part.pose.at);
-                let inward = frame.inverse();
-                let flat_from = inward.transform_point3(from - self.centre(seat.body()))
-                    + DVec3::from(part.pose.at);
-                let flat_toward = inward.transform_vector3(toward).normalize();
-                let (blocks, side) = part.hit_side(flat_from, flat_toward)?;
-                let outward = frame
-                    .transform_vector3(part.pose.inward().inverse().transform_vector3(side))
-                    .normalize();
-                Some((id, blocks * BLOCK_M, outward, side))
+    pub fn hit(&self, from: DVec3, toward: DVec3) -> Option<(PartId, f64, DVec3, DVec3)> {
+        self.bounds
+            .iter()
+            .filter_map(|(&id, bound)| {
+                let (away_m, outward, side) = self.meets(id, bound, from, toward, f64::INFINITY)?;
+                Some((id, away_m, outward, side))
             })
             .min_by(|a, b| a.1.total_cmp(&b.1))
+    }
+
+    /// The picture drawn for a body that a line of the world meets first of
+    /// all the parts, and how far along, metres: drawn as
+    /// [`Parts::picture_drawn`] says. The pictures are asked first, and the
+    /// other parts only short of the nearest one met, so a line that meets
+    /// no picture drawn asks nothing else.
+    pub fn pick_picture(
+        &self,
+        from: DVec3,
+        toward: DVec3,
+        body: (Body, DVec3),
+        reach_m: f64,
+    ) -> Option<(PartId, f64)> {
+        let (picture, away_m) = self
+            .pictures
+            .iter()
+            .filter_map(|&id| {
+                let bound = self.bounds.get(&id)?;
+                if !bound.within(body, reach_m) {
+                    return None;
+                }
+                let (away_m, ..) = self.meets(id, bound, from, toward, f64::INFINITY)?;
+                Some((id, away_m))
+            })
+            .min_by(|a, b| a.1.total_cmp(&b.1))?;
+        let hidden = self.bounds.iter().any(|(&id, bound)| {
+            id != picture
+                && self
+                    .meets(id, bound, from, toward, away_m)
+                    .is_some_and(|(before_m, ..)| before_m < away_m)
+        });
+        (!hidden).then_some((picture, away_m))
+    }
+
+    /// Where a line of the world meets one part's box, no further than
+    /// `reach_m` along it: how far, metres, which way the side it meets
+    /// faces in the world, and which side of the part's own box it is.
+    /// What does not pass through the part's ball is not asked further.
+    fn meets(
+        &self,
+        id: PartId,
+        bound: &Bound,
+        from: DVec3,
+        toward: DVec3,
+        reach_m: f64,
+    ) -> Option<(f64, DVec3, DVec3)> {
+        let centre = self.centre(bound.body);
+        let to = bound.frame.translation + centre - from;
+        let along = to.dot(toward);
+        let r = bound.reach_m;
+        if along < -r || along - r > reach_m || to.length_squared() - along * along > r * r {
+            return None;
+        }
+        let (_, part) = self.held.get(&id)?;
+        // The line in the flat frame of the part's anchor, in blocks.
+        let inward = bound.frame.inverse();
+        let flat_from = inward.transform_point3(from - centre) + DVec3::from(part.pose.at);
+        let flat_toward = inward.transform_vector3(toward).normalize();
+        let (blocks, side) = part.hit_side(flat_from, flat_toward)?;
+        let outward = bound
+            .frame
+            .transform_vector3(part.pose.inward().inverse().transform_vector3(side))
+            .normalize();
+        Some((blocks * BLOCK_M, outward, side))
     }
 
     /// What a body with its feet `feet_m` over the datum, standing in a
@@ -2510,6 +2612,79 @@ mod tests {
         );
     }
 
+    proptest::proptest! {
+        /// Among cubes and pictures turned every way, a line asked for the
+        /// picture it meets first is answered as asking every part answers:
+        /// the first part the line meets, when that is a picture drawn.
+        #[test]
+        fn the_picture_picked_first_is_the_first_part_met(
+            placed in proptest::collection::vec(
+                (
+                    proptest::bool::ANY,
+                    proptest::array::uniform3(-24.0f64..24.0),
+                    proptest::array::uniform3(0.1f64..8.0),
+                    proptest::array::uniform3(-1.0f64..1.0),
+                    0.0f64..6.3,
+                ),
+                1..24,
+            ),
+            aim in 0usize..24,
+            off in proptest::array::uniform3(-0.04f64..0.04),
+            reach_m in 4.0f64..24.0,
+        ) {
+            let generator = Generator::new(worldgen::Recipe::new(1)).unwrap();
+            let sphere = Seat::Sector(topology::Sector::new(0).unwrap()).sphere(&generator);
+            let seat = Seat::Sector(topology::Sector::new(0).unwrap());
+            let mut parts = Parts::default();
+            let base = [1000.0, 1000.0, 10.0];
+            let mut centres = Vec::new();
+            for &(picture, at, scale, axis, angle) in &placed {
+                let shape = match picture {
+                    true => Shape::Image(Media {
+                        width: 4,
+                        height: 3,
+                        millis: 0,
+                        thumb: ContentId([1; 32]),
+                        low: ContentId([2; 32]),
+                        full: ContentId([3; 32]),
+                        kind: part::ImageKind::Jpg,
+                    }),
+                    false => Shape::Cube,
+                };
+                let axis = DVec3::from(axis).try_normalize().unwrap_or(DVec3::Z);
+                let pose = Pose {
+                    at: [base[0] + at[0], base[1] + at[1], base[2] + at[2]],
+                    rotation: glam::DQuat::from_axis_angle(axis, angle),
+                    scale,
+                };
+                let part = Part {
+                    shape,
+                    pose,
+                    paint: 0,
+                    solid: true,
+                    shine: 0.0,
+                    reach_m: 0.0,
+                    name: None,
+                    muted: false,
+                    volume: 0.0,
+                };
+                parts.place(&generator, seat, part);
+                let world = seat::seated(sphere, seat.sector(), &pose);
+                centres.push(world.transform_point3(DVec3::new(0.0, 0.0, 0.5)));
+            }
+            let from = seat::frame(sphere, seat.sector(), [base[0], base[1], base[2] + 4.0]).translation;
+            let body = (Body::Planet, from);
+            // Toward one of them, a little aside: lines that meet parts,
+            // their edges and the gaps between them.
+            let toward = (centres[aim % centres.len()] - from).normalize() + DVec3::from(off);
+            let toward = toward.try_normalize().unwrap_or(DVec3::X);
+            let every = parts
+                .pick(from, toward)
+                .filter(|&(id, _)| parts.picture_drawn(id, body, reach_m));
+            proptest::prop_assert_eq!(parts.pick_picture(from, toward, body, reach_m), every);
+        }
+    }
+
     #[test]
     fn the_parts_near_a_column_are_read_off_their_buckets_once_each() {
         let generator = Generator::new(worldgen::Recipe::new(1)).unwrap();
@@ -2592,7 +2767,7 @@ mod tests {
         let world = parts.transform(&generator, id).unwrap();
         let top = world.transform_point3(DVec3::new(0.0, 0.0, 1.0));
         let up = top.normalize();
-        let (hit, away_m) = parts.pick(&generator, top + up * 3.0, -up).unwrap();
+        let (hit, away_m) = parts.pick(top + up * 3.0, -up).unwrap();
         assert_eq!(hit, id);
         assert!((away_m - 3.0).abs() < 1e-6, "{away_m}");
         // One model for every cube in a paint.

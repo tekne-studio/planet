@@ -105,6 +105,9 @@ const FOOTING_BUDGET_MS = 0.05;
 // it, the ground drawn along it marched each frame: at the far end of a
 // picture's reach, the march is under a hundredth of a frame's budget.
 const SIGHT_BUDGET_MS = 0.1;
+// The prompt asks the parts for a picture pointed at each frame: every
+// part's ball, when the line meets one, a fraction of the march's budget.
+const PICK_BUDGET_MS = 0.05;
 {
 	bench.sight_start();
 	const cost = (away: number, rounds: number) => {
@@ -155,6 +158,15 @@ const SIGHT_BUDGET_MS = 0.1;
 	const ms = (performance.now() - start) / rounds;
 	report(`planet: four footings among ${count} parts, one body one step`, ms * 4, FOOTING_BUDGET_MS);
 	console.log(`     ${(ms * 1000).toFixed(1)} us a footing`);
+	const pick = (atPicture: boolean) => {
+		bench.parts_pick(rounds, atPicture);
+		const start = performance.now();
+		bench.parts_pick(rounds, atPicture);
+		return (performance.now() - start) / rounds;
+	};
+	const [at, past] = [pick(true), pick(false)];
+	report(`planet: a picture pointed at among ${count} parts`, at, PICK_BUDGET_MS);
+	console.log(`     ${(at * 1000).toFixed(1)} us at the picture, ${(past * 1000).toFixed(1)} us at none`);
 }
 
 // A platform of 64 laid on a solid base over the steepest plot near the test

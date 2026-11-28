@@ -189,11 +189,9 @@ impl Items {
         // A click on another picture in view goes to it; anywhere else,
         // the view is left.
         if turn.clicked {
-            let (from, toward) = turn.eye.sight();
-            let other = host
-                .pick(from, toward)
+            let other = pointed(host, &turn.eye)
                 .map(|(id, _)| id)
-                .filter(|&id| id != viewing.picture && host.picture_drawn(id));
+                .filter(|&id| id != viewing.picture);
             match other {
                 Some(other) => self.view(other, host),
                 None => {
@@ -394,8 +392,8 @@ fn offered(host: &Host<'_>, eye: &Eye) -> Option<(PartId, On, DVec3)> {
 /// while one pixel of the view shows it.
 fn pointed(host: &Host<'_>, eye: &Eye) -> Option<(PartId, On)> {
     let (from, toward) = eye.sight();
-    let (id, away_m) = host.pick(from, toward)?;
-    if !host.picture_drawn(id) || host.clear_m(from, toward, away_m) < away_m {
+    let (id, away_m) = host.pick_picture(from, toward)?;
+    if host.clear_m(from, toward, away_m) < away_m {
         return None;
     }
     Some((id, On::Pointed(from + toward * away_m)))

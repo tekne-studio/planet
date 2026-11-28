@@ -1122,7 +1122,6 @@ impl Host<'_> {
     /// the body, as the frame draws them.
     pub fn picture_drawn(&self, id: PartId) -> bool {
         self.lent.parts.picture_drawn(
-            self.lent.generator,
             id,
             self.lent.controller.held_by(),
             self.lent.picture_reach_m,
@@ -1132,14 +1131,27 @@ impl Host<'_> {
     /// The nearest part a line from a point of the world along a direction,
     /// unit, meets, and how far along, metres.
     pub fn pick(&self, from: DVec3, toward: DVec3) -> Option<(PartId, f64)> {
-        self.lent.parts.pick(self.lent.generator, from, toward)
+        self.lent.parts.pick(from, toward)
+    }
+
+    /// The picture drawn that a line of the world meets before any other
+    /// part, and how far along, metres. The pictures drawn are asked first
+    /// and the other parts only short of the nearest, so a line that meets
+    /// no picture drawn asks nothing else.
+    pub fn pick_picture(&self, from: DVec3, toward: DVec3) -> Option<(PartId, f64)> {
+        self.lent.parts.pick_picture(
+            from,
+            toward,
+            self.lent.controller.held_by(),
+            self.lent.picture_reach_m,
+        )
     }
 
     /// The first part a line of the world meets, and the side it meets.
     pub fn hit_part(&self, from: DVec3, toward: DVec3) -> Option<PartHit> {
         self.lent
             .parts
-            .hit(self.lent.generator, from, toward)
+            .hit(from, toward)
             .map(|(id, away_m, outward, side)| PartHit {
                 id,
                 away_m,

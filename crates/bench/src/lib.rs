@@ -5,7 +5,10 @@
 use std::cell::RefCell;
 
 use client::collision;
-use client::{CUBE, Client, Event, Input, Key, Level, PartPose, Recipe, Seat, Shape};
+use client::{
+    CUBE, Client, ContentId, Event, ImageKind, Input, Key, Level, Media, PartPose, Recipe, Seat,
+    Shape,
+};
 use synth::Filter::{Band, High, Low, Open};
 use synth::Source::{Noise, Wave as Tone};
 use synth::Wave::{Saw, Square, Triangle};
@@ -267,12 +270,16 @@ thread_local! {
 const PARTS_AT: [f64; 2] = [0.41, 0.37];
 
 /// Stands a body among `count` cubes placed in a square around it, a block
-/// apart, and looks over them. The frame then draws every one, and the
-/// body's footing asks every one near it. The ground settles first: the
-/// descents time its arriving.
+/// apart, and a picture between them, and looks over them, the plugins
+/// plugged as in a world. The frame then draws every one, the body's
+/// footing asks every one near it, and the prompt asks for a picture
+/// pointed at. The ground settles first: the descents time its arriving.
 #[wasm_bindgen]
 pub fn parts_start(count: i32) {
     let mut client = Client::new(Recipe::new(1)).expect("the current generator version");
+    for plugin in plugins_client::all() {
+        client.plug(plugin);
+    }
     client.rehearse(Level::Admin);
     client.set_view([1280, 720]);
     let side = f64::from(client.sphere().blocks().side());
@@ -305,6 +312,30 @@ pub fn parts_start(count: i32) {
             .place_part(Seat::Sector(feet.seat.sector()), part)
             .expect("a builder places");
     }
+    // Between the cubes, a picture a few metres off, standing over them.
+    let picture = client::Part {
+        shape: Shape::Image(Media {
+            width: 4,
+            height: 3,
+            millis: 0,
+            thumb: ContentId([1; 32]),
+            low: ContentId([2; 32]),
+            full: ContentId([3; 32]),
+            kind: ImageKind::Jpg,
+        }),
+        pose: PartPose::upright([u + 4.5, v + 1.5, ground + 1.0], [3.0, 0.1, 4.0]),
+        paint: 0,
+        solid: false,
+        shine: 0.0,
+        reach_m: 0.0,
+        name: None,
+        muted: false,
+        volume: 0.0,
+    };
+    client
+        .host("bench")
+        .place_part(Seat::Sector(feet.seat.sector()), picture)
+        .expect("a builder places");
     client.settled_frame();
     client.drain_terrain_changes();
     client.drain_model_changes();
@@ -312,6 +343,47 @@ pub fn parts_start(count: i32) {
     let mut input = Input::default();
     input.key(Key::Forward, true);
     PARTS.with(|parts| *parts.borrow_mut() = Some((client, input)));
+}
+
+/// `rounds` lines of sight from the body's eye asked for the picture they
+/// meet first, as the prompt asks each frame: toward the picture among the
+/// parts, every part's ball asked short of it, or away from it, the
+/// pictures alone asked. The host times the call.
+#[wasm_bindgen]
+pub fn parts_pick(rounds: i32, at_picture: bool) -> f64 {
+    PARTS.with(|parts| {
+        let mut parts = parts.borrow_mut();
+        let (client, _) = parts.as_mut().expect("parts_start comes first");
+        let (from, toward) = sight_to_picture(client);
+        let toward = match at_picture {
+            true => toward,
+            false => -toward,
+        };
+        let host = client.host("bench");
+        (0..rounds)
+            .filter_map(|_| host.pick_picture(from, toward))
+            .map(|(_, away_m)| away_m)
+            .sum()
+    })
+}
+
+/// An eye over the body, over the cubes, and the way from it to the middle
+/// of the picture among them.
+fn sight_to_picture(client: &mut Client) -> (glam::DVec3, glam::DVec3) {
+    let picture = client
+        .parts()
+        .all()
+        .find(|(_, _, part)| matches!(part.shape, Shape::Image(_)))
+        .map(|(id, ..)| id)
+        .expect("a picture among the parts");
+    let host = client.host("bench");
+    let body = host.body();
+    let from = body.position + body.up * 3.0;
+    let middle = host
+        .part_transform(picture)
+        .expect("the picture stands")
+        .transform_point3(glam::DVec3::new(0.0, 0.0, 0.5));
+    (from, (middle - from).normalize())
 }
 
 /// One frame among the parts, the body walking through them. The host
@@ -873,6 +945,19 @@ mod tests {
     use super::*;
 
     #[test]
+    fn the_line_toward_the_picture_among_the_parts_meets_it_and_the_line_away_none() {
+        parts_start(400);
+        PARTS.with(|parts| {
+            let mut parts = parts.borrow_mut();
+            let (client, _) = parts.as_mut().unwrap();
+            let (from, toward) = sight_to_picture(client);
+            let host = client.host("bench");
+            assert!(host.pick_picture(from, toward).is_some());
+            assert!(host.pick_picture(from, -toward).is_none());
+        });
+    }
+
+    #[test]
     fn the_cabinet_in_front_is_played_and_runs_alone_once_the_eye_rests() {
         for count in [1, 4] {
             cabinets_start(count);
@@ -927,6 +1012,8 @@ pub fn sight(away_m: f64, rounds: i32) -> f64 {
         let mut sight = sight.borrow_mut();
         let (client, from, toward) = sight.as_mut().expect("sight_start comes first");
         let host = client.host("items");
-        (0..rounds).map(|_| host.clear_m(*from, *toward, away_m)).sum()
+        (0..rounds)
+            .map(|_| host.clear_m(*from, *toward, away_m))
+            .sum()
     })
 }
