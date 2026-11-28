@@ -224,6 +224,19 @@ export function parseReset(event: Record<string, unknown>): Resetting | null {
 	return { closed, x, y };
 }
 
+/** The picture viewed whole: what its builder calls it, and where it lies on the view, fractions from its top left. */
+export interface Viewing {
+	name: string | null;
+	at: [left: number, top: number, right: number, bottom: number];
+}
+
+/** Reads a `viewing` event. Null once none is viewed, or for one that is no view. */
+export function parseViewing(event: Record<string, unknown>): Viewing | null {
+	const { part, name, at } = event;
+	if (typeof part !== 'number' || !Array.isArray(at) || at.length !== 4 || !at.every((n) => typeof n === 'number')) return null;
+	return { name: typeof name === 'string' ? name : null, at: [at[0], at[1], at[2], at[3]] };
+}
+
 /** Reads a `refused` event. Null for a reason this front end has no words for. */
 export function parseRefused(event: Record<string, unknown>): Refusal | null {
 	return refusals.find((reason) => reason === event.reason) ?? null;

@@ -50,8 +50,9 @@ const PROMPT_AT: DVec3 = DVec3::new(0.0, -0.5, 1.0);
 impl Items {
     /// The turn of playing: the game played runs and gets what the
     /// controls press, and the eye follows its screen; with none played,
-    /// every cabinet near whose game may be played is offered.
-    pub(crate) fn play_turn(&mut self, turn: &Turn<'_>, host: &mut Host<'_>) {
+    /// every cabinet near whose game may be played is offered, while no
+    /// picture is viewed. Says the offers it makes.
+    pub(crate) fn play_turn(&mut self, turn: &Turn<'_>, host: &mut Host<'_>) -> Vec<Offer> {
         self.stations_turn(turn, host);
         if let Some(played) = self.played
             && !(host.holds_controls() && host.game_playable(played))
@@ -76,6 +77,7 @@ impl Items {
                     hold: None,
                 }]
             }
+            None if self.viewing.is_some() => Vec::new(),
             None => {
                 self.near = cabinets_near(host);
                 self.near
@@ -98,11 +100,11 @@ impl Items {
                     .collect()
             }
         };
-        host.offer(offers);
         // Over the game, laid in the middle of what the view leaves clear.
         let [left, top, right, bottom] = turn.eye.clear;
         let middle = [(left + right) / 2.0, (top + bottom) / 2.0];
         self.ring.say(host, resetting, middle);
+        offers
     }
 
     /// Presses the controls on the game `played`, and the reset they hold:
@@ -220,7 +222,7 @@ fn screen_of(host: &Host<'_>, cabinet: PartId) -> Option<DAffine3> {
 /// whichever binds first, and moved off its middle so the screen's middle
 /// is the clear part's: the game is laid there, as large as it is drawn,
 /// and nothing laid over the view covers it.
-fn facing(screen: DAffine3, eye: &Eye) -> Option<Look> {
+pub(crate) fn facing(screen: DAffine3, eye: &Eye) -> Option<Look> {
     let across = screen.matrix3.x_axis;
     let up = screen.matrix3.y_axis.normalize_or_zero();
     let out = across.cross(screen.matrix3.y_axis).normalize_or_zero();

@@ -1,9 +1,10 @@
 <script lang="ts">
 	import type { LayerProps } from '$lib/plugins/plugin';
+	import Caption from './Caption.svelte';
 	import Drop from './Drop.svelte';
 	import { games } from './games';
 	import Panel from './Panel.svelte';
-	import { parseHand, parseLandmarks, parseNear, parsePicked, parseRefused, parseReset, type Edge, type Finish, type Item, type LandmarkOne, type Mode, type NearOne, type Picked, type Refusal, type Resetting } from './protocol';
+	import { parseHand, parseLandmarks, parseNear, parsePicked, parseRefused, parseReset, parseViewing, type Edge, type Finish, type Item, type LandmarkOne, type Mode, type NearOne, type Picked, type Refusal, type Resetting, type Viewing } from './protocol';
 	import Reset from './Reset.svelte';
 
 	// Items over the world: what the plugin says is in hand, which part is
@@ -31,6 +32,8 @@
 	let edge = $state<Edge>('none');
 	let refused = $state<Refusal | null>(null);
 	let resetting = $state<Resetting | null>(null);
+	/** The picture viewed whole, while one is. */
+	let viewing = $state.raw<Viewing | null>(null);
 	/** Whether the list of what is near is open, and what it says. */
 	let listing = $state(false);
 	let near = $state<NearOne[]>([]);
@@ -80,6 +83,7 @@
 			else if (kind === 'near') near = parseNear(event) ?? near;
 			else if (kind === 'landmarks') landmarks = parseLandmarks(event) ?? landmarks;
 			else if (kind === 'reset') resetting = parseReset(event);
+			else if (kind === 'viewing') viewing = parseViewing(event);
 		});
 		// What is in hand was said before this layer listened: ask for it.
 		seam.command('state');
@@ -105,6 +109,9 @@
 {/if}
 {#if resetting}
 	<Reset {resetting} />
+{/if}
+{#if viewing?.name}
+	<Caption name={viewing.name} at={viewing.at} />
 {/if}
 {#if !(lent && touch)}
 	<Panel

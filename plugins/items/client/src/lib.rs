@@ -35,6 +35,7 @@ mod play;
 mod reset;
 mod stations;
 mod versus;
+mod view;
 
 use client::{
     Act, Cabinet, Clip, ContentId, Eye, Host, ImageKind, KeyAsk, Landmarked, Media, Name, Part,
@@ -226,6 +227,12 @@ pub const NEAR: &str = "near";
 /// place code that takes a body to it, and whether it is the home and a
 /// favourite.
 pub const LANDMARKS: &str = "landmarks";
+/// `items.view`: view a picture whole, the controls lent and the eye
+/// before it, by its name, `{"type":"items.view","part":7}`, within the
+/// reach a picture is looked for in; or, while one is viewed, the one
+/// beside it on its wall, `"step":1` to the right as the eye sees it, `-1`
+/// to the left. `leave` comes back.
+pub const VIEW: &str = "view";
 /// `items.crossed`: the body walked through a portal: which, the landmark
 /// it leads to, and the place the body now stands, `null` when the portal
 /// leads nowhere and the body stayed.
@@ -412,6 +419,13 @@ impl MediaBody {
             &self.full,
         )
     }
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Viewed {
+    part: Option<u64>,
+    step: Option<i32>,
 }
 
 #[derive(Deserialize)]
@@ -660,6 +674,8 @@ pub struct Items {
     using: bool,
     /// The cabinet played, while the controls are lent to its game.
     played: Option<PartId>,
+    /// The picture viewed, while the controls are lent to the view.
+    viewing: Option<view::Viewing>,
     /// The stations of games of several pads, and the one held.
     stations: stations::Stations,
     /// Start held on the game of one pad played, toward a reset.
@@ -700,6 +716,7 @@ impl Default for Items {
             ahead: false,
             using: false,
             played: None,
+            viewing: None,
             stations: stations::Stations::default(),
             start: reset::Held::default(),
             ring: reset::Ring::default(),
@@ -788,6 +805,14 @@ impl Items {
         }
         host.point(on);
         self.say_hand(host);
+    }
+
+    /// A cabinet played or a picture viewed takes the pointer's place: the
+    /// menu closes.
+    fn close_while_lent(&mut self, host: &mut Host<'_>) {
+        if (self.played.is_some() || self.viewing.is_some()) && self.editing {
+            self.edit(false, host);
+        }
     }
 
     /// Takes an item in hand or puts it down. The menu opens with it.
@@ -1421,6 +1446,23 @@ impl Plugin for Items {
             }
             LIST => self.say_near(host),
             CHART => host.chart(),
+            VIEW => match read(body, host) {
+                Some(Viewed {
+                    part: Some(part),
+                    step: None,
+                }) => {
+                    self.view_near(PartId(part), host);
+                    self.close_while_lent(host);
+                }
+                Some(Viewed {
+                    part: None,
+                    step: Some(step),
+                }) => self.view_beside(step, host),
+                Some(_) => {
+                    host.reject("a picture by its `part`, or a `step` along its wall".into())
+                }
+                None => {}
+            },
             FAVOUR => {
                 if let Some(Favoured { id, on }) = read(body, host) {
                     host.favour(id, on);
@@ -1497,11 +1539,12 @@ impl Plugin for Items {
     }
 
     fn act(&mut self, id: u64, act: Act, host: &mut Host<'_>) {
-        self.play_act(id, act, host);
-        // A cabinet played takes the pointer's place: the menu closes.
-        if self.played.is_some() && self.editing {
-            self.edit(false, host);
+        match id >= view::OFFER_LEAVE {
+            true if act == Act::Tap => self.view_act(id, host),
+            true => {}
+            false => self.play_act(id, act, host),
         }
+        self.close_while_lent(host);
     }
 
     /// One turn: a tap of the secondary button on a part picks it, from
@@ -1509,9 +1552,12 @@ impl Plugin for Items {
     /// places it; with the menu open the gizmo works.
     fn turn(&mut self, turn: &Turn<'_>, host: &mut Host<'_>) {
         self.eye = Some(turn.eye);
-        self.play_turn(turn, host);
-        // While a cabinet is played, the game is all of the turn.
-        if self.played.is_some() {
+        let mut offers = self.play_turn(turn, host);
+        offers.extend(self.view_turn(turn, host));
+        host.offer(offers);
+        // While a cabinet is played or a picture viewed, it is all of the
+        // turn.
+        if self.played.is_some() || self.viewing.is_some() {
             return;
         }
         // The body moved: through a pane, it is taken where the portal leads.
@@ -1563,6 +1609,7 @@ impl Plugin for Items {
     fn rest(&mut self, host: &mut Host<'_>) {
         self.using = false;
         self.leave(host);
+        self.leave_view(host);
         self.rest_station(host);
         if self.editing {
             self.edit(false, host);
