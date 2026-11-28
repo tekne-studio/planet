@@ -13,17 +13,20 @@
 //! it. The body stays where it stood.
 //!
 //! The picture's wall is one set ([`Wall`]): left and right step it in
-//! reading order, up and down go to the nearest picture above or below. A
-//! click on another picture in view goes to it; a click anywhere else, E
-//! on "Picture [E] Leave", Escape, or a touch screen's leave button gives
-//! the controls back, and the eye eases home.
+//! reading order, up and down go to the nearest picture above or below,
+//! the controls reading only the ways it steps, read again as its pictures
+//! change. A click on another picture in view goes to it; a click anywhere
+//! else, E on "Picture [E] Leave", Escape, or a touch screen's leave
+//! button gives the controls back, and the eye eases home. So does the
+//! items menu opened; a body in a passage views nothing.
 //!
 //! The eye is a view, and passes where a body would not: what stands
 //! between it and the picture, a wall behind the body or a part, is drawn
-//! as it stands. A picture that moves plays on: the eye is near it.
+//! as it stands, measured from the eye. A picture that moves plays before
+//! every other, heard at the eye.
 //!
 //! An agent views by the same words: `act` on the offer, or `items.view`
-//! with a picture by its name, at any distance, or a step along its wall
+//! with a picture by its part, at any distance, or a step along its wall
 //! or up it; `leave` to come back.
 
 use std::cmp::Ordering;
