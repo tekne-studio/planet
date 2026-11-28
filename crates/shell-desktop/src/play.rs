@@ -69,10 +69,15 @@ pub fn run(client: &mut Client, headless: &mut Headless, cabinet: &Cabinet) -> R
         for _ in 0..EASE {
             frame(client, headless);
         }
-        let lent = client
-            .drain_events()
-            .into_iter()
-            .any(|event| matches!(event, client::Event::ControlsChanged { plugin: Some(_) }));
+        let lent = client.drain_events().into_iter().any(|event| {
+            matches!(
+                event,
+                client::Event::ControlsChanged {
+                    plugin: Some(_),
+                    ..
+                }
+            )
+        });
         if !lent {
             return Err("--play: the cabinet in front lent no controls".into());
         }

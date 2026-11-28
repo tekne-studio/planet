@@ -186,6 +186,10 @@
 	let taps = $state(0);
 	/** The plugin the controls are lent to: the keys are its, and the bar says them. */
 	let holder = $state<string | null>(null);
+	/** Whether they came back unasked while the person played: the console's keys press nothing until Esc. */
+	let stopped = $state(false);
+	/** Whether the page is the game's: lent, or a game stopped under the person's keys. */
+	const lent = $derived(holder !== null || stopped);
 	let holds = $state(0);
 	let stats = $state<Extract<EngineEvent, { type: 'stats' }>>();
 	/** How long the world's day is, as the engine last said it. */
@@ -222,7 +226,7 @@
 	/** The holder's words, for its controls. */
 	const holderWords = $derived(mounted.find((plugin) => plugin.name === holder)?.words);
 	/** A touch screen's pad stands in for the world's thumbs while the controls are lent, leaving among its buttons. */
-	const pad = $derived(touch.current && holder !== null);
+	const pad = $derived(touch.current && lent);
 	// What a world's admin switches: the life of a world, a system of the
 	// core, then the plugins. The world says which are on, for both alike.
 	const switched: readonly { name: string; label: () => string }[] = [{ name: lifeLine, label: () => t('engine.life') }, ...plugins];
@@ -241,7 +245,7 @@
 		peers: () => peers,
 		anchors: () => anchors,
 		mode: () => mode,
-		lent: () => holder !== null,
+		lent: () => lent,
 		speed_mps: () => stats?.speed_mps ?? null,
 		altitude_m: () => stats?.altitude_m ?? null,
 		pace: () => stats?.pace ?? null
@@ -258,7 +262,7 @@
 	}
 
 	/** Whether the buttons over the world show: on every screen, while the controls are the body's own. */
-	const buttons = $derived(holder === null);
+	const buttons = $derived(!lent);
 
 	/** The seam under a plugin's name. */
 	function seamOf(plugin: string): Seam {
@@ -613,7 +617,7 @@
 		// The graphics dialog has the keys while it is open.
 		if (event.defaultPrevented || dialog) return;
 		if (event.key === 'Escape' && opened) return show(null);
-		if (event.code !== 'KeyO' || event.repeat || event.ctrlKey || event.metaKey || event.altKey || holder || typing(event.target)) return;
+		if (event.code !== 'KeyO' || event.repeat || event.ctrlKey || event.metaKey || event.altKey || lent || typing(event.target)) return;
 		toggle('settings');
 		if (opened === 'settings') view?.release();
 	}
@@ -626,6 +630,7 @@
 		if (event.type === 'pointer_changed' && event.plugin) opened = null;
 		if (event.type === 'controls_changed') {
 			holder = event.plugin;
+			stopped = event.stopped;
 			if (holder) opened = null;
 		}
 		if (isPluginEvent(event)) return heard(event);
@@ -833,7 +838,9 @@
 			{@render children()}
 		</Panel>
 	{/if}
-	{#if holder && !touch.current}
+	{#if stopped}
+		<Controls stopped touch={touch.current} />
+	{:else if holder && !touch.current}
 		<Controls words={holderWords} />
 	{/if}
 	{#if !pad}

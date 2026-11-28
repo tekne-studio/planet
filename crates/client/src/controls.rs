@@ -191,8 +191,8 @@ pub(crate) struct Controls {
     from: Option<(scene::Camera, f64)>,
     /// What a command holds down, until a command changes it.
     commanded: Pad,
-    /// Who the front end was last told holds them.
-    told: Option<&'static str>,
+    /// What the front end was last told of them.
+    told: Told,
 }
 
 impl Controls {
@@ -326,13 +326,29 @@ impl Controls {
         (laid > 0.0).then_some((shows, laid as f32))
     }
 
-    /// Who holds them, when that changed since the front end was told.
-    pub(crate) fn tell(&mut self) -> Option<Option<&'static str>> {
-        (self.told != self.holder).then(|| {
-            self.told = self.holder;
-            self.holder
+    /// Who holds them, and whether a game stopped under a person still
+    /// `playing` ([`Input::playing`]), when that changed since the front
+    /// end was told.
+    pub(crate) fn tell(&mut self, playing: bool) -> Option<Told> {
+        let now = Told {
+            holder: self.holder,
+            stopped: self.holder.is_none() && playing,
+        };
+        (self.told != now).then(|| {
+            self.told = now;
+            now
         })
     }
+}
+
+/// What a front end is told of the controls.
+#[derive(Clone, Copy, PartialEq, Eq, Default, Debug)]
+pub(crate) struct Told {
+    /// The plugin that holds them, or none.
+    pub holder: Option<&'static str>,
+    /// Whether they came back without the person asking while they
+    /// played: the console's keys still the game's, pressing nothing.
+    pub stopped: bool,
 }
 
 /// How far along an ease `eased` of the way is: slow out of the start and
@@ -608,14 +624,23 @@ mod tests {
 
     #[test]
     fn who_holds_them_is_told_on_change() {
+        let told = |holder, stopped| Some(Told { holder, stopped });
         let mut controls = Controls::default();
-        assert_eq!(controls.tell(), None);
+        assert_eq!(controls.tell(false), None);
         controls.lend("p", None);
-        assert_eq!(controls.tell(), Some(Some("p")));
+        assert_eq!(controls.tell(true), told(Some("p"), false));
         controls.lend("p", None);
-        assert_eq!(controls.tell(), None);
+        assert_eq!(controls.tell(true), None);
         controls.take_back();
-        assert_eq!(controls.tell(), Some(None));
+        assert_eq!(
+            controls.tell(true),
+            told(None, true),
+            "stopped under one playing"
+        );
+        assert_eq!(controls.tell(false), told(None, false));
+        controls.lend("p", None);
+        controls.take_back();
+        assert_eq!(controls.tell(false), None, "left as asked, nothing to tell");
     }
 
     #[test]

@@ -7,27 +7,40 @@
 	// clear of the prompt's card and the bars below, each control's keys,
 	// the first hand's of the console's (`keysNamed`), and what they press,
 	// in the holder's words (`said`), with what holding them does when the
-	// holder gives it something (`held`). Leaving is always the last.
+	// holder gives it something (`held`). Leaving is always the last. A game
+	// that stopped under the person's keys says so in their place: the keys
+	// press nothing until they leave, Esc on a keyboard, the pad's own on a
+	// touch screen.
 	interface Props {
 		/** Reads a key of the holder's words; a key it lacks comes back as it went. */
 		words?: (key: string) => string;
+		/** Whether the game stopped while played. */
+		stopped?: boolean;
+		/** Whether the screen is touched, its pad holding the way to leave. */
+		touch?: boolean;
 	}
 
-	let { words }: Props = $props();
+	let { words, stopped = false, touch = false }: Props = $props();
 </script>
 
 <ul class="controls" aria-label={t('engine.controls')}>
-	{#each CONTROLS as control (control)}
-		{@const press = said(control, words)}
-		{@const does = held(control, words)}
-		<li>
-			{#each keysNamed(PRESSES[control]) as keys, at (keys)}
-				{#if at > 0}<span class="or">{t('engine.controls.or')}</span>{/if}<kbd>{keys}</kbd>
-			{/each}
-			{does ? t('engine.controls.held', { press, does }) : press}
-		</li>
-	{/each}
-	<li><kbd>{t('engine.controls.leave.keys')}</kbd> {t('engine.controls.leave')}</li>
+	{#if stopped}
+		<li>{t('engine.controls.stopped')}</li>
+	{:else}
+		{#each CONTROLS as control (control)}
+			{@const press = said(control, words)}
+			{@const does = held(control, words)}
+			<li>
+				{#each keysNamed(PRESSES[control]) as keys, at (keys)}
+					{#if at > 0}<span class="or">{t('engine.controls.or')}</span>{/if}<kbd>{keys}</kbd>
+				{/each}
+				{does ? t('engine.controls.held', { press, does }) : press}
+			</li>
+		{/each}
+	{/if}
+	{#if !touch}
+		<li><kbd>{t('engine.controls.leave.keys')}</kbd> {t('engine.controls.leave')}</li>
+	{/if}
 </ul>
 
 <style>

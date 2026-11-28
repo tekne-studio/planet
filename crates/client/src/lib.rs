@@ -1584,11 +1584,13 @@ impl Client {
         });
     }
 
-    /// Says who holds the controls when the front end was told otherwise.
-    fn tell_controls(&mut self) {
-        if let Some(holder) = self.controls.tell() {
+    /// Says who holds the controls, and whether a game stopped under a
+    /// person still `playing`, when the front end was told otherwise.
+    fn tell_controls(&mut self, playing: bool) {
+        if let Some(told) = self.controls.tell(playing) {
             self.events.push(Event::ControlsChanged {
-                plugin: holder.map(str::to_owned),
+                plugin: told.holder.map(str::to_owned),
+                stopped: told.stopped,
             });
         }
     }
@@ -2433,7 +2435,7 @@ impl Client {
         let (plugins, lent) = self.lend();
         plugins.turn(&eye, input, pad, (taken.interrupted, taken.inspected), lent);
         self.tell_mode();
-        self.tell_controls();
+        self.tell_controls(input.playing());
         self.tell_prompt();
         self.hold_on(dt, input.held(Key::Act) && !taken.interrupted);
         self.prompt_at(&camera);

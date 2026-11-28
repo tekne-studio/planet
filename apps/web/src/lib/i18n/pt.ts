@@ -67,6 +67,7 @@ export const pt: Messages = {
 	'engine.waiting': '{s} s',
 	'engine.controls.leave.keys': 'Esc',
 	'engine.controls.leave': 'sair',
+	'engine.controls.stopped': 'O jogo parou',
 	'engine.avatar.loading': 'Carregando o avatar',
 	'engine.hint.undo.keys': 'Ctrl Z, Ctrl Shift Z',
 	'engine.hint.undo': 'desfazer e refazer, seja o que for',

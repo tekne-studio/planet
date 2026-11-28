@@ -63,6 +63,7 @@ export const zh: Messages = {
 	'engine.waiting': '{s} 秒',
 	'engine.controls.leave.keys': 'Esc',
 	'engine.controls.leave': '离开',
+	'engine.controls.stopped': '游戏已停止',
 	'engine.avatar.loading': '正在加载形象',
 	'engine.hint.undo.keys': 'Ctrl Z, Ctrl Shift Z',
 	'engine.hint.undo': '撤销与重做任何更改',

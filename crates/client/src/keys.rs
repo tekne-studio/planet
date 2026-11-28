@@ -41,6 +41,12 @@ pub fn press(
     lent: bool,
 ) -> bool {
     input.chord = chord;
+    // A game's keys stay its once the controls come back without the
+    // person asking, until they press a key or a button that is not one:
+    // what they pressed thinking they played, an avatar's V, a tool's B or
+    // the chat's Enter, does nothing. A person who leaves by Escape or E
+    // pressed one that is not.
+    let played = lent || input.playing();
     if !down {
         // A key let go is let go whatever is held with it: a game's key let
         // go under Control would otherwise hold its button on.
@@ -61,7 +67,7 @@ pub fn press(
             input.key(key, true);
         }
         true
-    } else if lent && !chord.command && Pad::keyed(code) != Pad::NONE {
+    } else if played && !chord.command && Pad::keyed(code) != Pad::NONE {
         // While the controls are lent a key of the console's is the game's,
         // whatever it is on foot, the body's or a plugin's. With Command it
         // is not, so the browser's chords stay the browser's.
@@ -80,7 +86,7 @@ pub fn press(
         let Reach {
             input: heard,
             taken,
-        } = reach(key, down, lent);
+        } = reach(key, down, played);
         // One shot keys must not fire again while held.
         if heard && !(down && repeat) {
             input.key(key, down);
@@ -246,6 +252,37 @@ mod tests {
             let taken = key(&mut input, code, true, false, false);
             assert_eq!(taken, binding(code).is_some(), "{code}");
             assert!(input.codes_held().is_empty(), "{code}");
+        }
+    }
+
+    #[test]
+    fn a_stopped_games_keys_press_nothing_until_one_that_is_not_its() {
+        // The way out of a stopped game, each from a person who played.
+        let ways: [fn(&mut Input); 3] = [
+            |input| assert!(key(input, "Escape", true, false, false)),
+            |input| assert!(key(input, "KeyE", true, false, false)),
+            |input| input.pointer_down(),
+        ];
+        for out in ways {
+            let mut input = Input::default();
+            key(&mut input, "KeyV", true, false, true);
+            key(&mut input, "KeyV", false, false, true);
+            input.take_frame();
+            // The controls came back unasked: V and B, the body's and a
+            // plugin's on foot, are the game's still and press nothing.
+            assert!(input.playing());
+            for code in ["KeyV", "KeyB", "Enter"] {
+                assert!(key(&mut input, code, true, true, false), "{code} taken");
+                key(&mut input, code, false, true, false);
+            }
+            let taken = input.take_frame();
+            assert!(taken.pressed.is_empty() && taken.codes.is_empty());
+            // Another key or a button: on foot again.
+            out(&mut input);
+            assert!(!input.playing());
+            input.take_frame();
+            assert!(key(&mut input, "KeyV", true, false, false));
+            assert_eq!(input.take_frame().pressed, [Key::NextAvatar]);
         }
     }
 

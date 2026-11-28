@@ -1646,7 +1646,7 @@ mod tests {
             .into_iter()
             .rev()
             .find_map(|event| match event {
-                Event::ControlsChanged { plugin } => Some(plugin),
+                Event::ControlsChanged { plugin, .. } => Some(plugin),
                 _ => None,
             })
     }

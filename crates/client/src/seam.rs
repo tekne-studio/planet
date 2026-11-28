@@ -375,8 +375,12 @@ pub enum Event {
     /// Which plugin the controls are lent to now, or none: while one holds
     /// them, the keys press its controls and the eye is its, and a front
     /// end shows the keys that press them and the one that leaves.
+    /// `stopped` while they came back without the person asking, the
+    /// console's keys pressing nothing until a key or a button that is not
+    /// one: a front end says the game stopped, and the key that leaves.
     ControlsChanged {
         plugin: Option<String>,
+        stopped: bool,
     },
     /// Where the body is born: the place of this person's home, as the
     /// first chart after the welcome says it, `None` with no home. Said

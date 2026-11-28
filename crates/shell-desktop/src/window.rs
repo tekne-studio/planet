@@ -332,6 +332,9 @@ impl ApplicationHandler for App {
             // captures the pointer, and the camera has it until Escape.
             WindowEvent::MouseInput { state, button, .. } => {
                 let down = state == ElementState::Pressed;
+                if down {
+                    self.input.pointer_down();
+                }
                 // The right button let go where it went down was a tap: what
                 // is under the pointer is picked to be looked at again.
                 if button == MouseButton::Right {

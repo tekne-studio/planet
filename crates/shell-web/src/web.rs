@@ -1071,6 +1071,7 @@ fn listen(canvas: &HtmlCanvasElement, state: &Rc<RefCell<State>>) -> Vec<Listene
             let _ = canvas.focus();
             let mut state = state.borrow_mut();
             keys::settle(&mut state.input, held(&event));
+            state.input.pointer_down();
             state.audio.unlock();
             if finger(&event) && !state.client.pointing() {
                 event.prevent_default();

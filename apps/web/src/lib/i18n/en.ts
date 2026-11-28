@@ -66,6 +66,7 @@ export const en = {
 	'engine.waiting': '{s} s',
 	'engine.controls.leave.keys': 'Esc',
 	'engine.controls.leave': 'leave',
+	'engine.controls.stopped': 'The game stopped',
 	'engine.avatar.loading': 'Loading the avatar',
 	'engine.hint.undo.keys': 'Ctrl Z, Ctrl Shift Z',
 	'engine.hint.undo': 'undo and redo, whatever was changed',

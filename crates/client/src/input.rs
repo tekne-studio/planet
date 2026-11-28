@@ -152,6 +152,10 @@ pub struct Input {
     codes_pressed: Vec<(String, Chord)>,
     /// Those that went down for a game since the last update.
     played: Vec<String>,
+    /// Whether the last key or button the person pressed was a game's:
+    /// while it was, the console's keys stay a game's, though the controls
+    /// came back ([`crate::keys::press`]).
+    playing: bool,
     /// Whether the shell let everything go since the last update.
     interrupted: bool,
     /// Whether the pointer's secondary button was tapped since the last
@@ -182,6 +186,7 @@ impl Input {
     /// Records a key transition. Repeats are harmless. Every key is heard
     /// as it goes down; a held one is also read down until it comes up.
     pub fn key(&mut self, key: Key, down: bool) {
+        self.playing &= !down;
         let held = held_slot(key).map(|slot| core::mem::replace(&mut self.held[slot], down));
         if down && held != Some(true) {
             self.pressed.push(key);
@@ -199,6 +204,7 @@ impl Input {
     pub fn code(&mut self, code: &str, chord: Chord, down: bool) {
         self.hold(code, down);
         if down {
+            self.playing = false;
             self.codes_pressed.push((code.to_owned(), chord));
         }
     }
@@ -212,8 +218,20 @@ impl Input {
     pub fn play(&mut self, code: &str, down: bool) {
         self.hold(code, down);
         if down {
+            self.playing = true;
             self.played.push(code.to_owned());
         }
+    }
+
+    /// A button of the pointer, or a finger, went down on the world,
+    /// whatever it does there: the person reached past a game's keys.
+    pub fn pointer_down(&mut self) {
+        self.playing = false;
+    }
+
+    /// Whether the last key or button the person pressed was a game's.
+    pub fn playing(&self) -> bool {
+        self.playing
     }
 
     /// Says whether a key of a keyboard is down, and nothing went down: how
