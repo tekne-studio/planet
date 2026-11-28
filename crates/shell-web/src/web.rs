@@ -1030,22 +1030,26 @@ fn listen(canvas: &HtmlCanvasElement, state: &Rc<RefCell<State>>) -> Vec<Listene
     let key = |down: bool| {
         let (state, canvas) = (state.clone(), canvas.clone());
         move |event: web_sys::Event| {
-            if page_has_keys() || event.default_prevented() {
+            let prevented = event.default_prevented();
+            let event: KeyboardEvent = event.unchecked_into();
+            let held = keys::Held {
+                shift: event.shift_key(),
+                control: event.ctrl_key(),
+                alt: event.alt_key(),
+                meta: event.meta_key(),
+            };
+            // What a key's event says is held stands, whoever has the keys.
+            keys::settle(&mut state.borrow_mut().input, held);
+            if page_has_keys() || prevented {
                 return;
             }
             if down {
                 state.borrow_mut().audio.unlock();
             }
-            let event: KeyboardEvent = event.unchecked_into();
-            // Command on a Mac, Control elsewhere.
-            let chord = Chord {
-                command: event.meta_key() || event.ctrl_key(),
-                shift: event.shift_key(),
-            };
             let taken = press(
                 &mut state.borrow_mut(),
                 &event.code(),
-                chord,
+                held.chord(),
                 down,
                 event.repeat(),
             );
@@ -1066,6 +1070,7 @@ fn listen(canvas: &HtmlCanvasElement, state: &Rc<RefCell<State>>) -> Vec<Listene
             let event: PointerEvent = event.unchecked_into();
             let _ = canvas.focus();
             let mut state = state.borrow_mut();
+            keys::settle(&mut state.input, held(&event));
             state.audio.unlock();
             if finger(&event) && !state.client.pointing() {
                 event.prevent_default();
@@ -1102,6 +1107,7 @@ fn listen(canvas: &HtmlCanvasElement, state: &Rc<RefCell<State>>) -> Vec<Listene
             let event: PointerEvent = event.unchecked_into();
             let mut state = state.borrow_mut();
             let state = &mut *state;
+            keys::settle(&mut state.input, held(&event));
             if finger(&event) && state.fingers.up(event.pointer_id(), &mut state.input) {
                 return;
             }
@@ -1129,6 +1135,7 @@ fn listen(canvas: &HtmlCanvasElement, state: &Rc<RefCell<State>>) -> Vec<Listene
             let event: PointerEvent = event.unchecked_into();
             let mut state = state.borrow_mut();
             let state = &mut *state;
+            keys::settle(&mut state.input, held(&event));
             if finger(&event)
                 && state
                     .fingers
@@ -1273,11 +1280,22 @@ fn offset(event: &PointerEvent) -> [f32; 2] {
     [event.offset_x() as f32, event.offset_y() as f32]
 }
 
-/// Keeps Alt in step with what a pointer event says of it. A plugin asks for
-/// either Alt by the name the web gives it.
+/// What a pointer's event says is held of the modifiers.
+fn held(event: &PointerEvent) -> keys::Held {
+    keys::Held {
+        shift: event.shift_key(),
+        control: event.ctrl_key(),
+        alt: event.alt_key(),
+        meta: event.meta_key(),
+    }
+}
+
+/// Holds Alt while a pointer says it is held, though its key went down
+/// where the world did not hear it: a plugin asks for either Alt by the
+/// name the web gives it. An event that says it up lets it go
+/// ([`keys::settle`]).
 fn hold_alt(input: &mut Input, down: bool) {
-    input.hold("AltLeft", down);
-    if !down {
-        input.hold("AltRight", false);
+    if down {
+        input.hold("AltLeft", true);
     }
 }

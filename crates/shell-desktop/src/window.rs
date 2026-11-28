@@ -3,7 +3,7 @@
 use std::sync::Arc;
 use std::time::Instant;
 
-use client::{Chord, Client, Event, Field, Input, Key, keys};
+use client::{Client, Event, Field, Input, Key, keys};
 
 use crate::assets;
 use render::{Gpu, Renderer, View, surface_configuration, wgpu};
@@ -366,12 +366,11 @@ impl ApplicationHandler for App {
                     MouseScrollDelta::PixelDelta(pixels) => pixels.y as f32 / 40.0,
                 };
             }
+            // What the system says is held stands, though a key-up it kept
+            // for itself never came.
             WindowEvent::ModifiersChanged(modifiers) => {
                 self.modifiers = modifiers.state();
-                self.input.chord = Chord {
-                    command: self.modifiers.super_key() || self.modifiers.control_key(),
-                    shift: self.modifiers.shift_key(),
-                };
+                keys::settle(&mut self.input, held(self.modifiers));
             }
             WindowEvent::KeyboardInput { event, .. } => {
                 let PhysicalKey::Code(code) = event.physical_key else {
@@ -383,11 +382,7 @@ impl ApplicationHandler for App {
                     stage.set_looking(false);
                     return;
                 }
-                // Command on a Mac, Control elsewhere.
-                let chord = Chord {
-                    command: self.modifiers.super_key() || self.modifiers.control_key(),
-                    shift: self.modifiers.shift_key(),
-                };
+                let chord = held(self.modifiers).chord();
                 // winit names its key codes as the web does: `KeyB`, `AltLeft`.
                 let name = format!("{code:?}");
                 let asked = self.client.asks(&name, chord);
@@ -415,5 +410,15 @@ impl ApplicationHandler for App {
             self.input.look[0] += delta.0 as f32;
             self.input.look[1] += delta.1 as f32;
         }
+    }
+}
+
+/// What winit says is held of the modifiers.
+fn held(modifiers: ModifiersState) -> keys::Held {
+    keys::Held {
+        shift: modifiers.shift_key(),
+        control: modifiers.control_key(),
+        alt: modifiers.alt_key(),
+        meta: modifiers.super_key(),
     }
 }

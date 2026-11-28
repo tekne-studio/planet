@@ -44,10 +44,11 @@ pub fn press(
     if !down {
         // A key let go is let go whatever is held with it: a game's key let
         // go under Control would otherwise hold its button on.
-        input.hold(code, false);
-        if let Some(key) = binding(code) {
-            input.key(key, false);
-        }
+        let_go(input, code);
+    } else if says(Held::default(), code).is_some() {
+        // A modifier is kept down by its name, for an event that says it
+        // up to let it go ([`settle`]).
+        input.hold(code, true);
     }
     // Command Z takes back, with Shift puts back, as Command Y does: the
     // core's chords, which no plugin asks for.
@@ -87,6 +88,65 @@ pub fn press(
         taken
     } else {
         false
+    }
+}
+
+/// What an event says is held of the modifiers, a key's or a pointer's.
+#[derive(Clone, Copy, PartialEq, Eq, Default, Debug)]
+pub struct Held {
+    pub shift: bool,
+    pub control: bool,
+    pub alt: bool,
+    /// Command on a Mac, the Windows key elsewhere.
+    pub meta: bool,
+}
+
+impl Held {
+    /// What a key going down with these held is held with: Command on a
+    /// Mac, Control elsewhere.
+    pub fn chord(self) -> Chord {
+        Chord {
+            command: self.meta || self.control,
+            shift: self.shift,
+        }
+    }
+}
+
+/// Keeps what is held in step with what an event says, a key's or a
+/// pointer's. A system may keep a modifier's key-up for itself, as Windows
+/// does with the Alt and Shift that switch a layout: a modifier heard down
+/// that the event says is up goes up, as its key-up would have, so Shift
+/// leaves the body running no longer, nor Control sinking. What is held
+/// with a key ([`Input::chord`]) is what the event says, Command among it.
+pub fn settle(input: &mut Input, held: Held) {
+    input.chord = held.chord();
+    let lost: Vec<String> = input
+        .codes_held()
+        .iter()
+        .filter(|code| says(held, code) == Some(false))
+        .cloned()
+        .collect();
+    for code in lost {
+        let_go(input, &code);
+    }
+}
+
+/// Whether `held` says the modifier `code` is down: `None` for a key no
+/// event says held.
+fn says(held: Held, code: &str) -> Option<bool> {
+    match code {
+        "ShiftLeft" | "ShiftRight" => Some(held.shift),
+        "ControlLeft" | "ControlRight" => Some(held.control),
+        "AltLeft" | "AltRight" => Some(held.alt),
+        _ => None,
+    }
+}
+
+/// `code` let go, whatever went down by it.
+fn let_go(input: &mut Input, code: &str) {
+    input.hold(code, false);
+    if let Some(key) = binding(code) {
+        input.key(key, false);
     }
 }
 
@@ -206,6 +266,63 @@ mod tests {
             press(&mut input, code, COMMAND, (true, false), false, true);
             assert!(input.codes_held().is_empty(), "Command {code}");
         }
+    }
+
+    #[test]
+    fn a_modifier_whose_key_up_never_came_goes_up_with_an_event_that_says_so() {
+        let shift = Held {
+            shift: true,
+            ..Held::default()
+        };
+        let control = Held {
+            control: true,
+            ..Held::default()
+        };
+        for (code, held, bound) in [
+            ("ShiftLeft", shift, Key::Sprint),
+            ("ShiftRight", shift, Key::Sprint),
+            ("ControlLeft", control, Key::Down),
+        ] {
+            let mut input = Input::default();
+            press(&mut input, code, held.chord(), (true, false), false, false);
+            settle(&mut input, held);
+            assert!(input.held(bound), "{code} held while an event says so");
+            // Its key-up kept by the system, the next event says it up.
+            settle(&mut input, Held::default());
+            assert!(!input.held(bound), "{code} let go");
+            assert!(input.codes_held().is_empty(), "{code}");
+        }
+        // Alt held for a plugin that asked for it goes the same way.
+        let alt = Held {
+            alt: true,
+            ..Held::default()
+        };
+        let mut input = Input::default();
+        press(
+            &mut input,
+            "AltLeft",
+            alt.chord(),
+            (true, false),
+            true,
+            false,
+        );
+        settle(&mut input, alt);
+        assert_eq!(input.codes_held(), ["AltLeft"]);
+        settle(&mut input, Held::default());
+        assert!(input.codes_held().is_empty());
+    }
+
+    #[test]
+    fn what_is_held_with_a_key_is_what_the_last_event_said() {
+        let mut input = Input::default();
+        let meta = Held {
+            meta: true,
+            ..Held::default()
+        };
+        settle(&mut input, meta);
+        assert!(input.chord.command);
+        settle(&mut input, Held::default());
+        assert_eq!(input.chord, Chord::default());
     }
 
     #[test]
