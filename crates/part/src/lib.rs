@@ -198,9 +198,10 @@ impl core::fmt::Debug for Name {
 
 impl Shape {
     /// Whether what is drawn of it fills its box, so its box is what an eye
-    /// sees of it and hides what is behind it: a cube, a picture, a
-    /// cabinet. A model, a landmark and a portal draw less than their box,
-    /// and a sound draws nothing: seen through.
+    /// sees of it: a cube, a picture, a cabinet, hiding what is behind it
+    /// unless the paint of a cube is glass. A model, a landmark and a
+    /// portal draw less than their box, and a sound draws nothing: seen
+    /// through.
     pub fn fills_box(&self) -> bool {
         match self {
             Shape::Cube | Shape::Image(_) | Shape::Cabinet(_) => true,

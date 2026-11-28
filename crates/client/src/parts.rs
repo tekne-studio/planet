@@ -434,7 +434,8 @@ struct Bound {
     /// How far a corner of the box reaches from the anchor, metres: the
     /// ball's radius.
     reach_m: f64,
-    /// Whether its box hides what is behind it ([`Shape::fills_box`]).
+    /// Whether its box hides what is behind it: drawn whole
+    /// ([`Shape::fills_box`]), and not of glass.
     hides: bool,
 }
 
@@ -444,7 +445,7 @@ impl Bound {
             body: seat.body(),
             frame: seat::frame(seat.sphere(generator), seat.sector(), part.pose.at),
             reach_m: part.reach() * BLOCK_M,
-            hides: part.shape.fills_box(),
+            hides: part.shape.fills_box() && !glass(part),
         }
     }
 
@@ -453,6 +454,15 @@ impl Bound {
     fn within(&self, body: (Body, DVec3), reach_m: f64) -> bool {
         self.body == body.0 && self.frame.translation.distance(body.1) <= reach_m
     }
+}
+
+/// Whether a part is drawn see-through: a cube or a voxel model in a
+/// paint of glass. A landmark, a portal, a 3D model and a cabinet are
+/// solid to the eye whatever their paint says, and a picture shows its
+/// picture.
+fn glass(part: &Part) -> bool {
+    matches!(part.shape, Shape::Cube | Shape::Vox(_))
+        && Paint::of(part.paint).finish == Finish::Glass
 }
 
 /// A mark a hand shows over the world: a unit cube in a paint, placed by a
@@ -528,6 +538,19 @@ impl Parts {
         self.bounds.remove(&id);
         self.pictures.remove(&id);
         Some(was)
+    }
+
+    /// Holds every part again on the spheres `generator` makes: a recipe
+    /// of another size seats each on a body of another radius, and what
+    /// is kept of it from its sphere, the edge it stands by and its
+    /// frame, is the new one's.
+    pub(crate) fn hold_again(&mut self, generator: &Generator) {
+        let held: Vec<(PartId, Seat, Part)> = (self.held.iter())
+            .map(|(&id, &(seat, part))| (id, seat, part))
+            .collect();
+        for (id, seat, part) in held {
+            self.hold(generator, id, seat, part);
+        }
     }
 
     /// Lets go of every part, out of every index kept of them.
@@ -1393,6 +1416,7 @@ impl Parts {
 
     /// Whether a part is a picture drawn for a body: within `reach_m` of
     /// it, the eye's reach for pictures, as [`Parts::pictures`] draws them.
+    #[cfg(test)]
     pub(crate) fn picture_drawn(&self, id: PartId, body: (Body, DVec3), reach_m: f64) -> bool {
         self.pictures.contains(&id)
             && self
@@ -1410,8 +1434,8 @@ impl Parts {
 
     /// The nearest part a line of sight meets of those whose box hides
     /// what is behind it ([`Shape::fills_box`]), and how far along,
-    /// metres: a sound, drawn as nothing, and a model, drawn as less than
-    /// its box, are seen through.
+    /// metres: a sound, drawn as nothing, a model, drawn as less than its
+    /// box, and a cube of glass are seen through.
     pub fn seen(&self, from: DVec3, toward: DVec3) -> Option<(PartId, f64)> {
         self.bounds
             .iter()
@@ -1437,10 +1461,10 @@ impl Parts {
     }
 
     /// The picture drawn for a body that a line of sight meets first, as
-    /// [`Parts::seen`] meets parts, and how far along, metres: drawn as
-    /// [`Parts::picture_drawn`] says. The pictures are asked first, and the
-    /// other parts only short of the nearest one met, so a line that meets
-    /// no picture drawn asks nothing else.
+    /// [`Parts::seen`] meets parts, and how far along, metres: drawn within
+    /// `reach_m` of it, as [`Parts::pictures`] draws them. The pictures are
+    /// asked first, and the other parts only short of the nearest one met,
+    /// so a line that meets no picture drawn asks nothing else.
     pub fn pick_picture(
         &self,
         from: DVec3,
@@ -1639,17 +1663,10 @@ impl Parts {
                     picture: None,
                 }));
             }
-            // A landmark, a portal, a 3D model and a cabinet are solid to the
-            // eye whatever their paint says.
-            let glass = Paint::of(part.paint).finish == Finish::Glass
-                && !matches!(
-                    part.shape,
-                    Shape::Landmark(_) | Shape::Portal(_) | Shape::Glb(_) | Shape::Cabinet(_)
-                );
             drawn.push(ModelDraw {
                 mesh,
                 transform,
-                pass: match glass {
+                pass: match glass(part) {
                     true => ModelPass::Glass,
                     false => ModelPass::Solid,
                 },
@@ -2721,6 +2738,65 @@ mod tests {
             let every = seen.filter(|&(id, _)| parts.picture_drawn(id, body, reach_m));
             proptest::prop_assert_eq!(parts.pick_picture(from, toward, body, reach_m), every);
         }
+    }
+
+    #[test]
+    fn a_line_of_sight_sees_through_a_cube_of_glass_and_never_a_picture() {
+        let generator = Generator::new(worldgen::Recipe::new(1)).unwrap();
+        let seat = Seat::Sector(topology::Sector::new(0).unwrap());
+        let sphere = seat.sphere(&generator);
+        let glass = Paint {
+            color: 3,
+            finish: Finish::Glass,
+            edge: voxel::Edge::None,
+        }
+        .byte();
+        let media = Media {
+            width: 4,
+            height: 3,
+            millis: 0,
+            thumb: ContentId([1; 32]),
+            low: ContentId([2; 32]),
+            full: ContentId([3; 32]),
+            kind: part::ImageKind::Jpg,
+        };
+        let part = |shape, v: f64, paint| Part {
+            shape,
+            pose: Pose::upright([1000.0, v, 10.0], [2.0, 2.0, 2.0]),
+            paint,
+            solid: true,
+            shine: 0.0,
+            reach_m: 0.0,
+            name: None,
+            muted: false,
+            volume: 0.0,
+        };
+        let world = |at: [f64; 3]| seat::frame(sphere, seat.sector(), at).translation;
+        let from = world([1000.0, 1010.0, 11.0]);
+        let toward = (world([1000.0, 1000.0, 11.0]) - from).normalize();
+        let body = (Body::Planet, from);
+        let first = |parts: &Parts| {
+            let seen = parts.seen(from, toward).map(|(id, _)| id);
+            (
+                seen,
+                parts
+                    .pick_picture(from, toward, body, 24.0)
+                    .map(|(id, _)| id),
+            )
+        };
+        // A picture behind a cube of glass: seen through it, and pointed at.
+        let mut parts = Parts::default();
+        let picture = parts.place(&generator, seat, part(Shape::Image(media), 1000.0, 0));
+        let cube = parts.place(&generator, seat, part(Shape::Cube, 1004.0, glass));
+        assert_eq!(first(&parts), (Some(picture), Some(picture)));
+        // A cube of another paint hides it.
+        parts.remove(cube);
+        let cube = parts.place(&generator, seat, part(Shape::Cube, 1004.0, 0));
+        assert_eq!(first(&parts), (Some(cube), None));
+        // A picture in a paint of glass is a picture all the same.
+        parts.remove(cube);
+        let before = parts.place(&generator, seat, part(Shape::Image(media), 1004.0, glass));
+        assert_eq!(first(&parts), (Some(before), Some(before)));
     }
 
     #[test]

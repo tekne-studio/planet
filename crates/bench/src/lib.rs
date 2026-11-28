@@ -498,6 +498,9 @@ thread_local! {
 /// Herd country: on sector 2 of the test world, where the herds near fill
 /// the animals drawn, 24 of them.
 const HERDS_AT: (usize, [f64; 2]) = (2, [0.095, 0.23]);
+/// The side of each deck the line of sight runs over, in cells: a plot's,
+/// so eight laid one after another run 256 m.
+const DECK: i32 = 64;
 
 /// The bearing a rider crosses herd country on, degrees: dry land for the
 /// ten seconds of a gallop. A walker keeps the bearing it is born with.
@@ -958,6 +961,13 @@ mod tests {
     }
 
     #[test]
+    fn the_line_of_sight_runs_over_the_eight_decks_its_whole_reach() {
+        // Each deck laid is asserted as the scene is set.
+        sight_start();
+        assert_eq!(sight(256.0, 1), 256.0);
+    }
+
+    #[test]
     fn the_cabinet_in_front_is_played_and_runs_alone_once_the_eye_rests() {
         for count in [1, 4] {
             cabinets_start(count);
@@ -978,21 +988,45 @@ thread_local! {
     static SIGHT: RefCell<Option<(Client, glam::DVec3, glam::DVec3)>> = const { RefCell::new(None) };
 }
 
-/// The longest line of sight a picture pointed at asks of the ground: a
-/// body in herd country, the ground drawn whole around it, and the lowest
-/// line from its eye ahead that clears 256 m of it, so the march over the
+/// The longest line of sight a picture pointed at asks: a body in herd
+/// country on the first of eight decks laid one a plot along the way it
+/// faces, the ground drawn whole around it, and the lowest line from its
+/// eye ahead that clears 256 m, so the march over the cells built and the
 /// ground drawn runs to the end.
 #[wasm_bindgen]
 pub fn sight_start() {
     let mut client = Client::new(Recipe::new(1)).expect("the current generator version");
-    let side = f64::from(client.sphere().blocks().side());
+    // A measure has no world to say building is on: it stands in for one.
+    for plugin in plugins_client::all() {
+        client.plug(plugin);
+    }
+    client.rehearse(Level::Admin);
+    let grid = client.sphere().blocks();
+    let side = f64::from(grid.side());
     let (sector, [u, v]) = HERDS_AT;
-    client.teleport(SurfacePoint::new(Sector::ALL[sector], u * side, v * side));
+    let start = SurfacePoint::new(Sector::ALL[sector], u * side, v * side);
+    client.teleport(start);
     client.set_view([1280, 720]);
     let mut input = Input::default();
     for _ in 0..3 {
         client.update(1.0 / 60.0, &mut input);
     }
+    let (along, facing) = {
+        let body = client.host("items").body();
+        (body.position, body.facing)
+    };
+    for plot in (0..8).rev() {
+        let at = along + facing * f64::from(plot * DECK) * topology::BLOCK_M;
+        client.teleport(grid.surface_point(at.to_array()));
+        client.command_json(&format!(r#"{{"type":"build.platform","side":{DECK}}}"#));
+        client.command_json(r#"{"type":"build.lay"}"#);
+        let laid = (0..600).any(|_| {
+            client.update(1.0 / 60.0, &mut input);
+            (client.drain_events().iter()).any(|event| matches!(event, Event::Settled))
+        });
+        assert!(laid, "the deck of plot {plot} is laid");
+    }
+    // The body stands on the last deck laid, the first along the way.
     client.settled_frame();
     let host = client.host("items");
     let body = host.body();
@@ -1000,7 +1034,7 @@ pub fn sight_start() {
     let toward = (0..500)
         .map(|step| (body.facing + body.up * (f64::from(step) * 0.002)).normalize())
         .find(|&toward| host.clear_m(from, toward, 256.0) >= 256.0)
-        .expect("a line over the ground");
+        .expect("a line over the decks and the ground");
     SIGHT.with(|sight| *sight.borrow_mut() = Some((client, from, toward)));
 }
 

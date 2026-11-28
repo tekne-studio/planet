@@ -316,7 +316,12 @@ pub(crate) struct Lent<'a> {
     pub markers: &'a mut Markers,
     /// Where the moon is now.
     pub moon: DVec3,
-    /// How far from the body a picture is drawn, metres: the eye's own.
+    /// Where what is drawn this frame is measured from
+    /// ([`crate::Client`]'s draw): what is picked as drawn is measured
+    /// from there too.
+    pub drawn_from: (Body, DVec3),
+    /// How far from where it is measured a picture is drawn, metres: the
+    /// eye's own.
     pub picture_reach_m: f64,
     /// The ground of the planet and of the moon as the last update drew
     /// it: what a line of sight meets.
@@ -352,6 +357,7 @@ impl<'a> Lent<'a> {
             offered: self.offered,
             markers: self.markers,
             moon: self.moon,
+            drawn_from: self.drawn_from,
             picture_reach_m: self.picture_reach_m,
             ground: self.ground,
         }
@@ -792,14 +798,8 @@ impl Host<'_> {
     /// it, the column of it there, and its height over that body's datum.
     /// On the moon when it is within the moon's reach, else on the planet.
     pub fn feet_at(&self, point: DVec3) -> Feet {
-        let generator = self.lent.generator;
-        let moon = self.lent.cells.centre(Body::Moon);
-        let body = match (point - moon).length() < MOON_REACH_M {
-            true => Body::Moon,
-            false => Body::Planet,
-        };
-        let sphere = seat::sphere_of(generator, body);
-        let from_centre = point - self.lent.cells.centre(body);
+        let (body, from_centre) = self.lent.cells.body_of(point);
+        let sphere = seat::sphere_of(self.lent.generator, body);
         let point = sphere.blocks().surface_point(from_centre.to_array());
         Feet {
             seat: Seat::on(body, point.sector),
@@ -1106,10 +1106,11 @@ impl Host<'_> {
     /// unit, runs clear of what is built and of the ground, metres, up to
     /// `reach_m`: whether a thing that far along it is seen. Cells and the
     /// ground are met as they are drawn, marched no further than asked:
-    /// what the eye sees, at no sample of the generator.
+    /// what the eye sees, at no sample of the generator; glass cells are
+    /// seen through.
     pub fn clear_m(&self, from: DVec3, toward: DVec3, reach_m: f64) -> f64 {
-        let built_m = self.lent.cells.built_m(from, toward, reach_m);
-        let reach_m = built_m.map_or(reach_m, |built_m| built_m.min(reach_m));
+        let hidden_m = self.lent.cells.hides_m(from, toward, reach_m);
+        let reach_m = hidden_m.map_or(reach_m, |hidden_m| hidden_m.min(reach_m));
         self.bodies_near(from, toward, reach_m)
             .filter_map(|body| {
                 let ground = match body {
@@ -1121,16 +1122,6 @@ impl Host<'_> {
             .fold(reach_m, f64::min)
     }
 
-    /// Whether a picture is drawn: within the eye's reach for pictures of
-    /// the body, as the frame draws them.
-    pub fn picture_drawn(&self, id: PartId) -> bool {
-        self.lent.parts.picture_drawn(
-            id,
-            self.lent.controller.held_by(),
-            self.lent.picture_reach_m,
-        )
-    }
-
     /// The nearest part a line from a point of the world along a direction,
     /// unit, meets, and how far along, metres.
     pub fn pick(&self, from: DVec3, toward: DVec3) -> Option<(PartId, f64)> {
@@ -1138,8 +1129,8 @@ impl Host<'_> {
     }
 
     /// The nearest part a line of sight meets of those that hide what is
-    /// behind them, and how far along, metres: a sound and a model are
-    /// seen through ([`Shape::fills_box`]).
+    /// behind them, and how far along, metres: a sound, a model and a cube
+    /// of glass are seen through ([`Shape::fills_box`]).
     pub fn seen(&self, from: DVec3, toward: DVec3) -> Option<(PartId, f64)> {
         self.lent.parts.seen(from, toward)
     }
@@ -1152,7 +1143,7 @@ impl Host<'_> {
         self.lent.parts.pick_picture(
             from,
             toward,
-            self.lent.controller.held_by(),
+            self.lent.drawn_from,
             self.lent.picture_reach_m,
         )
     }

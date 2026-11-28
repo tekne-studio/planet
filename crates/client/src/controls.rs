@@ -413,6 +413,15 @@ impl Controls {
         self.eased > 0.0
     }
 
+    /// Where what is drawn is measured from, between where the body stands
+    /// and where the eye is, as far as the eye is the holder's: the body's
+    /// place at home, the eye's once there, and between them on the way,
+    /// so nothing at the edge of a reach pops as the eye leaves or comes
+    /// back.
+    pub(crate) fn drawn_from(&self, body: DVec3, eye: DVec3) -> DVec3 {
+        body.lerp(eye, smooth(self.eased))
+    }
+
     /// The part the eye is held on, while a holder gives a look that names
     /// one: what plays before every other picture that moves.
     pub(crate) fn held_on(&self) -> Option<PartId> {

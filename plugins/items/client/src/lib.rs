@@ -1688,6 +1688,29 @@ mod tests {
         client.update(1.0 / 60.0, input);
     }
 
+    #[test]
+    fn a_recipe_of_another_size_seats_the_parts_held_anew() {
+        let mut client = client();
+        let mut input = Input::default();
+        update(&mut client, &mut input);
+        client.command_json(r#"{"type":"items.take","item":"cube","ahead":true}"#);
+        update(&mut client, &mut input);
+        client.command_json(r#"{"type":"items.edit","on":false}"#);
+        let id = client.parts().all().next().unwrap().0;
+        // Half the size: the same address on a body of half the radius.
+        let mut recipe = client.recipe().clone();
+        recipe.sector_bits -= 1;
+        client.command(client::Command::SetRecipe { recipe });
+        update(&mut client, &mut input);
+        let host = client.host("items");
+        let middle =
+            (host.part_transform(id).unwrap()).transform_point3(glam::DVec3::new(0.0, 0.0, 0.5));
+        let up = middle.normalize();
+        // A line of sight down onto it meets it where it now stands.
+        let seen = host.seen(middle + up * 4.0, -up).map(|(seen, _)| seen);
+        assert_eq!(seen, Some(id));
+    }
+
     /// Frames past the while a game left waits for its player.
     fn wait_out(client: &mut Client, input: &mut Input) {
         for _ in 0..(client::GAME_WAITS_S * 60.0) as u32 + 2 {

@@ -64,9 +64,11 @@ use crate::grass::TUFT_M;
 const GROUND_STEP_M: f64 = 1.0;
 /// How far a pointer reaches into the world to build, metres.
 pub const REACH_M: f64 = 80.0;
-/// Metres between the points of a line of sight bent into a volume's cells:
-/// a block, straight enough to walk exactly between them.
-const SIGHT_STEP_M: f64 = BLOCK_M;
+/// How far, in cells, the straight pieces of a line of sight bent into a
+/// volume's cells may stray from it: a line of the world is a curve among
+/// the cells of a sphere, bent as the sphere is, and each piece walked
+/// cell by cell is a chord of it.
+const SIGHT_STRAY: f64 = 0.01;
 /// Times the stretch of a line of sight that crosses the ground is halved
 /// to find where: to a sixteenth of a cell.
 const GROUND_HALVINGS: usize = 5;
@@ -252,31 +254,60 @@ impl Seated {
 
     /// A line of sight from `from` along `toward` (unit), as a path in
     /// these volumes' cells, a point a cell: the stretch of it, up to
-    /// `reach_m` along it, that could reach a volume, and how far along the
-    /// line it ends.
+    /// `reach_m` along it, from the first volume it could reach to the
+    /// last, and how far along the line it ends.
     fn sight(&self, from: DVec3, toward: DVec3, reach_m: f64) -> (f64, Vec<[f64; 3]>) {
-        let stretch = self
-            .balls
-            .values()
+        let stretches = self.stretches(from, toward, reach_m);
+        let (Some(&(near, _)), Some(&(_, far))) = (stretches.first(), stretches.last()) else {
+            return (0.0, Vec::new());
+        };
+        (far, self.path(from, toward, near, far))
+    }
+
+    /// The stretches of a line of sight from `from` along `toward` (unit),
+    /// up to `reach_m` along it, that pass through the ball of a volume,
+    /// the nearest first, those that overlap joined: where a march could
+    /// meet a cell, and nowhere else.
+    fn stretches(&self, from: DVec3, toward: DVec3, reach_m: f64) -> Vec<(f64, f64)> {
+        let mut stretches: Vec<(f64, f64)> = (self.balls.values())
             .filter_map(|&(middle, radius_m, _)| {
                 let along = (middle - from).dot(toward);
                 let miss2 = (middle - from).length_squared() - along * along;
                 let inside2 = radius_m * radius_m - miss2;
-                (inside2 >= 0.0).then(|| (along - inside2.sqrt(), along + inside2.sqrt()))
+                let (near, far) = (along - inside2.sqrt(), along + inside2.sqrt());
+                (inside2 >= 0.0 && far >= 0.0 && near <= reach_m)
+                    .then(|| (near.max(0.0), far.min(reach_m)))
             })
-            .reduce(|a, b| (a.0.min(b.0), a.1.max(b.1)));
-        let Some((near, far)) = stretch else {
-            return (0.0, Vec::new());
-        };
-        let (near, far) = (near.max(0.0), far.min(reach_m));
+            .collect();
+        stretches.sort_by(|a, b| a.0.total_cmp(&b.0));
+        let mut joined: Vec<(f64, f64)> = Vec::with_capacity(stretches.len());
+        for (near, far) in stretches {
+            match joined.last_mut() {
+                Some(last) if near <= last.1 => last.1 = last.1.max(far),
+                _ => joined.push((near, far)),
+            }
+        }
+        joined
+    }
+
+    /// A line of sight from `near` to `far` metres along it, as a path in
+    /// these volumes' cells: its points as far apart as keeps each chord
+    /// between them within [`SIGHT_STRAY`] of a cell of the curve, whole
+    /// cells near or coarser ones afar, and never under a cell apart. A
+    /// chord of `c` metres on a sphere of radius `r` strays `c² / 8r`.
+    fn path(&self, from: DVec3, toward: DVec3, near: f64, far: f64) -> Vec<[f64; 3]> {
         let scale = f64::from(self.scale);
-        let step_m = SIGHT_STEP_M * scale;
+        let cell_m = BLOCK_M * scale;
+        let step_m = (8.0 * self.sphere.radius_m() * SIGHT_STRAY * cell_m)
+            .sqrt()
+            .max(cell_m);
         let steps = ((far - near) / step_m).ceil().max(0.0) as usize;
-        let path = (0..=steps).filter_map(|i| {
-            let t = (near + i as f64 * step_m).min(far);
-            Some(self.cells_of(from + toward * t)?.map(|n| n / scale))
-        });
-        (far, path.collect())
+        (0..=steps)
+            .filter_map(|i| {
+                let t = (near + i as f64 * step_m).min(far);
+                Some(self.cells_of(from + toward * t)?.map(|n| n / scale))
+            })
+            .collect()
     }
 
     /// Where the middle of the side a line came in through is.
@@ -511,12 +542,20 @@ impl Cells {
             .is_some_and(|site| self.sites[site].volumes.is_open(plot))
     }
 
-    /// Where the centre of a body is now.
     /// Where a body's centre is now, from the planet's.
     pub(crate) fn centre(&self, body: Body) -> DVec3 {
         match body {
             Body::Moon => self.moon,
             Body::Planet => DVec3::ZERO,
+        }
+    }
+
+    /// The body a point of the world is on, and where from its centre: the
+    /// moon within its reach, else the planet.
+    pub(crate) fn body_of(&self, point: DVec3) -> (Body, DVec3) {
+        match (point - self.moon).length() < crate::plugin::MOON_REACH_M {
+            true => (Body::Moon, point - self.moon),
+            false => (Body::Planet, point),
         }
     }
 
@@ -994,20 +1033,25 @@ impl Cells {
         }
     }
 
-    /// How far along a line of sight the first cell built is, metres, to
-    /// the side of it the line meets, within `reach_m` along it: over every
-    /// seat's volumes as they are drawn, whole near and in their coarser
-    /// cells afar. `None` when it meets none.
-    pub fn built_m(&self, from: DVec3, toward: DVec3, reach_m: f64) -> Option<f64> {
+    /// How far along a line of sight the first cell that hides what is
+    /// behind it is, metres, to the side of it the line meets, within
+    /// `reach_m` along it: over every seat's volumes as they are drawn,
+    /// whole near and in their coarser cells afar, marched only through
+    /// the balls of the volumes it passes; glass is seen through. `None`
+    /// when it meets none.
+    pub fn hides_m(&self, from: DVec3, toward: DVec3, reach_m: f64) -> Option<f64> {
         self.sites
             .iter()
             .filter_map(|site| {
                 let from = from - self.centre(site.seat.body());
-                let (_, path) = site.sight(from, toward, reach_m);
-                let hit = site.volumes.trace(&path)?;
-                let axis = hit.face.axis;
-                let side = f64::from(hit.cell[axis] + i32::from(hit.face.positive));
-                Some((site.cell_at(crossing(&path, axis, side)?) - from).dot(toward))
+                let stretches = site.stretches(from, toward, reach_m);
+                stretches.into_iter().find_map(|(near, far)| {
+                    let path = site.path(from, toward, near, far);
+                    let hit = site.volumes.seen(&path)?;
+                    let axis = hit.face.axis;
+                    let side = f64::from(hit.cell[axis] + i32::from(hit.face.positive));
+                    Some((site.cell_at(crossing(&path, axis, side)?) - from).dot(toward))
+                })
             })
             .reduce(f64::min)
     }
@@ -2670,10 +2714,31 @@ mod tests {
         let toward = (wall - eye).normalize();
         let away_m = (wall - eye).length();
         assert!(away_m > REACH_M * 1.5, "{away_m}");
-        let met = cells.built_m(eye, toward, away_m * 2.0).expect("the wall");
+        let met = cells.hides_m(eye, toward, away_m * 2.0).expect("the wall");
         assert!((away_m - 2.0..=away_m).contains(&met), "{met} of {away_m}");
         // Asked short of it, the line meets nothing.
-        assert_eq!(cells.built_m(eye, toward, away_m / 2.0), None);
+        assert_eq!(cells.hides_m(eye, toward, away_m / 2.0), None);
+    }
+
+    #[test]
+    fn a_line_of_sight_sees_through_glass_cells() {
+        let (generator, mut cells, origin) = opened();
+        let glass = voxel::Paint {
+            color: 3,
+            finish: voxel::Finish::Glass,
+            edge: voxel::Edge::None,
+        };
+        let wall = |x, paint| create(at(origin, [x, 12, 1]), at(origin, [x, 28, 8]), paint);
+        let sector = cells.sites[0].seat.sector();
+        cells.apply(&generator, sector, &[wall(14, glass.byte())]);
+        let eye = top(&cells, at(origin, [8, 20, 3]));
+        let behind = top(&cells, at(origin, [20, 20, 3]));
+        let toward = (behind - eye).normalize();
+        assert_eq!(cells.hides_m(eye, toward, 20.0), None, "seen through");
+        // A wall that is not glass, behind it, is met.
+        cells.apply(&generator, sector, &[wall(18, 0)]);
+        let met = cells.hides_m(eye, toward, 20.0).expect("the wall behind");
+        assert!((4.0..6.0).contains(&met), "{met}");
     }
 
     #[test]

@@ -223,6 +223,10 @@ pub struct Client {
     pointer: Option<&'static str>,
     /// The body's controls and the eye, and who they are lent to.
     controls: Controls,
+    /// Where what is drawn this frame is measured from, its reach and its
+    /// detail ([`Client::measure_drawn`]); a plugin picks what is drawn
+    /// from there too.
+    drawn_from: (protocol::Body, DVec3),
     /// The player's own body.
     figure: Figure,
     /// The clips every figure shares.
@@ -380,6 +384,7 @@ impl Client {
             level: None,
             pointer: None,
             controls: Controls::default(),
+            drawn_from: (protocol::Body::Planet, DVec3::ZERO),
             figure: Figure::default(),
             clips: Clips::new(),
             wardrobe: Wardrobe::default(),
@@ -1252,6 +1257,7 @@ impl Client {
             offered: &mut self.offered,
             markers: &mut self.markers,
             moon,
+            drawn_from: self.drawn_from,
             picture_reach_m: f64::from(self.effects.picture_reach_m),
             ground: [&self.terrain, &self.moon_terrain],
         };
@@ -2452,6 +2458,7 @@ impl Client {
 
         self.controls.ease(dt);
         let camera = self.controls.eye(self.controller.camera(&self.generator));
+        self.measure_drawn(&camera);
         self.anchors(&camera);
         self.labels(&camera);
         let eye = Eye {
@@ -2501,7 +2508,7 @@ impl Client {
         let through = self.through(&camera);
         // The cells near the star a portal leads to are looked at too, so
         // what is built there shows through the pane.
-        let eye = through.as_ref().map(|seen| self.body_of(seen.star));
+        let eye = through.as_ref().map(|seen| self.cells.body_of(seen.star));
         self.cells
             .look(&self.generator, self.controller.held_by(), eye, dt);
         self.parts
@@ -2598,7 +2605,7 @@ impl Client {
     /// whose star is not known here asks the chart.
     fn labels(&mut self, camera: &scene::Camera) {
         let projection = Projection::of(camera, self.aspect);
-        let body = self.drawn_from(camera);
+        let body = self.drawn_from;
         let mut unknown = false;
         let mut labels: Vec<(Label, DVec3)> = self
             .parts
@@ -2733,6 +2740,7 @@ impl Client {
         self.cells.settle(eye);
         // As the person sees it: a holder of the controls holds the eye.
         let camera = self.controls.eye(self.controller.camera(&self.generator));
+        self.measure_drawn(&camera);
         let through = self.through(&camera);
         self.ease_seen(f64::INFINITY, through.as_ref().map(|seen| seen.portal));
         let (patches, seen) = self.stream(&camera, through.as_ref(), None);
@@ -3054,7 +3062,7 @@ impl Client {
     /// through the pane. A landmark this client does not hold is asked of
     /// the chart.
     fn through(&mut self, camera: &scene::Camera) -> Option<Seen> {
-        let body = self.drawn_from(camera);
+        let body = self.drawn_from;
         let (_, id, to) = self
             .parts
             .all()
@@ -3121,24 +3129,20 @@ impl Client {
         }
     }
 
-    /// Where what is drawn is measured from, its reach and its detail: the
-    /// body, or the eye while a holder has it away, so what stands round a
-    /// thing viewed from afar is drawn as for a body beside it.
-    fn drawn_from(&self, camera: &scene::Camera) -> (protocol::Body, DVec3) {
-        match self.controls.eye_lent() {
-            true => self.body_of(camera.position),
-            false => self.controller.held_by(),
-        }
-    }
-
-    /// The body a point of the world is on, and where from its centre: the
-    /// moon within its reach, else the planet.
-    fn body_of(&self, point: DVec3) -> (protocol::Body, DVec3) {
-        let moon = self.cells.centre(protocol::Body::Moon);
-        match (point - moon).length() < plugin::MOON_REACH_M {
-            true => (protocol::Body::Moon, point - moon),
-            false => (protocol::Body::Planet, point),
-        }
+    /// Measures where what is drawn this frame is measured from, seen by
+    /// `camera`: the body, or toward the eye as far as a holder has it
+    /// ([`Controls::drawn_from`]), so what stands round a thing viewed from
+    /// afar is drawn, and picked, as for a body beside it.
+    fn measure_drawn(&mut self, camera: &scene::Camera) {
+        let held_by = self.controller.held_by();
+        self.drawn_from = match self.controls.eye_lent() {
+            true => {
+                let body = self.cells.centre(held_by.0) + held_by.1;
+                let at = self.controls.drawn_from(body, camera.position);
+                self.cells.body_of(at)
+            }
+            false => held_by,
+        };
     }
 
     /// How far round its day the sun is, radians: a function of the clock
@@ -3244,7 +3248,7 @@ impl Client {
             height_px: f64::from(self.view_px[1]),
             play_m: f64::from(self.effects.video_play_m),
         };
-        let body = self.drawn_from(camera);
+        let body = self.drawn_from;
         let reach_m = f64::from(self.effects.picture_reach_m);
         let eye_on = self.controls.held_on();
         self.pictures.begin_frame();
@@ -3427,7 +3431,7 @@ impl Client {
             },
             models: self.parts.drawn(
                 &self.generator,
-                self.drawn_from(&camera),
+                self.drawn_from,
                 f64::from(self.effects.model_reach_m),
                 self.clock_s,
                 &self.skins,
@@ -3438,7 +3442,7 @@ impl Client {
             pictures,
             panes: self.parts.panes(
                 &self.generator,
-                self.drawn_from(&camera),
+                self.drawn_from,
                 f64::from(self.effects.model_reach_m),
                 &self.seen,
             ),
@@ -3606,6 +3610,9 @@ impl Client {
             && self.controller.sphere() == generator.sphere()
             && standable(&generator, held);
         self.generator = generator;
+        // The parts held stand where they stood, on a body that may be of
+        // another size.
+        self.parts.hold_again(&self.generator);
         // What grew, and its trunks, grew on the old ground: it grows for
         // the new one when it is drawn.
         self.flora = self.living.then(|| Flora::grow(&self.generator));

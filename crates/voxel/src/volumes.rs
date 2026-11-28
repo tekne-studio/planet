@@ -11,7 +11,7 @@
 use std::collections::BTreeMap;
 
 use crate::faces::{Padded, faces_into};
-use crate::trace::trace;
+use crate::trace::{seen, trace};
 use crate::{CHUNK, CHUNK_BITS, Cell, Cells, Gap, Gesture, Hit, Quad, Span, Volume};
 
 /// A volume over its plot, and where its first cell is in the frame: the
@@ -250,6 +250,13 @@ impl Volumes {
     /// whichever volume holds it.
     pub fn trace(&self, path: &[[f64; 3]]) -> Option<Hit> {
         trace(self, path)
+    }
+
+    /// The first cell the path meets that hides what is behind it, after
+    /// leaving any it starts in, whichever volume holds it: glass is seen
+    /// through.
+    pub fn seen(&self, path: &[[f64; 3]]) -> Option<Hit> {
+        seen(self, path)
     }
 
     /// Every chunk a box of cells reaches into, each named by its lowest

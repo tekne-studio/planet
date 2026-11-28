@@ -35,12 +35,24 @@ impl Volume {
 
 /// The first solid a path meets in some cells, after leaving any solid it
 /// starts in.
-pub(crate) fn trace(cells: &impl Cells, path: &[[f64; 3]]) -> Option<Hit> {
-    let mut in_air = path.first().is_some_and(|&p| !cells.solid(cell_of(p)));
+pub(crate) fn trace<C: Cells>(cells: &C, path: &[[f64; 3]]) -> Option<Hit> {
+    first(cells, path, C::solid)
+}
+
+/// The first cell a path meets that hides what is behind it, after leaving
+/// any it starts in: what an eye sees, glass seen through.
+pub(crate) fn seen<C: Cells>(cells: &C, path: &[[f64; 3]]) -> Option<Hit> {
+    first(cells, path, C::opaque)
+}
+
+/// The first cell a path meets that `stops` it, after leaving any it
+/// starts in.
+fn first<C: Cells>(cells: &C, path: &[[f64; 3]], stops: fn(&C, [i32; 3]) -> bool) -> Option<Hit> {
+    let mut clear = path.first().is_some_and(|&p| !stops(cells, cell_of(p)));
     walk(path, |_, cell| {
-        let solid = cells.solid(cell);
-        let met = solid && in_air;
-        in_air |= !solid;
+        let stopped = stops(cells, cell);
+        let met = stopped && clear;
+        clear |= !stopped;
         met
     })
 }
@@ -129,7 +141,7 @@ pub fn crossing(path: &[[f64; 3]], axis: usize, at: f64) -> Option<[f64; 3]> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{Gesture, Span};
+    use crate::{Edge, Finish, Gesture, Paint, Span};
 
     fn with(cells: &[[i32; 3]]) -> Volume {
         let mut volume = Volume::new([16, 16, 16]);
@@ -140,6 +152,31 @@ mod tests {
             });
         }
         volume
+    }
+
+    #[test]
+    fn an_eye_sees_through_glass_to_the_first_cell_that_hides() {
+        let mut volume = with(&[[8, 2, 3]]);
+        let glass = Paint {
+            color: 3,
+            finish: Finish::Glass,
+            edge: Edge::None,
+        };
+        volume.apply(Gesture::Create {
+            span: Span::cell([5, 2, 3]),
+            paint: glass.byte(),
+        });
+        let path = [[0.5, 2.5, 3.5], [12.5, 2.5, 3.5]];
+        let met = |hit: Option<Hit>| hit.map(|hit| hit.cell);
+        assert_eq!(met(volume.trace(&path)), Some([5, 2, 3]), "a hand meets it");
+        assert_eq!(
+            met(seen(&volume, &path)),
+            Some([8, 2, 3]),
+            "an eye sees through"
+        );
+        // From inside the glass, as from inside a wall, the eye looks out.
+        let inside = [[5.5, 2.5, 3.5], [12.5, 2.5, 3.5]];
+        assert_eq!(met(seen(&volume, &inside)), Some([8, 2, 3]));
     }
 
     #[test]

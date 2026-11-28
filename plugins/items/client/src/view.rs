@@ -90,6 +90,9 @@ pub(crate) struct Viewing {
     /// Where the picture lies on the view once the eye is before it, as
     /// last said.
     at: [f64; 4],
+    /// The side of it the eye stands on, and so of its wall: kept by a
+    /// step, so the wall reads one way along it.
+    side: Side,
     /// The ways its wall steps: none for a picture alone, left and right
     /// for a row, up and down too for more than one.
     reads: Pad,
@@ -103,6 +106,24 @@ struct Viewed {
     part: Option<u64>,
     name: Option<String>,
     at: Option<[f32; 4]>,
+}
+
+/// A side of a picture: the one its front faces out of, or behind it. A
+/// wall's pictures face one way ([`neighbours`]), so a side of one is that
+/// side of each: the side the wall is read from.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub(crate) enum Side {
+    Front,
+    Behind,
+}
+
+impl Side {
+    fn other(self) -> Side {
+        match self {
+            Side::Front => Side::Behind,
+            Side::Behind => Side::Front,
+        }
+    }
 }
 
 /// Where a picture hangs: its quad in the world, `x` across and `y` up,
@@ -123,28 +144,29 @@ impl Hung {
         })
     }
 
-    /// The quad as seen from the side `from` stands on: from behind, its
-    /// across runs the other way, left still left, as a picture is drawn
-    /// from behind, and it faces out of that side.
-    fn seen_from(&self, from: DVec3) -> DAffine3 {
-        self.sides(from)[0]
+    /// The side of it `from` stands on.
+    fn side_of(&self, from: DVec3) -> Side {
+        match (from - self.quad.translation).dot(self.faces()) >= 0.0 {
+            true => Side::Front,
+            false => Side::Behind,
+        }
     }
 
-    /// The quad as seen from each of its sides ([`Hung::seen_from`]), the
-    /// side `from` stands on first.
-    fn sides(&self, from: DVec3) -> [DAffine3; 2] {
+    /// The quad as seen from `side`: from behind, its across runs the
+    /// other way, left still left, as a picture is drawn from behind, and
+    /// it faces out of that side.
+    fn seen(&self, side: Side) -> DAffine3 {
         let quad = self.quad;
-        let behind = DAffine3 {
-            matrix3: DMat3::from_cols(
-                -quad.matrix3.x_axis,
-                quad.matrix3.y_axis,
-                -quad.matrix3.z_axis,
-            ),
-            ..quad
-        };
-        match (from - quad.translation).dot(self.faces()) >= 0.0 {
-            true => [quad, behind],
-            false => [behind, quad],
+        match side {
+            Side::Front => quad,
+            Side::Behind => DAffine3 {
+                matrix3: DMat3::from_cols(
+                    -quad.matrix3.x_axis,
+                    quad.matrix3.y_axis,
+                    -quad.matrix3.z_axis,
+                ),
+                ..quad
+            },
         }
     }
 
@@ -234,15 +256,16 @@ impl Items {
         // The picture may move, and the view change shape: the eye goes
         // with them, and where it lies is said again.
         if let Some(mut viewing) = self.viewing
-            && let Some((look, at)) = self.framing(host, viewing.picture)
+            && let Some((look, at, side)) = self.framing(host, viewing.picture, viewing.side)
         {
-            // A picture hung, moved or taken away: the wall is read again
-            // for the ways it steps.
+            // A picture hung, moved or taken away, or the side it is seen
+            // from closed: the wall is read again for the ways it steps.
             let changes = host.parts().changed();
-            if changes != viewing.walled {
+            if changes != viewing.walled || side != viewing.side {
                 viewing.walled = changes;
-                viewing.reads = wall_of(host, viewing.picture, look.position)
-                    .map_or(Pad::NONE, |wall| wall.reads());
+                viewing.side = side;
+                viewing.reads =
+                    wall_of(host, viewing.picture, side).map_or(Pad::NONE, |wall| wall.reads());
             }
             host.hold_controls(Some(look), viewing.reads);
             let moved = (0..4).any(|i| (at[i] - viewing.at[i]).abs() > 1e-4);
@@ -278,16 +301,25 @@ impl Items {
         }
     }
 
-    /// Views the picture `picture`, wherever it hangs: the controls lent,
-    /// reading the ways its wall steps, the eye eased before it.
+    /// Views the picture `picture`, wherever it hangs, from the side the
+    /// eye is on: the controls lent, reading the ways its wall steps, the
+    /// eye eased before it.
     pub(crate) fn view(&mut self, picture: PartId, host: &mut Host<'_>) {
+        let side = (Hung::of(host, picture).zip(self.eye))
+            .map_or(Side::Front, |(hung, eye)| hung.side_of(eye.position));
+        self.view_from(picture, side, host);
+    }
+
+    /// Views the picture `picture` from `side`, or from the other while it
+    /// is not seen from there ([`Items::framing`]).
+    fn view_from(&mut self, picture: PartId, side: Side, host: &mut Host<'_>) {
         if self.played.is_some() {
             return host.reject("a cabinet is played".into());
         }
-        let Some((look, at)) = self.framing(host, picture) else {
+        let Some((look, at, side)) = self.framing(host, picture, side) else {
             return host.reject(format!("part {} is no picture to view", picture.0));
         };
-        let reads = wall_of(host, picture, look.position).map_or(Pad::NONE, |wall| wall.reads());
+        let reads = wall_of(host, picture, side).map_or(Pad::NONE, |wall| wall.reads());
         if !host.hold_controls(Some(look), reads) {
             return host.reject(play::IN_PASSAGE.into());
         }
@@ -298,6 +330,7 @@ impl Items {
             picture,
             held,
             at,
+            side,
             reads,
             walled: host.parts().changed(),
         });
@@ -307,22 +340,20 @@ impl Items {
     /// Steps the view along the wall of the picture viewed, `along` one
     /// way in reading order, right for positive as the eye sees it, or
     /// `up` to the nearest picture above, down for negative: none there,
-    /// the view stays.
+    /// the view stays. The next is viewed from the wall's side the eye is
+    /// on, wherever the eye stands of its plane.
     pub(crate) fn view_step(&mut self, along: i32, up: i32, host: &mut Host<'_>) {
         let Some(viewing) = self.viewing else {
             return host.reject("no picture is viewed".into());
         };
-        let Some((look, _)) = self.framing(host, viewing.picture) else {
-            return;
-        };
-        let wall = wall_of(host, viewing.picture, look.position);
+        let wall = wall_of(host, viewing.picture, viewing.side);
         let next = wall.and_then(|wall| match (along, up) {
             (along, 0) => wall.step(viewing.picture, along),
             (0, up) => wall.rise(viewing.picture, up),
             _ => None,
         });
         if let Some(next) = next {
-            self.view(next, host);
+            self.view_from(next, viewing.side, host);
         }
     }
 
@@ -358,27 +389,30 @@ impl Items {
     }
 
     /// The look before the picture `picture`, framed in the eye last seen,
-    /// and where the picture lies on the view from there: from the side
-    /// the eye is on, or from the other while the picture is not seen from
-    /// the look on the eye's side, a partition, a wall or the ground before
-    /// it.
-    fn framing(&self, host: &Host<'_>, picture: PartId) -> Option<(Look, [f64; 4])> {
+    /// where the picture lies on the view from there, and the side it is
+    /// framed from: `side`, or the other while the picture is not seen from
+    /// the look on `side`, a partition, a wall or the ground before it.
+    fn framing(
+        &self,
+        host: &Host<'_>,
+        picture: PartId,
+        side: Side,
+    ) -> Option<(Look, [f64; 4], Side)> {
         let hung = Hung::of(host, picture)?;
         let eye = self.eye?;
-        let [first, other] = hung
-            .sides(eye.position)
-            .map(|quad| Some((quad, framed(quad, &eye)?)));
-        let (quad, look) = [first, other]
+        let [first, other] =
+            [side, side.other()].map(|side| Some((side, framed(hung.seen(side), &eye)?)));
+        let (side, look) = [first, other]
             .into_iter()
             .flatten()
-            .find(|(quad, look)| sees(host, look.position, picture, quad.translation))
+            .find(|(_, look)| sees(host, look.position, picture, hung.quad.translation))
             .or(first)?;
-        let at = on_view(&quad, &look, &eye);
+        let at = on_view(&hung.seen(side), &look, &eye);
         let look = Look {
             shows: Some(picture),
             ..look
         };
-        Some((look, at))
+        Some((look, at, side))
     }
 }
 
@@ -555,8 +589,8 @@ fn centroid(shape: &[DVec3]) -> Option<DVec3> {
     (area.abs() > f64::EPSILON).then(|| sum / (3.0 * area))
 }
 
-/// The wall the picture `picture` hangs on, as one at `from` sees it.
-fn wall_of(host: &Host<'_>, picture: PartId, from: DVec3) -> Option<Wall> {
+/// The wall the picture `picture` hangs on, read from `side`.
+fn wall_of(host: &Host<'_>, picture: PartId, side: Side) -> Option<Wall> {
     let viewed = Hung::of(host, picture)?;
     let pictures: Vec<(PartId, Hung)> = host
         .parts()
@@ -564,7 +598,7 @@ fn wall_of(host: &Host<'_>, picture: PartId, from: DVec3) -> Option<Wall> {
         .filter(|(_, _, part)| matches!(part.shape, Shape::Image(_)))
         .filter_map(|(id, ..)| Some((id, Hung::of(host, id)?)))
         .collect();
-    Some(Wall::of((picture, viewed), from, &pictures))
+    Some(Wall::of((picture, viewed), side, &pictures))
 }
 
 /// The pictures of one wall: every picture reached from one of them,
@@ -602,8 +636,8 @@ impl OnWall {
 }
 
 impl Wall {
-    /// The wall `viewed` hangs on, of `pictures`, as seen from `from`.
-    pub(crate) fn of(viewed: (PartId, Hung), from: DVec3, pictures: &[(PartId, Hung)]) -> Wall {
+    /// The wall `viewed` hangs on, of `pictures`, read from `side`.
+    pub(crate) fn of(viewed: (PartId, Hung), side: Side, pictures: &[(PartId, Hung)]) -> Wall {
         let mut members = vec![viewed];
         let mut rest: Vec<(PartId, Hung)> = pictures
             .iter()
@@ -620,15 +654,16 @@ impl Wall {
             rest = far;
             next += 1;
         }
-        // Seen in the frame of its first picture by id, whichever is viewed:
-        // the order is the wall's, the same from each of its pictures. In
-        // each one's own frame the round world tilts the others, two hung
-        // level would swap, and a step would go back and forth between them.
+        // Seen in the frame of its first picture by id, whichever is viewed,
+        // from the wall's side, wherever the eye stands: the order is the
+        // wall's, the same from each of its pictures. In each one's own
+        // frame the round world tilts the others, two hung level would
+        // swap, and a step would go back and forth between them.
         let first = members
             .iter()
             .min_by_key(|(id, _)| *id)
             .map_or(viewed.1, |(_, hung)| *hung);
-        let seen = first.seen_from(from);
+        let seen = first.seen(side);
         let right = seen.matrix3.x_axis.normalize_or_zero();
         let up = seen.matrix3.y_axis.normalize_or_zero();
         let hung = members
@@ -1072,6 +1107,80 @@ mod tests {
     }
 
     #[test]
+    fn a_step_keeps_the_side_of_the_wall_with_the_next_hung_proud_of_it() {
+        // Two pictures a fifth of a metre wide side by side, the second a
+        // quarter metre proud: nearer the eye than the look before the
+        // first stands, so that look is behind the second's plane.
+        let (mut client, mut input, row) = before_a_row();
+        let body = client.host("items").body().position;
+        let pose = |client: &Client, id: PartId| client.parts().get(id).unwrap().1.pose;
+        let first = quad_of(&mut client, row[0]);
+        let out = first.matrix3.x_axis.cross(first.matrix3.y_axis).normalize();
+        assert!(out.dot(body - first.translation) > 0.0, "it faces the body");
+        let small = pose(&client, row[0])
+            .scale
+            .map(|n| n * 0.2 / first.matrix3.x_axis.length());
+        let [a, b] = [row[0], row[1]].map(|id| DVec3::from(pose(&client, id).at));
+        let along = (b - a).normalize();
+        let proud = 0.25 / topology::BLOCK_M;
+        let set = |client: &mut Client, id: PartId, at: DVec3| {
+            client.command_json(&format!(r#"{{"type":"items.pick","id":{}}}"#, id.0));
+            client.command_json(&format!(
+                r#"{{"type":"items.set","at":[{},{},{}],"scale":[{},{},{}]}}"#,
+                at.x, at.y, at.z, small[0], small[1], small[2]
+            ));
+        };
+        client.command_json(r#"{"type":"items.edit","on":true}"#);
+        client.command_json(&format!(r#"{{"type":"items.pick","id":{}}}"#, row[2].0));
+        client.command_json(r#"{"type":"items.remove"}"#);
+        set(&mut client, row[0], a);
+        update(&mut client, &mut input);
+        let middle = quad_of(&mut client, row[0]).translation;
+        for way in [1.0, -1.0] {
+            let aside = along.cross(DVec3::Z) * way;
+            set(&mut client, row[1], a + along * proud + aside * proud);
+            update(&mut client, &mut input);
+            let off = quad_of(&mut client, row[1]).translation - middle;
+            if off.dot(out) > 0.0 {
+                break;
+            }
+        }
+        client.command_json(r#"{"type":"items.edit","on":false}"#);
+        update(&mut client, &mut input);
+        let first = quad_of(&mut client, row[0]);
+        let second = quad_of(&mut client, row[1]);
+        assert!(
+            (second.translation - first.translation).dot(out) > 0.24,
+            "proud"
+        );
+
+        client.command_json(&format!(r#"{{"type":"items.view","part":{}}}"#, row[0].0));
+        settle(&mut client, &mut input);
+        let before = (eye_of(&mut client).0 - first.translation).dot(out);
+        assert!(
+            (0.0..0.24).contains(&before),
+            "before it, behind the second's plane: {before}"
+        );
+        // Right: the second, from before it as the first was.
+        client.command_json(r#"{"type":"items.view","step":1}"#);
+        settle(&mut client, &mut input);
+        assert_eq!(viewing(&mut client).unwrap(), row[1].0);
+        let before = (eye_of(&mut client).0 - second.translation).dot(out);
+        assert!(before > 0.0, "before the second: {before}");
+        // The row ends there, and left goes back.
+        client.command_json(r#"{"type":"items.view","step":1}"#);
+        settle(&mut client, &mut input);
+        assert_eq!(
+            viewing(&mut client),
+            None,
+            "the row ends: nothing else viewed"
+        );
+        client.command_json(r#"{"type":"items.view","step":-1}"#);
+        settle(&mut client, &mut input);
+        assert_eq!(viewing(&mut client).unwrap(), row[0].0);
+    }
+
+    #[test]
     fn a_body_in_a_passage_views_nothing_and_is_told_why() {
         let (mut client, mut input, row) = before_a_row();
         client.command_json(r#"{"type":"travel","place":"0-1"}"#);
@@ -1093,10 +1202,6 @@ mod tests {
             translation: DVec3::new(x, 0.0, z),
         }
     }
-
-    /// Where a body stands before the wall, and behind it.
-    const BEFORE: DVec3 = DVec3::new(0.0, -2.0, 1.0);
-    const BEHIND: DVec3 = DVec3::new(0.0, 2.0, 1.0);
 
     /// An eye a radian tall on a view `aspect` wide, leaving `clear` clear.
     fn eye(aspect: f64, clear: [f64; 4]) -> Eye {
@@ -1177,9 +1282,9 @@ mod tests {
         let quad = hung(0.0, 1.5, 1.5, 1.0);
         let hung = Hung { quad };
         let wide = eye(16.0 / 9.0, [0.15, 0.09, 0.85, 0.79]);
-        let front = hung.seen_from(BEFORE);
+        let front = hung.seen(Side::Front);
         assert!(framed(front, &wide).unwrap().position.y < 0.0);
-        let behind = hung.seen_from(BEHIND);
+        let behind = hung.seen(Side::Behind);
         let look = framed(behind, &wide).unwrap();
         assert!(look.position.y > 0.0, "the eye stands behind it");
         // Its left, as a picture is drawn from behind, is the eye's left.
@@ -1214,7 +1319,7 @@ mod tests {
         let hung = Hung::of(&host, row[0]).unwrap();
         let quad = hung.quad;
         let out = Hung {
-            quad: hung.seen_from(body),
+            quad: hung.seen(hung.side_of(body)),
         }
         .faces();
         // From over the ground before it, looking down at it a little.
@@ -1351,6 +1456,42 @@ mod tests {
     }
 
     #[test]
+    fn a_click_viewing_from_afar_goes_to_the_one_drawn_beside() {
+        let (mut client, mut input, row) = before_a_row();
+        // The body three hundred metres back, still before them: past the
+        // reach pictures are drawn and picked in round it.
+        let first = quad_of(&mut client, row[0]);
+        let out = first.matrix3.x_axis.cross(first.matrix3.y_axis).normalize();
+        let feet = client.host("items").feet().point;
+        let away = 300.0 / topology::BLOCK_M;
+        let back = [[away, 0.0], [-away, 0.0], [0.0, away], [0.0, -away]]
+            .into_iter()
+            .any(|[u, v]| {
+                client.teleport(topology::SurfacePoint::new(
+                    feet.sector,
+                    feet.u + u,
+                    feet.v + v,
+                ));
+                update(&mut client, &mut input);
+                let body = client.host("items").body().position;
+                (body - first.translation).normalize().dot(out) > 0.9
+            });
+        assert!(back, "a way back from them");
+        settle(&mut client, &mut input);
+        let body = client.host("items").body().position;
+        assert!((first.translation - body).length() > 295.0);
+        client.command_json(&format!(r#"{{"type":"items.view","part":{}}}"#, row[0].0));
+        settle(&mut client, &mut input);
+        let (part, [_, top, right, bottom]) = viewed_at(&mut client);
+        assert_eq!(part, row[0].0);
+        // A click on the one beside it, seen at the edge, views it.
+        assert!(right < 0.98, "the next is in view: {right}");
+        input.click([(right + 1.0) / 2.0, (top + bottom) / 2.0].map(|n| n as f32));
+        settle(&mut client, &mut input);
+        assert_eq!(viewing(&mut client).unwrap(), row[1].0);
+    }
+
+    #[test]
     fn a_way_held_as_the_view_starts_steps_only_pressed_again() {
         let (mut client, mut input, row) = before_a_row();
         key(&mut input, Pad::RIGHT, true);
@@ -1467,7 +1608,7 @@ mod tests {
         // at the partition.
         let hidden = quad(row[0]);
         let facing_body = Hung {
-            quad: Hung { quad: hidden }.seen_from(body),
+            quad: Hung { quad: hidden }.seen(Hung { quad: hidden }.side_of(body)),
         }
         .faces();
         client.command_json(&format!(r#"{{"type":"items.view","part":{}}}"#, row[0].0));
@@ -1568,16 +1709,17 @@ mod tests {
 
     /// The wall `from` hangs on, among `pictures`, as one at `body` sees
     /// it.
-    fn wall_of(from: u64, body: DVec3, pictures: &[(PartId, Hung)]) -> Wall {
+    fn wall_of(from: u64, side: Side, pictures: &[(PartId, Hung)]) -> Wall {
         let viewed = *pictures.iter().find(|(id, _)| id.0 == from).unwrap();
-        Wall::of(viewed, body, pictures)
+        Wall::of(viewed, side, pictures)
     }
 
     proptest::proptest! {
         /// On any wall, its pictures moved off it, turned on it and every
         /// way a little, scaled: each picture is the neighbour of those that
         /// are its neighbours, and the wall is one set, read in one order
-        /// from each of its pictures.
+        /// from each of its pictures, before it or behind it, however far
+        /// off its plane each stands.
         #[test]
         fn a_wall_is_one_set_in_one_order_from_each_of_its_pictures(
             placed in proptest::collection::vec(
@@ -1614,14 +1756,16 @@ mod tests {
                     );
                 }
             }
-            for (a, _) in &pictures {
-                let wall = wall_of(a.0, BEFORE, &pictures);
-                for (b, _) in &pictures {
-                    let from_b = wall_of(b.0, BEFORE, &pictures);
-                    let has = |wall: &Wall, id: &PartId| wall.order().contains(&id.0);
-                    proptest::prop_assert_eq!(has(&wall, b), has(&from_b, a), "{} and {}", a.0, b.0);
-                    if has(&wall, b) {
-                        proptest::prop_assert_eq!(wall.order(), from_b.order());
+            for side in [Side::Front, Side::Behind] {
+                for (a, _) in &pictures {
+                    let wall = wall_of(a.0, side, &pictures);
+                    for (b, _) in &pictures {
+                        let from_b = wall_of(b.0, side, &pictures);
+                        let has = |wall: &Wall, id: &PartId| wall.order().contains(&id.0);
+                        proptest::prop_assert_eq!(has(&wall, b), has(&from_b, a), "{} and {}", a.0, b.0);
+                        if has(&wall, b) {
+                            proptest::prop_assert_eq!(wall.order(), from_b.order());
+                        }
                     }
                 }
             }
@@ -1651,9 +1795,12 @@ mod tests {
     fn a_wall_is_its_pictures_neighbour_to_neighbour_in_reading_order() {
         // Not the one far along, at right angles, before it or on its far
         // side; the same set from any of its own.
-        let wall = wall_of(3, BEFORE, &gallery());
+        let wall = wall_of(3, Side::Front, &gallery());
         assert_eq!(wall.order(), [1, 2, 3, 4, 6, 5]);
-        assert_eq!(wall_of(5, BEFORE, &gallery()).order(), [1, 2, 3, 4, 6, 5]);
+        assert_eq!(
+            wall_of(5, Side::Front, &gallery()).order(),
+            [1, 2, 3, 4, 6, 5]
+        );
         let step = |from, way| wall.step(PartId(from), way).map(|id| id.0);
         let rise = |from, way| wall.rise(PartId(from), way).map(|id| id.0);
         assert_eq!(step(3, 1), Some(4));
@@ -1667,7 +1814,7 @@ mod tests {
         assert_eq!(wall.reads(), EVERY_WAY);
         // The one far along is a wall of its own: a lone picture reads no
         // ways.
-        let alone = wall_of(9, BEFORE, &gallery());
+        let alone = wall_of(9, Side::Front, &gallery());
         assert_eq!(alone.order(), [9]);
         assert_eq!(alone.reads(), Pad::NONE);
         assert_eq!(alone.step(PartId(9), 1), None);
@@ -1675,7 +1822,7 @@ mod tests {
 
     #[test]
     fn seen_from_behind_the_wall_reads_the_other_way() {
-        let wall = wall_of(3, BEHIND, &gallery());
+        let wall = wall_of(3, Side::Behind, &gallery());
         assert_eq!(wall.order(), [6, 4, 3, 2, 1, 5]);
         assert_eq!(
             wall.step(PartId(3), 1),
@@ -1701,7 +1848,7 @@ mod tests {
             at(3, 1.2, 1.5, 1.0, 1.0),
             at(4, 0.0, 2.95, 1.0, 1.5),
         ];
-        let wall = wall_of(2, BEFORE, &pictures);
+        let wall = wall_of(2, Side::Front, &pictures);
         assert_eq!(wall.order(), [4, 1, 2, 3]);
         let step = |from, way| wall.step(PartId(from), way).map(|id| id.0);
         let rise = |from, way| wall.rise(PartId(from), way).map(|id| id.0);
@@ -1727,7 +1874,7 @@ mod tests {
                 })
             })
             .collect();
-        let wall = wall_of(6, BEFORE, &pictures);
+        let wall = wall_of(6, Side::Front, &pictures);
         assert_eq!(wall.order(), (1..=12).collect::<Vec<_>>());
         assert_eq!(wall.rise(PartId(6), 1), Some(PartId(2)));
         assert_eq!(wall.rise(PartId(6), -1), Some(PartId(10)));
@@ -1739,7 +1886,7 @@ mod tests {
         assert_eq!(wall.reads(), EVERY_WAY);
         // One row alone reads along it only.
         assert_eq!(
-            wall_of(2, BEFORE, &pictures[..4]).reads(),
+            wall_of(2, Side::Front, &pictures[..4]).reads(),
             Pad::LEFT | Pad::RIGHT
         );
     }
@@ -1762,7 +1909,7 @@ mod tests {
             at(4, 2.4, 2.05, 1.0),
             at(5, 2.4, 0.95, 1.0),
         ];
-        let wall = wall_of(1, BEFORE, &pictures);
+        let wall = wall_of(1, Side::Front, &pictures);
         assert_eq!(wall.order(), [1, 2, 3, 4, 5]);
         assert_eq!(wall.rise(PartId(3), 1), Some(PartId(2)));
         assert_eq!(wall.rise(PartId(1), 1), None, "beside it, not over it");
@@ -1810,7 +1957,7 @@ mod tests {
         let order = [10, 11, 12, 1, 3, 2, 5, 4, 7, 8, 6, 9];
         for &(viewed, _) in &pictures {
             assert_eq!(
-                wall_of(viewed.0, BEFORE, &pictures).order(),
+                wall_of(viewed.0, Side::Front, &pictures).order(),
                 order,
                 "seen from {}",
                 viewed.0
@@ -1821,7 +1968,7 @@ mod tests {
         let mut read = vec![order[0]];
         for _ in 1..pictures.len() {
             let from = *read.last().unwrap();
-            match wall_of(from, BEFORE, &pictures).step(PartId(from), 1) {
+            match wall_of(from, Side::Front, &pictures).step(PartId(from), 1) {
                 Some(next) => read.push(next.0),
                 None => break,
             }
