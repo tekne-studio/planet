@@ -432,6 +432,8 @@ struct Bound {
     /// How far a corner of the box reaches from the anchor, metres: the
     /// ball's radius.
     reach_m: f64,
+    /// Whether its box hides what is behind it ([`Shape::fills_box`]).
+    hides: bool,
 }
 
 impl Bound {
@@ -440,6 +442,7 @@ impl Bound {
             body: seat.body(),
             frame: seat::frame(seat.sphere(generator), seat.sector(), part.pose.at),
             reach_m: part.reach() * BLOCK_M,
+            hides: part.shape.fills_box(),
         }
     }
 
@@ -1393,6 +1396,21 @@ impl Parts {
             .map(|(id, away_m, _, _)| (id, away_m))
     }
 
+    /// The nearest part a line of sight meets of those whose box hides
+    /// what is behind it ([`Shape::fills_box`]), and how far along,
+    /// metres: a sound, drawn as nothing, and a model, drawn as less than
+    /// its box, are seen through.
+    pub fn seen(&self, from: DVec3, toward: DVec3) -> Option<(PartId, f64)> {
+        self.bounds
+            .iter()
+            .filter(|(_, bound)| bound.hides)
+            .filter_map(|(&id, bound)| {
+                let (away_m, ..) = self.meets(id, bound, from, toward, f64::INFINITY)?;
+                Some((id, away_m))
+            })
+            .min_by(|a, b| a.1.total_cmp(&b.1))
+    }
+
     /// The first part a line of the world meets: which, how far along the
     /// line in metres, which way the side it meets faces in the world, and
     /// which side of the part's own box that is (`+z` its top).
@@ -1406,8 +1424,8 @@ impl Parts {
             .min_by(|a, b| a.1.total_cmp(&b.1))
     }
 
-    /// The picture drawn for a body that a line of the world meets first of
-    /// all the parts, and how far along, metres: drawn as
+    /// The picture drawn for a body that a line of sight meets first, as
+    /// [`Parts::seen`] meets parts, and how far along, metres: drawn as
     /// [`Parts::picture_drawn`] says. The pictures are asked first, and the
     /// other parts only short of the nearest one met, so a line that meets
     /// no picture drawn asks nothing else.
@@ -1432,6 +1450,7 @@ impl Parts {
             .min_by(|a, b| a.1.total_cmp(&b.1))?;
         let hidden = self.bounds.iter().any(|(&id, bound)| {
             id != picture
+                && bound.hides
                 && self
                     .meets(id, bound, from, toward, away_m)
                     .is_some_and(|(before_m, ..)| before_m < away_m)
@@ -2613,14 +2632,15 @@ mod tests {
     }
 
     proptest::proptest! {
-        /// Among cubes and pictures turned every way, a line asked for the
-        /// picture it meets first is answered as asking every part answers:
-        /// the first part the line meets, when that is a picture drawn.
+        /// Among cubes, sounds and pictures turned every way, a line asked
+        /// for the picture it meets first is answered as asking every part
+        /// the eye sees answers: the first such part the line meets, when
+        /// that is a picture drawn. A sound is never in the way.
         #[test]
-        fn the_picture_picked_first_is_the_first_part_met(
+        fn the_picture_picked_first_is_the_first_part_seen(
             placed in proptest::collection::vec(
                 (
-                    proptest::bool::ANY,
+                    0u8..3,
                     proptest::array::uniform3(-24.0f64..24.0),
                     proptest::array::uniform3(0.1f64..8.0),
                     proptest::array::uniform3(-1.0f64..1.0),
@@ -2638,9 +2658,9 @@ mod tests {
             let mut parts = Parts::default();
             let base = [1000.0, 1000.0, 10.0];
             let mut centres = Vec::new();
-            for &(picture, at, scale, axis, angle) in &placed {
-                let shape = match picture {
-                    true => Shape::Image(Media {
+            for &(shape, at, scale, axis, angle) in &placed {
+                let shape = match shape {
+                    0 => Shape::Image(Media {
                         width: 4,
                         height: 3,
                         millis: 0,
@@ -2649,7 +2669,12 @@ mod tests {
                         full: ContentId([3; 32]),
                         kind: part::ImageKind::Jpg,
                     }),
-                    false => Shape::Cube,
+                    1 => Shape::Sound(part::Clip {
+                        file: ContentId([4; 32]),
+                        kind: part::ClipKind::Mp3,
+                        millis: 1000,
+                    }),
+                    _ => Shape::Cube,
                 };
                 let axis = DVec3::from(axis).try_normalize().unwrap_or(DVec3::Z);
                 let pose = Pose {
@@ -2678,9 +2703,10 @@ mod tests {
             // their edges and the gaps between them.
             let toward = (centres[aim % centres.len()] - from).normalize() + DVec3::from(off);
             let toward = toward.try_normalize().unwrap_or(DVec3::X);
-            let every = parts
-                .pick(from, toward)
-                .filter(|&(id, _)| parts.picture_drawn(id, body, reach_m));
+            let seen = parts.seen(from, toward);
+            let shape = |id: PartId| parts.get(id).map(|(_, part)| part.shape);
+            proptest::prop_assert!(!matches!(seen.and_then(|(id, _)| shape(id)), Some(Shape::Sound(_))));
+            let every = seen.filter(|&(id, _)| parts.picture_drawn(id, body, reach_m));
             proptest::prop_assert_eq!(parts.pick_picture(from, toward, body, reach_m), every);
         }
     }

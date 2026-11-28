@@ -197,6 +197,21 @@ impl core::fmt::Debug for Name {
 }
 
 impl Shape {
+    /// Whether what is drawn of it fills its box, so its box is what an eye
+    /// sees of it and hides what is behind it: a cube, a picture, a
+    /// cabinet. A model, a landmark and a portal draw less than their box,
+    /// and a sound draws nothing: seen through.
+    pub fn fills_box(&self) -> bool {
+        match self {
+            Shape::Cube | Shape::Image(_) | Shape::Cabinet(_) => true,
+            Shape::Vox(_)
+            | Shape::Glb(_)
+            | Shape::Landmark(_)
+            | Shape::Sound(_)
+            | Shape::Portal(_) => false,
+        }
+    }
+
     /// The model a file's asset name stands for: `asset://<sha256>.vox` a
     /// voxel model, `asset://<sha256>.glb` a 3D model. `None` for a name
     /// that is no model's.

@@ -1104,11 +1104,11 @@ impl Host<'_> {
 
     /// How far a line of sight from a point of the world along a direction,
     /// unit, runs clear of what is built and of the ground, metres, up to
-    /// `reach_m`: whether a thing that far along it is seen. Cells are met
-    /// within the reach a hand aims in, the ground all the way, as it is
-    /// drawn: what the eye sees, at no sample of the generator.
+    /// `reach_m`: whether a thing that far along it is seen. Cells and the
+    /// ground are met as they are drawn, marched no further than asked:
+    /// what the eye sees, at no sample of the generator.
     pub fn clear_m(&self, from: DVec3, toward: DVec3, reach_m: f64) -> f64 {
-        let built_m = self.lent.cells.built_m(from, toward);
+        let built_m = self.lent.cells.built_m(from, toward, reach_m);
         let reach_m = built_m.map_or(reach_m, |built_m| built_m.min(reach_m));
         self.bodies_near(from, toward, reach_m)
             .filter_map(|body| {
@@ -1135,6 +1135,13 @@ impl Host<'_> {
     /// unit, meets, and how far along, metres.
     pub fn pick(&self, from: DVec3, toward: DVec3) -> Option<(PartId, f64)> {
         self.lent.parts.pick(from, toward)
+    }
+
+    /// The nearest part a line of sight meets of those that hide what is
+    /// behind them, and how far along, metres: a sound and a model are
+    /// seen through ([`Shape::fills_box`]).
+    pub fn seen(&self, from: DVec3, toward: DVec3) -> Option<(PartId, f64)> {
+        self.lent.parts.seen(from, toward)
     }
 
     /// The picture drawn that a line of the world meets before any other

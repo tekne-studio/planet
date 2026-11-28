@@ -208,6 +208,12 @@ impl Seated {
         self.scale != 1
     }
 
+    /// Where a point of these volumes' cells is: the seat's cells, `scale`
+    /// of them along each side of one.
+    fn cell_at(&self, p: [f64; 3]) -> DVec3 {
+        self.at(p.map(|n| n * f64::from(self.scale)))
+    }
+
     /// Where a point of the seat's cells is.
     fn at(&self, p: [f64; 3]) -> DVec3 {
         let point = SurfacePoint::new(self.seat.sector(), p[0], p[1]);
@@ -244,10 +250,11 @@ impl Seated {
         self.balls.insert(plot, (middle, radius_m, across_m));
     }
 
-    /// A line of sight from `from` along `toward` (unit), as a path in this
-    /// seat's cells: the stretch of it that could reach a volume, and how
-    /// far along the line it ends.
-    fn sight(&self, from: DVec3, toward: DVec3) -> (f64, Vec<[f64; 3]>) {
+    /// A line of sight from `from` along `toward` (unit), as a path in
+    /// these volumes' cells, a point a cell: the stretch of it, up to
+    /// `reach_m` along it, that could reach a volume, and how far along the
+    /// line it ends.
+    fn sight(&self, from: DVec3, toward: DVec3, reach_m: f64) -> (f64, Vec<[f64; 3]>) {
         let stretch = self
             .balls
             .values()
@@ -261,11 +268,13 @@ impl Seated {
         let Some((near, far)) = stretch else {
             return (0.0, Vec::new());
         };
-        let (near, far) = (near.max(0.0), far.min(REACH_M));
-        let steps = ((far - near) / SIGHT_STEP_M).ceil().max(0.0) as usize;
+        let (near, far) = (near.max(0.0), far.min(reach_m));
+        let scale = f64::from(self.scale);
+        let step_m = SIGHT_STEP_M * scale;
+        let steps = ((far - near) / step_m).ceil().max(0.0) as usize;
         let path = (0..=steps).filter_map(|i| {
-            let t = (near + i as f64 * SIGHT_STEP_M).min(far);
-            self.cells_of(from + toward * t)
+            let t = (near + i as f64 * step_m).min(far);
+            Some(self.cells_of(from + toward * t)?.map(|n| n / scale))
         });
         (far, path.collect())
     }
@@ -932,7 +941,7 @@ impl Cells {
         let whole: Vec<&Seated> = self.sites.iter().filter(|site| !site.afar()).collect();
         let sights: Vec<(f64, Vec<[f64; 3]>)> = whole
             .iter()
-            .map(|site| site.sight(from - self.centre(site.seat.body()), toward))
+            .map(|site| site.sight(from - self.centre(site.seat.body()), toward, REACH_M))
             .collect();
         let met = [Body::Planet, Body::Moon].into_iter().filter_map(|body| {
             let on = |site: &&Seated| site.seat.body() == body;
@@ -986,19 +995,19 @@ impl Cells {
     }
 
     /// How far along a line of sight the first cell built is, metres, to
-    /// the side of it the line meets: over every seat near enough to aim
-    /// at, as [`Cells::sight`] reaches. `None` when it meets none.
-    pub fn built_m(&self, from: DVec3, toward: DVec3) -> Option<f64> {
+    /// the side of it the line meets, within `reach_m` along it: over every
+    /// seat's volumes as they are drawn, whole near and in their coarser
+    /// cells afar. `None` when it meets none.
+    pub fn built_m(&self, from: DVec3, toward: DVec3, reach_m: f64) -> Option<f64> {
         self.sites
             .iter()
-            .filter(|site| !site.afar())
             .filter_map(|site| {
                 let from = from - self.centre(site.seat.body());
-                let (_, path) = site.sight(from, toward);
+                let (_, path) = site.sight(from, toward, reach_m);
                 let hit = site.volumes.trace(&path)?;
                 let axis = hit.face.axis;
                 let side = f64::from(hit.cell[axis] + i32::from(hit.face.positive));
-                Some((site.at(crossing(&path, axis, side)?) - from).dot(toward))
+                Some((site.cell_at(crossing(&path, axis, side)?) - from).dot(toward))
             })
             .reduce(f64::min)
     }
@@ -2639,6 +2648,32 @@ mod tests {
         // The address says where a corner of a cell is, as its sides are drawn.
         let corner = cells.corner(&generator, aim.seat, seen);
         assert_eq!(corner, cells.sites[0].corner(seen));
+    }
+
+    #[test]
+    fn a_line_of_sight_meets_a_cell_built_as_far_as_it_is_asked_to_reach() {
+        let (generator, mut cells, origin) = opened();
+        let (_, point) = world();
+        // A wall five plots along, past where a hand reaches to build.
+        let far = along(point, 5);
+        let column = SurfacePoint::new(far.sector, far.u, far.v);
+        let under = ground(&generator, column.sector.into(), column).floor() as i32;
+        let (x, y) = (far.u.floor() as i32, far.v.floor() as i32);
+        cells.open(&generator, point.sector.into(), far).unwrap();
+        cells.apply(
+            &generator,
+            point.sector,
+            &[create([x, y - 4, under], [x, y + 4, under + 8], 0)],
+        );
+        let eye = top(&cells, at(origin, [10, 20, 4]));
+        let wall = top(&cells, [x, y, under + 4]);
+        let toward = (wall - eye).normalize();
+        let away_m = (wall - eye).length();
+        assert!(away_m > REACH_M * 1.5, "{away_m}");
+        let met = cells.built_m(eye, toward, away_m * 2.0).expect("the wall");
+        assert!((away_m - 2.0..=away_m).contains(&met), "{met} of {away_m}");
+        // Asked short of it, the line meets nothing.
+        assert_eq!(cells.built_m(eye, toward, away_m / 2.0), None);
     }
 
     #[test]

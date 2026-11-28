@@ -448,10 +448,11 @@ fn near(host: &Host<'_>, eye: &Eye) -> Option<(PartId, On)> {
 }
 
 /// Whether a line from `from` to `point` of the picture `picture` meets
-/// it before any other part, with nothing built nor the ground before it.
+/// it before any other part that hides what is behind it, with nothing
+/// built nor the ground before it.
 fn sees(host: &Host<'_>, from: DVec3, picture: PartId, point: DVec3) -> bool {
     let toward = (point - from).normalize_or_zero();
-    match host.pick(from, toward) {
+    match host.seen(from, toward) {
         Some((met, away_m)) => met == picture && host.clear_m(from, toward, away_m) >= away_m,
         None => false,
     }
