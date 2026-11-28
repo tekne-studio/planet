@@ -100,7 +100,7 @@ const TABLES: [(&str, &str, &str); 2] = [
     (
         "keys",
         "KEYS",
-        "The keys one person plays the buttons by, by the names a page's keyboard events give them (`KeyboardEvent.code`), each to its button's bit: the first pad's.",
+        "The keys one person plays the buttons by, by the names a page's keyboard events give them (`KeyboardEvent.code`), each to its button's bit: the first pad's. In the order of the bits, then of the names.",
     ),
 ];
 
@@ -186,7 +186,8 @@ fn main() {
         .expect("the output folder takes a file");
 }
 
-/// The names and bits of the table at `field`, in the order of their bits.
+/// The names and bits of the table at `field`, in the order of their bits,
+/// then of their names.
 fn table(manifest: &Map<String, Value>, field: &str) -> Option<Vec<(String, u32)>> {
     let mut rows = manifest
         .get(field)?

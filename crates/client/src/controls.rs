@@ -116,7 +116,8 @@ impl Pad {
     }
 
     /// The keys of a keyboard that press exactly this, by the names the
-    /// web gives them, in the table's order.
+    /// web gives them, in the order of those names: `KeyK` before `KeyV`
+    /// for A. One person plays by each alike, either hand's.
     pub fn keys(self) -> impl Iterator<Item = &'static str> {
         arcade::KEYS
             .iter()

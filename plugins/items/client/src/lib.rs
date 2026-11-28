@@ -1874,7 +1874,7 @@ mod tests {
         assert!(bare.models.iter().all(|model| model.picture.is_none()));
     }
 
-    /// Holds down or lets go the console's first key that presses `pad`, as
+    /// Holds down or lets go a key of the console's that presses `pad`, as
     /// a shell passes it while the controls are lent.
     pub(crate) fn key(input: &mut Input, pad: client::Pad, down: bool) {
         let code = pad.keys().next().expect("a key presses it");

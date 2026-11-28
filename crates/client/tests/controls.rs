@@ -105,7 +105,7 @@ fn play(client: &mut Client, plugin: &str) {
     assert_eq!(holder(client), Some(Some(plugin.to_owned())));
 }
 
-/// Holds down or lets go the console's first key that presses `pad`, as a
+/// Holds down or lets go a key of the console's that presses `pad`, as a
 /// shell passes it while the controls are lent.
 fn key(input: &mut Input, pad: Pad, down: bool) {
     let code = pad.keys().next().expect("a key presses it");
