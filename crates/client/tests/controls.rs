@@ -29,7 +29,7 @@ impl Plugin for Player {
             shows: None,
         };
         match kind {
-            "play" if host.hold_controls(Some(look)) => {}
+            "play" if host.hold_controls(Some(look), Pad::ALL) => {}
             "play" => host.reject("no controls to hold".into()),
             _ => host.reject(format!("`{kind}` is no command of {}", self.0)),
         }

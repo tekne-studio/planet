@@ -2086,7 +2086,7 @@ mod tests {
         }
 
         fn command(&mut self, _kind: &str, _body: Value, host: &mut Host<'_>) {
-            host.hold_controls(None);
+            host.hold_controls(None, client::Pad::ALL);
         }
     }
 

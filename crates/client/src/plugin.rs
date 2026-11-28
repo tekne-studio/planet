@@ -859,11 +859,13 @@ impl Host<'_> {
     /// Takes the body's controls, from whoever held them, and with a look
     /// the eye: the body stands where it is and takes no movement, what the
     /// person presses comes in this plugin's turn ([`Turn::controls`]), and
-    /// the eye eases to `look`. Asked again, the look follows. False while
-    /// a passage takes the body, which nothing holds, and for a look that is
-    /// no place.
-    pub fn hold_controls(&mut self, look: Option<Look>) -> bool {
-        self.lent.passage.is_none() && self.lent.controls.lend(self.plugin, look)
+    /// the eye eases to `look`. `reads` is what of the pad this plugin
+    /// reads, the controls a front end shows. Asked again, the look
+    /// follows, and eases across to another part it is held on
+    /// ([`Look::shows`]). False while a passage takes the body, which
+    /// nothing holds, and for a look that is no place.
+    pub fn hold_controls(&mut self, look: Option<Look>, reads: Pad) -> bool {
+        self.lent.passage.is_none() && self.lent.controls.lend(self.plugin, look, reads)
     }
 
     /// Gives the controls back, when this plugin holds them: the body moves

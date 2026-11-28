@@ -14,7 +14,15 @@
 //! and stretches that box, so a cube of scale 1 is one cell, and a model,
 //! of voxels or of meshes, fills it whole.
 
-use glam::{DAffine3, DQuat, DVec3};
+use glam::{DAffine3, DMat3, DQuat, DVec3};
+
+/// Where a picture is drawn in its part's box ([`Shape::Image`]): the unit
+/// quad, `x` across and `y` up, facing `+z`, laid on the box's `y = -0.5`
+/// side with its bottom at the anchor, facing `-y`.
+pub const IMAGE_QUAD: DAffine3 = DAffine3 {
+    matrix3: DMat3::from_cols(DVec3::X, DVec3::Z, DVec3::NEG_Y),
+    translation: DVec3::new(0.0, -0.5, 0.5),
+};
 
 /// The name of a part, as the world gives it: never reused.
 #[derive(Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Debug)]

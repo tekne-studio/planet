@@ -372,14 +372,16 @@ pub enum Event {
     PointerChanged {
         plugin: Option<String>,
     },
-    /// Which plugin the controls are lent to now, or none: while one holds
-    /// them, the keys press its controls and the eye is its, and a front
-    /// end shows the keys that press them and the one that leaves.
+    /// Which plugin the controls are lent to now, or none, and what of
+    /// the pad it reads by the controls' names: while one holds them, the
+    /// keys press its controls and the eye is its, and a front end shows
+    /// the keys that press what it reads and the one that leaves.
     /// `stopped` while they came back without the person asking, the
     /// console's keys pressing nothing until a key or a button that is not
     /// one: a front end says the game stopped, and the key that leaves.
     ControlsChanged {
         plugin: Option<String>,
+        controls: Vec<&'static str>,
         stopped: bool,
     },
     /// Where the body is born: the place of this person's home, as the

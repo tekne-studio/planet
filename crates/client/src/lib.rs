@@ -89,8 +89,8 @@ pub use offer::{Act, Hold, Offer, On, Prompt, Reached, Stands, TAP_S};
 use offer::{Offered, Press, Pressed};
 pub use paces::{Arc, Backing, Flight, Jump, Least, Pace, Paces, Spring};
 pub use part::{
-    CARTRIDGE, Cabinet, Clip, ClipKind, ContentId, ImageKind, Media, NAME_BYTES, Name, Part,
-    PartId, PictureLevel, Portal, Pose as PartPose, Shape,
+    CARTRIDGE, Cabinet, Clip, ClipKind, ContentId, IMAGE_QUAD, ImageKind, Media, NAME_BYTES, Name,
+    Part, PartId, PictureLevel, Portal, Pose as PartPose, Shape,
 };
 pub use parts::is_lamp;
 pub use parts::{By, CUBE, Facing, Landmarked, Mark, PartRefusal, Parts, Someone, VOXEL};
@@ -1590,6 +1590,7 @@ impl Client {
         if let Some(told) = self.controls.tell(playing) {
             self.events.push(Event::ControlsChanged {
                 plugin: told.holder.map(str::to_owned),
+                controls: told.reads.names().collect(),
                 stopped: told.stopped,
             });
         }

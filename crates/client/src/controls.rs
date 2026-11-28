@@ -6,6 +6,9 @@
 //! it from what the person saw, though the holder steps the body somewhere
 //! as it takes them, and back to the body's camera once they come home.
 //!
+//! The holder says which controls it reads, so a front end shows those
+//! alone, and a look held on another part eases the eye across to it.
+//!
 //! A key always leaves (`Key::Leave`), and so do a passage taking the body
 //! and the holder switched off: nothing holds a person. The person away,
 //! the page hidden or its window left, keeps them (`Client::away`).
@@ -95,6 +98,14 @@ impl Pad {
         }
     }
 
+    /// The name of each control it presses, in the pad's order.
+    pub fn names(self) -> impl Iterator<Item = &'static str> {
+        Pad::NAMED
+            .into_iter()
+            .filter(move |&(_, pad)| self.has(pad))
+            .map(|(name, _)| name)
+    }
+
     /// A control by its name: `left`, `right`, `up`, `down`, `jump`,
     /// `sprint`, `start`.
     pub fn named(name: &str) -> Option<Pad> {
@@ -165,9 +176,11 @@ pub struct Look {
     pub position: DVec3,
     /// World from camera: the camera looks down its `-Z`, `+Y` is up.
     pub rotation: DQuat,
-    /// The cabinet whose screen the eye is held on: once the eye is there,
-    /// its game's picture is laid over the view as drawn
-    /// ([`crate::overlay`]). A part that runs no game lays nothing.
+    /// The part the eye is held on. A look held on another part than the
+    /// last eases the eye across to it, from where it stands; on the same
+    /// part, the look follows it at once. A cabinet's game is laid over
+    /// the view as drawn once the eye is there ([`crate::overlay`]); a part
+    /// that runs no game lays nothing.
     pub shows: Option<PartId>,
 }
 
@@ -175,6 +188,8 @@ pub struct Look {
 #[derive(Default)]
 pub(crate) struct Controls {
     holder: Option<&'static str>,
+    /// What the holder reads of the pad: a front end shows these alone.
+    reads: Pad,
     /// The last look a holder gave, kept while the eye eases back from it.
     look: Option<Look>,
     /// Whether the holder gave a look: the eye eases to it while it does,
@@ -190,6 +205,11 @@ pub(crate) struct Controls {
     /// back before the eye arrived, it carries how far the eye had eased:
     /// from there home, it fades into the body's own camera.
     from: Option<(scene::Camera, f64)>,
+    /// Where the eye stood when the look was held on another part, and how
+    /// far it has eased across from there, 0 to 1.
+    across: Option<(scene::Camera, f64)>,
+    /// The eye as last drawn: what a move across starts from.
+    drawn: Option<scene::Camera>,
     /// What a command holds down, until a command changes it.
     commanded: Pad,
     /// What the front end was last told of them.
@@ -203,22 +223,38 @@ impl Controls {
     }
 
     /// Lends the controls to `plugin`, in the place of whoever held them,
-    /// with the look the eye eases to; with none, the eye stays with the
-    /// body, or eases back to it. False for a look that is no place, and
-    /// nothing is lent.
-    pub(crate) fn lend(&mut self, plugin: &'static str, look: Option<Look>) -> bool {
+    /// with the look the eye eases to and what of the pad it reads; with no
+    /// look, the eye stays with the body, or eases back to it. False for a
+    /// look that is no place, and nothing is lent.
+    pub(crate) fn lend(&mut self, plugin: &'static str, look: Option<Look>, reads: Pad) -> bool {
         if let Some(look) = look
             && !(look.position.is_finite() && look.rotation.is_finite())
         {
             return false;
         }
-        if self.holder != Some(plugin) {
+        let held = self.holder == Some(plugin);
+        if !held {
             self.commanded = Pad::NONE;
         }
         if look.is_some() && !self.looking {
             self.from = self.base.map(|base| (base, 1.0));
         }
+        // Held on another part by the same holder, the eye eases across
+        // from where it stands, wholly the holder's from there.
+        let keeps = held && self.looking && look.is_some();
+        let moved = matches!((look, self.look), (Some(to), Some(was)) if to.shows != was.shows);
+        if keeps
+            && moved
+            && let Some(drawn) = self.drawn
+        {
+            self.eased = 1.0;
+            self.from = None;
+            self.across = Some((drawn, 0.0));
+        } else if !keeps {
+            self.across = None;
+        }
         self.holder = Some(plugin);
+        self.reads = reads;
         self.looking = look.is_some();
         if let Some(look) = look {
             self.look = Some(Look {
@@ -240,7 +276,16 @@ impl Controls {
         if self.eased == 0.0 {
             self.from = None;
         }
+        // Taken back on its way across, the eye goes home from where it
+        // stands.
+        if self.across.take().is_some()
+            && let (Some(look), Some(drawn)) = (&mut self.look, self.drawn)
+        {
+            look.position = drawn.position;
+            look.rotation = drawn.rotation;
+        }
         self.holder = None;
+        self.reads = Pad::NONE;
         self.looking = false;
         self.commanded = Pad::NONE;
     }
@@ -277,6 +322,12 @@ impl Controls {
         if self.eased == toward {
             self.from = None;
         }
+        if let Some((_, across)) = &mut self.across {
+            *across += step;
+            if *across >= 1.0 {
+                self.across = None;
+            }
+        }
     }
 
     /// Whether the eye is more the holder's than the body's: the body's own
@@ -298,23 +349,38 @@ impl Controls {
             Some((from, left)) => between(&camera, &from, smooth(self.eased) / smooth(left)),
         };
         self.base = Some(camera);
+        let eye = self.toward(camera);
+        self.drawn = Some(eye);
+        eye
+    }
+
+    /// The camera eased from `camera` toward the look, and across from
+    /// where the eye stood to it while it moves to another part.
+    fn toward(&self, camera: scene::Camera) -> scene::Camera {
         let Some(look) = self.look.filter(|_| self.eased > 0.0) else {
             return camera;
         };
-        // Eased all the way, the eye is the look itself, whatever it eased
-        // from.
-        if self.eased >= 1.0 {
-            return scene::Camera {
-                position: look.position,
-                rotation: look.rotation,
-                ..camera
-            };
-        }
         let to = scene::Camera {
             position: look.position,
             rotation: look.rotation,
             ..camera
         };
+        let to = match self.across {
+            Some((from, across)) => {
+                let from = scene::Camera {
+                    position: from.position,
+                    rotation: from.rotation,
+                    ..to
+                };
+                between(&from, &to, smooth(across))
+            }
+            None => to,
+        };
+        // Eased all the way, the eye is the look itself, whatever it eased
+        // from.
+        if self.eased >= 1.0 {
+            return to;
+        }
         between(&camera, &to, smooth(self.eased))
     }
 
@@ -327,12 +393,13 @@ impl Controls {
         (laid > 0.0).then_some((shows, laid as f32))
     }
 
-    /// Who holds them, and whether a game stopped under a person still
-    /// `playing` ([`Input::playing`]), when that changed since the front
-    /// end was told.
+    /// Who holds them, what they read, and whether a game stopped under a
+    /// person still `playing` ([`Input::playing`]), when that changed
+    /// since the front end was told.
     pub(crate) fn tell(&mut self, playing: bool) -> Option<Told> {
         let now = Told {
             holder: self.holder,
+            reads: self.holder.map_or(Pad::NONE, |_| self.reads),
             stopped: self.holder.is_none() && playing,
         };
         (self.told != now).then(|| {
@@ -347,6 +414,8 @@ impl Controls {
 pub(crate) struct Told {
     /// The plugin that holds them, or none.
     pub holder: Option<&'static str>,
+    /// What of the pad the holder reads: none while nobody holds them.
+    pub reads: Pad,
     /// Whether they came back without the person asking while they
     /// played: the console's keys still the game's, pressing nothing.
     pub stopped: bool,
@@ -431,7 +500,7 @@ mod tests {
     #[test]
     fn a_command_holds_until_a_command_changes_it_or_the_controls_go() {
         let mut controls = Controls::default();
-        controls.lend("p", None);
+        controls.lend("p", None, Pad::ALL);
         controls.command(Pad::RIGHT | Pad::JUMP);
         let input = Input::default();
         for _ in 0..3 {
@@ -440,7 +509,7 @@ mod tests {
         controls.command(Pad::RIGHT);
         assert_eq!(controls.pad(&input, Pad::START), Pad::RIGHT | Pad::START);
         controls.take_back();
-        controls.lend("p", None);
+        controls.lend("p", None, Pad::ALL);
         assert_eq!(controls.pad(&input, Pad::NONE), Pad::NONE);
     }
 
@@ -465,7 +534,7 @@ mod tests {
             rotation: DQuat::from_rotation_y(1.0),
             shows: None,
         };
-        controls.lend("p", Some(look));
+        controls.lend("p", Some(look), Pad::ALL);
         assert_eq!(controls.eye(camera()).position, DVec3::ZERO);
         controls.ease(EASE_S / 2.0);
         let half = controls.eye(camera()).position.z;
@@ -503,7 +572,7 @@ mod tests {
         // Seen from where the body stood, then lent as the holder steps it
         // a metre along.
         assert_eq!(controls.eye(camera()).position, DVec3::ZERO);
-        controls.lend("p", Some(look));
+        controls.lend("p", Some(look), Pad::ALL);
         assert_eq!(controls.eye(moved(1.0)).position, DVec3::ZERO, "no cut");
         let mut last = DVec3::ZERO;
         for _ in 0..30 {
@@ -529,7 +598,7 @@ mod tests {
             shows: None,
         };
         controls.eye(camera());
-        controls.lend("p", Some(look));
+        controls.lend("p", Some(look), Pad::ALL);
         controls.ease(EASE_S / 2.0);
         let there = controls.eye(moved(1.0)).position;
         controls.take_back();
@@ -554,12 +623,12 @@ mod tests {
             rotation: DQuat::IDENTITY,
             shows: None,
         };
-        controls.lend("p", Some(look));
+        controls.lend("p", Some(look), Pad::ALL);
         controls.ease(EASE_S);
         controls.take_back();
         controls.ease(EASE_S / 2.0);
         // Lent again with no look while it eases back: it goes on home.
-        controls.lend("q", None);
+        controls.lend("q", None, Pad::ALL);
         let mut away = controls.eye(camera()).position.z;
         for _ in 0..30 {
             controls.ease(1.0 / 60.0);
@@ -569,9 +638,9 @@ mod tests {
         }
         assert_eq!(controls.eye(camera()).position, DVec3::ZERO);
         // Taken from a holder that looks by one that does not: it goes home.
-        controls.lend("p", Some(look));
+        controls.lend("p", Some(look), Pad::ALL);
         controls.ease(EASE_S);
-        controls.lend("q", None);
+        controls.lend("q", None, Pad::ALL);
         controls.ease(EASE_S);
         assert_eq!(controls.eye(camera()).position, DVec3::ZERO);
     }
@@ -584,15 +653,15 @@ mod tests {
             rotation: DQuat::IDENTITY,
             shows: None,
         };
-        assert!(!controls.lend("p", Some(nowhere)));
+        assert!(!controls.lend("p", Some(nowhere), Pad::ALL));
         assert_eq!(controls.holder(), None);
         let turned = Look {
             position: DVec3::ZERO,
             rotation: DQuat::from_xyzw(f64::INFINITY, 0.0, 0.0, 1.0),
             shows: None,
         };
-        assert!(!controls.lend("p", Some(turned)));
-        assert!(controls.lend("p", None));
+        assert!(!controls.lend("p", Some(turned), Pad::ALL));
+        assert!(controls.lend("p", None, Pad::ALL));
     }
 
     #[test]
@@ -604,7 +673,7 @@ mod tests {
             rotation: DQuat::IDENTITY,
             shows: Some(screen),
         };
-        controls.lend("p", Some(look));
+        controls.lend("p", Some(look), Pad::ALL);
         controls.ease(EASE_S * LAID_FROM);
         assert_eq!(controls.shown(), None, "not before the eye is nearly there");
         controls.ease(EASE_S * (1.0 - LAID_FROM) / 2.0);
@@ -625,23 +694,105 @@ mod tests {
 
     #[test]
     fn who_holds_them_is_told_on_change() {
-        let told = |holder, stopped| Some(Told { holder, stopped });
+        let told = |holder, reads, stopped| {
+            Some(Told {
+                holder,
+                reads,
+                stopped,
+            })
+        };
         let mut controls = Controls::default();
         assert_eq!(controls.tell(false), None);
-        controls.lend("p", None);
-        assert_eq!(controls.tell(true), told(Some("p"), false));
-        controls.lend("p", None);
+        controls.lend("p", None, Pad::ALL);
+        assert_eq!(controls.tell(true), told(Some("p"), Pad::ALL, false));
+        controls.lend("p", None, Pad::ALL);
         assert_eq!(controls.tell(true), None);
+        // What they read is told too.
+        controls.lend("p", None, Pad::LEFT | Pad::RIGHT);
+        assert_eq!(
+            controls.tell(true),
+            told(Some("p"), Pad::LEFT | Pad::RIGHT, false)
+        );
         controls.take_back();
         assert_eq!(
             controls.tell(true),
-            told(None, true),
+            told(None, Pad::NONE, true),
             "stopped under one playing"
         );
-        assert_eq!(controls.tell(false), told(None, false));
-        controls.lend("p", None);
+        assert_eq!(controls.tell(false), told(None, Pad::NONE, false));
+        controls.lend("p", None, Pad::ALL);
         controls.take_back();
         assert_eq!(controls.tell(false), None, "left as asked, nothing to tell");
+    }
+
+    #[test]
+    fn each_control_read_is_named_in_the_pads_order() {
+        let names: Vec<_> = (Pad::RIGHT | Pad::LEFT | Pad::START).names().collect();
+        assert_eq!(names, ["left", "right", "start"]);
+        assert_eq!(Pad::ALL.names().count(), Pad::NAMED.len());
+        assert_eq!(Pad::NONE.names().count(), 0);
+    }
+
+    /// A look a metre along `x`, two out, held on the part `part`.
+    fn on(part: u64, x: f64) -> Look {
+        Look {
+            position: DVec3::new(x, 0.0, 2.0),
+            rotation: DQuat::IDENTITY,
+            shows: Some(PartId(part)),
+        }
+    }
+
+    #[test]
+    fn a_look_on_another_part_eases_across_and_one_on_the_same_part_follows_at_once() {
+        let mut controls = Controls::default();
+        controls.eye(camera());
+        controls.lend("p", Some(on(1, 0.0)), Pad::ALL);
+        controls.ease(EASE_S);
+        assert_eq!(controls.eye(camera()).position, on(1, 0.0).position);
+        // The same part moved: the eye is on it at once.
+        controls.lend("p", Some(on(1, 0.5)), Pad::ALL);
+        assert_eq!(controls.eye(camera()).position, on(1, 0.5).position);
+        // Another part: from where the eye stands, with no cut, eased.
+        controls.lend("p", Some(on(2, 2.5)), Pad::ALL);
+        assert_eq!(controls.eye(camera()).position, on(1, 0.5).position);
+        let mut last = 0.5;
+        for _ in 0..30 {
+            controls.ease(EASE_S / 30.0);
+            let x = controls.eye(camera()).position.x;
+            assert!(x >= last && x - last < 0.2, "{last} to {x}");
+            last = x;
+        }
+        assert_eq!(controls.eye(camera()).position, on(2, 2.5).position);
+        // Arrived, it follows that part at once again.
+        controls.lend("p", Some(on(2, 3.0)), Pad::ALL);
+        assert_eq!(controls.eye(camera()).position, on(2, 3.0).position);
+    }
+
+    #[test]
+    fn taken_back_on_its_way_across_the_eye_goes_home_from_where_it_stands() {
+        let mut controls = Controls::default();
+        controls.eye(camera());
+        controls.lend("p", Some(on(1, 1.0)), Pad::ALL);
+        controls.ease(EASE_S);
+        controls.eye(camera());
+        controls.lend("p", Some(on(2, 3.0)), Pad::ALL);
+        controls.ease(EASE_S / 2.0);
+        let there = controls.eye(camera()).position;
+        assert!(there.x > 1.0 && there.x < 3.0, "{there}");
+        controls.take_back();
+        assert_eq!(controls.eye(camera()).position, there, "no cut");
+        let mut last = there;
+        for _ in 0..30 {
+            controls.ease(EASE_S / 30.0);
+            let now = controls.eye(camera()).position;
+            assert!(
+                now.length() <= last.length(),
+                "{last} to {now}: it went on across"
+            );
+            last = now;
+        }
+        controls.ease(EASE_S);
+        assert_eq!(controls.eye(camera()).position, DVec3::ZERO);
     }
 
     #[test]

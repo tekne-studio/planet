@@ -66,7 +66,7 @@ impl Items {
                 // The cabinet may move while played, and the view change
                 // shape: the eye goes with them.
                 if let Some(look) = self.look(host, played) {
-                    host.hold_controls(Some(look));
+                    host.hold_controls(Some(look), Pad::ALL);
                 }
                 vec![Offer {
                     id: OFFER_LEAVE,
@@ -145,7 +145,7 @@ impl Items {
         let Some(station) = self.sit(host, cabinet) else {
             return host.reject("every station of its game is held".into());
         };
-        if host.hold_controls(self.look(host, cabinet)) {
+        if host.hold_controls(self.look(host, cabinet), Pad::ALL) {
             step_to_station(host, cabinet, station);
             host.play_game(cabinet);
             self.played = Some(cabinet);

@@ -40,7 +40,7 @@
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
-use glam::{DAffine3, DMat3, DVec3};
+use glam::{DAffine3, DVec3};
 use part::{ContentId, Gap, Media, Part, PartId, Portal, Pose, Shape};
 use protocol::parts as wire;
 use protocol::{Body, Message};
@@ -1551,7 +1551,7 @@ impl Parts {
             if away_m(generator, seat, &part.pose, body) > reach_m {
                 return None;
             }
-            let world_from_quad = self.place_of(generator, seat, &part.pose) * FRONT;
+            let world_from_quad = self.place_of(generator, seat, &part.pose) * part::IMAGE_QUAD;
             // As the part says; a picture in the light finish with no
             // shine said is a screen.
             let screen_like = Paint::of(part.paint).finish == Finish::Light;
@@ -2120,14 +2120,6 @@ pub(crate) fn voxel_sides(
         indices: mesh.indices,
     }
 }
-
-/// The front of a part's box as the picture's quad: the unit quad, `x`
-/// across and `y` up, facing `+z`, laid on the box's `y = -0.5` side with
-/// its bottom at the anchor, facing `-y`.
-const FRONT: DAffine3 = DAffine3 {
-    matrix3: DMat3::from_cols(DVec3::X, DVec3::Z, DVec3::NEG_Y),
-    translation: DVec3::new(0.0, -0.5, 0.5),
-};
 
 /// A cube of one voxel in a paint: the unit box, its sides wound counter
 /// clockwise seen from outside, every corner open to the sky.
