@@ -1,13 +1,13 @@
 <script lang="ts">
 	import { t } from '$lib/i18n';
 	import { CONTROLS, PRESSES, held, said } from './controls';
-	import { keysSaid } from './keys';
+	import { keysNamed } from './keys';
 
 	// The keys while the controls are lent: a row at the top of the world,
 	// clear of the prompt's card and the bars below, each control's keys,
-	// the console's (`keysSaid`), and what they press, in the holder's
-	// words (`said`), and what holding them does when the holder gives it
-	// something (`held`). Leaving is always the last.
+	// the first hand's of the console's (`keysNamed`), and what they press,
+	// in the holder's words (`said`), with what holding them does when the
+	// holder gives it something (`held`). Leaving is always the last.
 	interface Props {
 		/** Reads a key of the holder's words; a key it lacks comes back as it went. */
 		words?: (key: string) => string;
@@ -18,12 +18,14 @@
 
 <ul class="controls" aria-label={t('engine.controls')}>
 	{#each CONTROLS as control (control)}
+		{@const press = said(control, words)}
 		{@const does = held(control, words)}
-		{@const keys = keysSaid(PRESSES[control])}
-		<li><kbd>{keys}</kbd> {said(control, words)}</li>
-		{#if does}
-			<li><kbd>{keys}</kbd> {t('engine.controls.held', { does })}</li>
-		{/if}
+		<li>
+			{#each keysNamed(PRESSES[control]) as keys, at (keys)}
+				{#if at > 0}<span class="or">{t('engine.controls.or')}</span>{/if}<kbd>{keys}</kbd>
+			{/each}
+			{does ? t('engine.controls.held', { press, does }) : press}
+		</li>
 	{/each}
 	<li><kbd>{t('engine.controls.leave.keys')}</kbd> {t('engine.controls.leave')}</li>
 </ul>
@@ -46,6 +48,9 @@
 		background: var(--on-world-card);
 		color: var(--on-world-quiet);
 		pointer-events: none;
+	}
+	.or {
+		margin-right: var(--sp-1);
 	}
 	kbd {
 		margin-right: var(--sp-1);

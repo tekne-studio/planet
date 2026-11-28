@@ -30,13 +30,23 @@ function said(code: string): string {
 }
 
 /**
- * The keys that press `pressed`, as a person reads them. One button's keys
- * stand apart, `V / K`; several buttons' stand side by side, a row a key,
- * the first key of each button, then the second, in the table's order, so
- * the four ways read `↑←↓→ / WASD`.
+ * The keys that press `pressed`, as a person reads them, a row a rank: the
+ * first key of each button, then the second, in the table's order, so the
+ * four ways read `WASD`, then `↑←↓→`.
  */
-export function keysSaid(pressed: readonly Button[]): string {
+function keysSaid(pressed: readonly Button[]): string[] {
 	const columns = pressed.map((button) => [...new Set(codesOf(button).map(said))]);
 	const rows = Math.max(0, ...columns.map((column) => column.length));
-	return Array.from({ length: rows }, (_, row) => columns.map((column) => column[row] ?? '').join('')).join(' / ');
+	return Array.from({ length: rows }, (_, row) => columns.map((column) => column[row] ?? '').join(''));
+}
+
+/**
+ * The keys a hint names for a control that presses `pressed`: the first
+ * hand's, each button's first key. A stick, the ways pressed by one
+ * control, names the second key of each way too, the arrows, the keys
+ * anyone tries first: `WASD` or `↑←↓→`. The rest of the console's keys
+ * play unsaid; its table says them.
+ */
+export function keysNamed(pressed: readonly Button[]): string[] {
+	return keysSaid(pressed).slice(0, pressed.length > 1 ? 2 : 1);
 }
