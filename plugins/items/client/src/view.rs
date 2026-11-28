@@ -1,22 +1,34 @@
-//! Viewing a picture whole. In reach of a picture and looking at it, the
-//! prompt offers "Picture [E] View"; a tap, or a click on a captured
-//! pointer, lends the body's controls to the view, and the eye eases to
-//! stand before the picture on its normal, square to it, as far back as
-//! the whole picture fits the part of the view left clear, with a margin
-//! round it. The body stays where it stood. Left and right go to the
-//! picture beside it on the same wall, and the eye eases across; E on
-//! "Picture [E] Leave", Escape, or a touch screen's leave button gives
+//! Viewing a picture whole. The prompt offers "Picture [E] View" for a
+//! picture two ways: within reach of the body, measured to its nearest
+//! point, as a cabinet is, without aiming at it; and under the eye's
+//! pointer, captured or free, at any distance it is drawn at, with nothing
+//! built nor the ground before it. The one pointed at comes first; of
+//! several near, the one most before the eye. The card hangs on the
+//! picture, in the middle of the part of it in view.
+//!
+//! A tap, a click on the picture or its card, or a finger's tap on either,
+//! lends the body's controls to the view, and the eye eases to stand
+//! before the picture on its normal, square to it, as far back as the
+//! whole picture fits the part of the view left clear, with a margin round
+//! it. The body stays where it stood.
+//!
+//! The picture's wall is one set ([`Wall`]): left and right step it in
+//! reading order, up and down go to the nearest picture above or below. A
+//! click on another picture in view goes to it; a click anywhere else, E
+//! on "Picture [E] Leave", Escape, or a touch screen's leave button gives
 //! the controls back, and the eye eases home.
 //!
 //! The eye is a view, and passes where a body would not: what stands
 //! between it and the picture, a wall behind the body or a part, is drawn
 //! as it stands. A picture that moves plays on: the eye is near it.
 //!
-//! An agent views by the same words: `act` on the offer, or
-//! `items.view` with a picture by its name or a step along the wall;
-//! `leave` to come back.
+//! An agent views by the same words: `act` on the offer, or `items.view`
+//! with a picture by its name, at any distance, or a step along its wall
+//! or up it; `leave` to come back.
 
-use client::{Eye, Host, IMAGE_QUAD, Look, Offer, On, Pad, PartId, Shape, Turn};
+use std::cmp::Ordering;
+
+use client::{Eye, Host, IMAGE_QUAD, Look, OFFER_REACH_M, Offer, On, Pad, PartId, Shape, Turn};
 use glam::{DAffine3, DMat3, DVec3};
 use serde::Serialize;
 
@@ -32,7 +44,7 @@ pub mod word {
 /// Leaving the view, as the prompt offers it and an act names it: past
 /// every cabinet's offer.
 pub const OFFER_LEAVE: u64 = 1 << 32;
-/// Viewing the picture looked at.
+/// Viewing the picture offered.
 pub const OFFER_VIEW: u64 = OFFER_LEAVE + 1;
 
 /// `items.viewing`: the picture viewed, by its name, what its builder
@@ -41,27 +53,17 @@ pub const OFFER_VIEW: u64 = OFFER_LEAVE + 1;
 /// as the view changes shape; `null`s when none is.
 pub const VIEWING: &str = "viewing";
 
-/// What the view reads of the pad: the picture beside, either way.
-const READS: Pad = Pad::from_bits(Pad::LEFT.bits() | Pad::RIGHT.bits());
-
 /// How much of the part of the view left clear a picture viewed fills,
 /// across or down, whichever binds first: the rest is its margin.
 const FILLS: f64 = 0.92;
 
-/// How far from the body a picture is looked for, metres: the prompt takes
-/// those within its reach of these.
-const NEAR_M: f64 = 8.0;
-
-/// How far off the plane of the picture viewed one beside it may stand,
+/// How far off the plane of a picture one beside it on its wall may stand,
 /// metres: a wall's pictures hang a little proud of it, or sunk.
 const PLANE_M: f64 = 0.3;
 
-/// How far the facing of a picture beside may turn from the one viewed's,
+/// How far the facing of a picture beside may turn from its neighbour's,
 /// as the cosine of the angle: the same wall, faced the same way.
 const SAME_FACING: f64 = 0.985;
-
-/// How far along the wall the picture beside may hang, metres, at the most.
-const BESIDE_M: f64 = 6.0;
 
 /// The picture viewed, while the controls are lent to the view.
 #[derive(Clone, Copy, PartialEq, Debug)]
@@ -72,6 +74,9 @@ pub(crate) struct Viewing {
     /// Where the picture lies on the view once the eye is before it, as
     /// last said.
     at: [f64; 4],
+    /// The ways its wall steps: none for a picture alone, left and right
+    /// for a row, up and down too for more than one.
+    reads: Pad,
 }
 
 #[derive(Serialize)]
@@ -125,12 +130,23 @@ impl Hung {
             .cross(quad.matrix3.y_axis)
             .normalize_or_zero()
     }
+
+    /// How wide and tall it stands across `right` and up `up`, unit,
+    /// metres.
+    fn extent(&self, right: DVec3, up: DVec3) -> [f64; 2] {
+        let (x, y) = (self.quad.matrix3.x_axis, self.quad.matrix3.y_axis);
+        [
+            x.dot(right).abs() + y.dot(right).abs(),
+            x.dot(up).abs() + y.dot(up).abs(),
+        ]
+    }
 }
 
 impl Items {
-    /// The view's turn: while a picture is viewed, the eye follows it and
-    /// left or right steps along the wall; otherwise the picture looked at
-    /// within reach is offered. Says the offers it makes.
+    /// The view's turn: while a picture is viewed, the eye follows it, the
+    /// pad steps along its wall and a click goes to another picture or
+    /// leaves; otherwise the picture pointed at or near is offered. Says
+    /// the offers it makes.
     pub(crate) fn view_turn(&mut self, turn: &Turn<'_>, host: &mut Host<'_>) -> Vec<Offer> {
         if let Some(viewing) = self.viewing {
             // Taken back, by the key that leaves or a passage; or the
@@ -144,12 +160,12 @@ impl Items {
         if self.played.is_some() {
             return Vec::new();
         }
-        let Some(mut viewing) = self.viewing else {
-            return looked_at(host, Some(&turn.eye))
-                .map(|(_, top)| Offer {
+        let Some(viewing) = self.viewing else {
+            return offered(host, &turn.eye)
+                .map(|(_, on, card)| Offer {
                     id: OFFER_VIEW,
-                    on: On::Point(top),
-                    card: None,
+                    on,
+                    card: Some(card),
                     thing: word::PICTURE,
                     tap: Some(word::VIEW),
                     hold: None,
@@ -157,17 +173,38 @@ impl Items {
                 .into_iter()
                 .collect();
         };
-        if let Some(pad) = turn.controls {
+        // A click on another picture in view goes to it; anywhere else,
+        // the view is left.
+        if turn.clicked {
+            let (from, toward) = turn.eye.sight();
+            let other = host
+                .pick(from, toward)
+                .map(|(id, _)| id)
+                .filter(|&id| id != viewing.picture && host.picture_drawn(id));
+            match other {
+                Some(other) => self.view(other, host),
+                None => {
+                    self.leave_view(host);
+                    return Vec::new();
+                }
+            }
+        }
+        // Read again: a click may have gone to another.
+        if let Some(pad) = turn.controls
+            && let Some(mut viewing) = self.viewing
+        {
             let pressed = Pad::from_bits(pad.bits() & !viewing.held.bits());
             viewing.held = pad;
             self.viewing = Some(viewing);
-            let step = match (pressed.has(Pad::LEFT), pressed.has(Pad::RIGHT)) {
-                (true, false) => -1,
-                (false, true) => 1,
-                _ => 0,
-            };
-            if step != 0 {
-                self.view_beside(step, host);
+            let ways = [
+                (Pad::LEFT, [-1, 0]),
+                (Pad::RIGHT, [1, 0]),
+                (Pad::UP, [0, 1]),
+                (Pad::DOWN, [0, -1]),
+            ];
+            let mut steps = ways.into_iter().filter(|(way, _)| pressed.has(*way));
+            if let (Some((_, [along, up])), None) = (steps.next(), steps.next()) {
+                self.view_step(along, up, host);
             }
         }
         // The picture may move, and the view change shape: the eye goes
@@ -175,7 +212,7 @@ impl Items {
         if let Some(mut viewing) = self.viewing
             && let Some((look, at)) = self.framing(host, viewing.picture)
         {
-            host.hold_controls(Some(look), READS);
+            host.hold_controls(Some(look), viewing.reads);
             let moved = (0..4).any(|i| (at[i] - viewing.at[i]).abs() > 1e-4);
             if moved {
                 viewing.at = at;
@@ -193,34 +230,21 @@ impl Items {
         }]
     }
 
-    /// An act on one of its offers: the picture looked at viewed, or the
+    /// An act on one of its offers: the picture offered viewed, or the
     /// view left.
     pub(crate) fn view_act(&mut self, id: u64, host: &mut Host<'_>) {
         match id {
             OFFER_LEAVE => self.leave_view(host),
-            OFFER_VIEW => match looked_at(host, self.eye.as_ref()) {
-                Some((picture, _)) => self.view(picture, host),
-                None => host.reject("no picture is looked at".into()),
+            OFFER_VIEW => match self.eye.and_then(|eye| offered(host, &eye)) {
+                Some((picture, ..)) => self.view(picture, host),
+                None => host.reject("no picture is offered".into()),
             },
             _ => {}
         }
     }
 
-    /// Views the picture `picture` as a command names it: one within the
-    /// reach a picture is looked for in.
-    pub(crate) fn view_near(&mut self, picture: PartId, host: &mut Host<'_>) {
-        let body = host.body().position;
-        match Hung::of(host, picture) {
-            Some(hung) if (hung.quad.translation - body).length() <= NEAR_M => {
-                self.view(picture, host)
-            }
-            Some(_) => host.reject(format!("picture {} is past {NEAR_M} m", picture.0)),
-            None => host.reject(format!("part {} is no picture", picture.0)),
-        }
-    }
-
-    /// Views the picture `picture`: the controls lent, the eye eased before
-    /// it.
+    /// Views the picture `picture`, wherever it hangs: the controls lent,
+    /// reading the ways its wall steps, the eye eased before it.
     pub(crate) fn view(&mut self, picture: PartId, host: &mut Host<'_>) {
         if self.played.is_some() {
             return host.reject("a cabinet is played".into());
@@ -228,33 +252,33 @@ impl Items {
         let Some((look, at)) = self.framing(host, picture) else {
             return host.reject(format!("part {} is no picture to view", picture.0));
         };
-        if host.hold_controls(Some(look), READS) {
+        let reads = wall_of(host, picture).map_or(Pad::NONE, |wall| wall.reads());
+        if host.hold_controls(Some(look), reads) {
             let held = self.viewing.map_or(Pad::NONE, |viewing| viewing.held);
-            self.viewing = Some(Viewing { picture, held, at });
+            self.viewing = Some(Viewing {
+                picture,
+                held,
+                at,
+                reads,
+            });
             self.say_viewing(host);
         }
     }
 
-    /// Steps the view to the picture beside the one viewed, `step` one way
-    /// along the wall, right for positive as the eye sees it: none there,
+    /// Steps the view along the wall of the picture viewed, `along` one
+    /// way in reading order, right for positive as the eye sees it, or
+    /// `up` to the nearest picture above, down for negative: none there,
     /// the view stays.
-    pub(crate) fn view_beside(&mut self, step: i32, host: &mut Host<'_>) {
+    pub(crate) fn view_step(&mut self, along: i32, up: i32, host: &mut Host<'_>) {
         let Some(viewing) = self.viewing else {
             return host.reject("no picture is viewed".into());
         };
-        let Some(from) = Hung::of(host, viewing.picture) else {
-            return;
-        };
-        let body = host.body().position;
-        let others = host
-            .parts()
-            .all()
-            .filter(|&(id, _, part)| id != viewing.picture && matches!(part.shape, Shape::Image(_)))
-            .map(|(id, ..)| id)
-            .collect::<Vec<_>>()
-            .into_iter()
-            .filter_map(|id| Some((id, Hung::of(host, id)?)));
-        if let Some(next) = beside(from, body, others, step) {
+        let next = wall_of(host, viewing.picture).and_then(|wall| match (along, up) {
+            (along, 0) => wall.step(viewing.picture, along),
+            (0, up) => wall.rise(viewing.picture, up),
+            _ => None,
+        });
+        if let Some(next) = next {
             self.view(next, host);
         }
     }
@@ -340,83 +364,352 @@ fn on_view(quad: &DAffine3, look: &Look, eye: &Eye) -> [f64; 4] {
     [left, top, right, bottom]
 }
 
-/// The picture looked at, within [`NEAR_M`] of the body, and where its
-/// prompt hangs: the middle of its top. The line of sight must meet it
-/// before any other part.
-fn looked_at(host: &Host<'_>, eye: Option<&Eye>) -> Option<(PartId, DVec3)> {
-    let (from, toward) = eye?.sight();
+/// The picture the prompt offers, where its offer stands, and where its
+/// card hangs: the one under the eye's pointer, else the one near.
+fn offered(host: &Host<'_>, eye: &Eye) -> Option<(PartId, On, DVec3)> {
+    let (id, on) = pointed(host, eye).or_else(|| near(host, eye))?;
+    let card = card_on(&Hung::of(host, id)?.quad, eye);
+    Some((id, on, card))
+}
+
+/// The picture under the eye's pointer, and the point of it there: one
+/// drawn, the first part the line of sight meets, with nothing built nor
+/// the ground before it. Any distance it is drawn at: the pointer is on it
+/// while one pixel of the view shows it.
+fn pointed(host: &Host<'_>, eye: &Eye) -> Option<(PartId, On)> {
+    let (from, toward) = eye.sight();
+    let (id, away_m) = host.pick(from, toward)?;
+    if !host.picture_drawn(id) || host.clear_m(from, toward, away_m) < away_m {
+        return None;
+    }
+    Some((id, On::Pointed(from + toward * away_m)))
+}
+
+/// The picture within [`OFFER_REACH_M`] of the body, measured to its
+/// nearest point, as a cabinet is, and that point: of several, the one
+/// most before the eye.
+fn near(host: &Host<'_>, eye: &Eye) -> Option<(PartId, On)> {
+    let body = host.body().position;
     let feet = host.feet();
-    let (id, _) = host
-        .parts()
-        .near(feet.seat, feet.point, NEAR_M)
+    let ahead = eye.rotation * DVec3::NEG_Z;
+    host.parts()
+        .near(feet.seat, feet.point, OFFER_REACH_M)
         .filter(|(_, _, part)| matches!(part.shape, Shape::Image(_)))
         .map(|(id, ..)| id)
         .collect::<Vec<_>>()
         .into_iter()
-        .filter_map(|id| Some((id, met(&Hung::of(host, id)?.quad, from, toward)?)))
-        .min_by(|a, b| a.1.total_cmp(&b.1))?;
-    // Nothing in front of it.
-    if host.pick(from, toward).map(|(first, _)| first) != Some(id) {
-        return None;
-    }
-    let top = Hung::of(host, id)?
-        .quad
-        .transform_point3(DVec3::new(0.0, 0.5, 0.0));
-    Some((id, top))
+        .filter_map(|id| {
+            let quad = Hung::of(host, id)?.quad;
+            let at = nearest(&quad, body);
+            let before = (quad.translation - eye.position)
+                .normalize_or_zero()
+                .dot(ahead);
+            ((at - body).length() <= OFFER_REACH_M).then_some((id, at, before))
+        })
+        .max_by(|a, b| a.2.total_cmp(&b.2).then(b.0.cmp(&a.0)))
+        .map(|(id, at, _)| (id, On::Point(at)))
 }
 
-/// How far along a line from `from`, toward `toward`, unit, it meets the
-/// quad, when it does, from either side.
-pub(crate) fn met(quad: &DAffine3, from: DVec3, toward: DVec3) -> Option<f64> {
+/// The point of a quad nearest `point`.
+pub(crate) fn nearest(quad: &DAffine3, point: DVec3) -> DVec3 {
     let (across, up) = (quad.matrix3.x_axis, quad.matrix3.y_axis);
-    let normal = across.cross(up);
+    let off = point - quad.translation;
+    let along =
+        |axis: DVec3| (off.dot(axis) / axis.length_squared().max(f64::EPSILON)).clamp(-0.5, 0.5);
+    quad.translation + across * along(across) + up * along(up)
+}
+
+/// Where a picture's card hangs: on the picture, in the middle of the part
+/// of it the view shows, so the card stays on it as it runs off the view
+/// and is pressed where it is seen; its middle while none of it is shown.
+pub(crate) fn card_on(quad: &DAffine3, eye: &Eye) -> DVec3 {
+    let half_tall = libm::tan(eye.fov_y / 2.0);
+    let half_wide = half_tall * eye.aspect;
+    let inward = eye.rotation.inverse();
+    let corners = [[-0.5, -0.5], [0.5, -0.5], [0.5, 0.5], [-0.5, 0.5]]
+        .map(|[x, y]| inward * (quad.transform_point3(DVec3::new(x, y, 0.0)) - eye.position));
+    // In front of the eye, then on the view, fractions from its top left.
+    let ahead = clip(&corners, |p| -p.z - f64::EPSILON);
+    let on_view: Vec<DVec3> = ahead
+        .iter()
+        .map(|p| {
+            let away = -p.z;
+            DVec3::new(
+                (1.0 + p.x / away / half_wide) / 2.0,
+                (1.0 - p.y / away / half_tall) / 2.0,
+                0.0,
+            )
+        })
+        .collect();
+    let edges: [fn(DVec3) -> f64; 4] = [|p| p.x, |p| 1.0 - p.x, |p| p.y, |p| 1.0 - p.y];
+    let shown = edges
+        .into_iter()
+        .fold(on_view, |shape, edge| clip(&shape, edge));
+    let Some(middle) = centroid(&shown) else {
+        return quad.translation;
+    };
+    // Back from the view onto the picture's plane.
+    let seen = DVec3::new(
+        (2.0 * middle.x - 1.0) * half_wide,
+        (1.0 - 2.0 * middle.y) * half_tall,
+        -1.0,
+    );
+    let toward = eye.rotation * seen;
+    let normal = quad.matrix3.x_axis.cross(quad.matrix3.y_axis);
     let facing = normal.dot(toward);
     if facing.abs() <= f64::EPSILON {
-        return None;
+        return quad.translation;
     }
-    let along = normal.dot(quad.translation - from) / facing;
-    if along <= 0.0 {
-        return None;
-    }
-    let on = from + toward * along - quad.translation;
-    let x = on.dot(across) / across.length_squared().max(f64::EPSILON);
-    let y = on.dot(up) / up.length_squared().max(f64::EPSILON);
-    (x.abs() <= 0.5 && y.abs() <= 0.5).then_some(along)
+    eye.position + toward * (normal.dot(quad.translation - eye.position) / facing)
 }
 
-/// The picture beside `viewed`, `step` one way along it as the eye sees
-/// it from the side `from` is on, right for positive: of the pictures on
-/// its plane and faced its way, within [`BESIDE_M`] that way, the nearest,
-/// a step up or down counting twice a step along, so a row is kept. One
-/// faced the other way, on the far side of what it hangs on, never is.
-pub(crate) fn beside(
-    viewed: Hung,
-    from: DVec3,
-    others: impl Iterator<Item = (PartId, Hung)>,
-    step: i32,
-) -> Option<PartId> {
-    let seen = viewed.seen_from(from);
-    let right = seen.matrix3.x_axis.normalize_or_zero();
-    let up = seen.matrix3.y_axis.normalize_or_zero();
-    let faces = viewed.faces();
-    if faces == DVec3::ZERO || step == 0 {
-        return None;
+/// A convex polygon cut to where `inside` is not negative.
+fn clip(shape: &[DVec3], inside: impl Fn(DVec3) -> f64) -> Vec<DVec3> {
+    let mut kept = Vec::with_capacity(shape.len() + 1);
+    for (i, &a) in shape.iter().enumerate() {
+        let b = shape[(i + 1) % shape.len()];
+        let (in_a, in_b) = (inside(a), inside(b));
+        if in_a >= 0.0 {
+            kept.push(a);
+        }
+        if (in_a >= 0.0) != (in_b >= 0.0) {
+            kept.push(a + (b - a) * (in_a / (in_a - in_b)));
+        }
     }
-    let way = f64::from(step.signum());
-    // One hung right over or under it is not beside it.
-    let least = 0.05;
-    others
-        .filter_map(|(id, hung)| {
-            let off = hung.quad.translation - seen.translation;
-            let along = off.dot(right) * way;
-            let rise = off.dot(up);
-            let same_wall =
-                hung.faces().dot(faces) >= SAME_FACING && off.dot(faces).abs() <= PLANE_M;
-            let away = libm::hypot(along, 2.0 * rise);
-            (same_wall && along > least && away <= BESIDE_M).then_some((id, away))
-        })
-        .min_by(|a, b| a.1.total_cmp(&b.1).then(a.0.cmp(&b.0)))
-        .map(|(id, _)| id)
+    kept
+}
+
+/// The middle of a polygon in `x` and `y`, by its area: `None` while it
+/// has none.
+fn centroid(shape: &[DVec3]) -> Option<DVec3> {
+    let (mut area, mut sum) = (0.0, DVec3::ZERO);
+    for (i, &a) in shape.iter().enumerate() {
+        let b = shape[(i + 1) % shape.len()];
+        let cross = a.x * b.y - b.x * a.y;
+        area += cross;
+        sum += (a + b) * cross;
+    }
+    (area.abs() > f64::EPSILON).then(|| sum / (3.0 * area))
+}
+
+/// The wall the picture `picture` hangs on, as the body sees it.
+fn wall_of(host: &Host<'_>, picture: PartId) -> Option<Wall> {
+    let viewed = Hung::of(host, picture)?;
+    let pictures: Vec<(PartId, Hung)> = host
+        .parts()
+        .all()
+        .filter(|(_, _, part)| matches!(part.shape, Shape::Image(_)))
+        .map(|(id, ..)| id)
+        .collect::<Vec<_>>()
+        .into_iter()
+        .filter_map(|id| Some((id, Hung::of(host, id)?)))
+        .collect();
+    Some(Wall::of((picture, viewed), host.body().position, &pictures))
+}
+
+/// The pictures of one wall: every picture reached from one of them,
+/// neighbour to neighbour ([`neighbours`]), so a wall ends where its
+/// pictures stop, at a corner, or past a gap wider than they are. In
+/// reading order as one before the wall sees it, the order left and right
+/// step ([`reading`]): a picture is in the row, or the column, it shares
+/// more than half the shorter's height, or width, with.
+#[derive(Debug)]
+pub(crate) struct Wall {
+    hung: Vec<OnWall>,
+}
+
+/// A picture as it hangs on its wall, seen from before the wall: its
+/// middle along the wall and up it from the wall's first picture, and how
+/// wide and tall it stands across those, metres.
+#[derive(Clone, Copy, Debug)]
+struct OnWall {
+    id: PartId,
+    along: f64,
+    rise: f64,
+    wide: f64,
+    tall: f64,
+}
+
+impl OnWall {
+    /// Where it starts and ends, along the wall or up it.
+    fn span(&self, along: bool) -> (f64, f64) {
+        let (middle, size) = match along {
+            true => (self.along, self.wide),
+            false => (self.rise, self.tall),
+        };
+        (middle - size / 2.0, middle + size / 2.0)
+    }
+}
+
+impl Wall {
+    /// The wall `viewed` hangs on, of `pictures`, as seen from `from`.
+    pub(crate) fn of(viewed: (PartId, Hung), from: DVec3, pictures: &[(PartId, Hung)]) -> Wall {
+        let mut members = vec![viewed];
+        let mut rest: Vec<(PartId, Hung)> = pictures
+            .iter()
+            .copied()
+            .filter(|(id, _)| *id != viewed.0)
+            .collect();
+        let mut next = 0;
+        while next < members.len() {
+            let hung = members[next].1;
+            let (beside, far): (Vec<_>, Vec<_>) = rest
+                .into_iter()
+                .partition(|(_, other)| neighbours(&hung, other));
+            members.extend(beside);
+            rest = far;
+            next += 1;
+        }
+        // Seen in the frame of its first picture by id, whichever is viewed:
+        // the order is the wall's, the same from each of its pictures. In
+        // each one's own frame the round world tilts the others, two hung
+        // level would swap, and a step would go back and forth between them.
+        let first = members
+            .iter()
+            .min_by_key(|(id, _)| *id)
+            .map_or(viewed.1, |(_, hung)| *hung);
+        let seen = first.seen_from(from);
+        let right = seen.matrix3.x_axis.normalize_or_zero();
+        let up = seen.matrix3.y_axis.normalize_or_zero();
+        let hung = members
+            .into_iter()
+            .map(|(id, hung)| {
+                let off = hung.quad.translation - seen.translation;
+                let [wide, tall] = hung.extent(right, up);
+                OnWall {
+                    id,
+                    along: off.dot(right),
+                    rise: off.dot(up),
+                    wide,
+                    tall,
+                }
+            })
+            .collect();
+        Wall {
+            hung: reading(hung),
+        }
+    }
+
+    /// The picture after `from` in reading order, `way` one way, before
+    /// it for negative: none past either end.
+    pub(crate) fn step(&self, from: PartId, way: i32) -> Option<PartId> {
+        let at = self.hung.iter().position(|hung| hung.id == from)?;
+        let to = at.checked_add_signed(way.signum() as isize)?;
+        self.hung.get(to).map(|hung| hung.id)
+    }
+
+    /// The nearest picture above `from`, `way` positive, or below it: one
+    /// that shares no more than half the shorter's height with it.
+    pub(crate) fn rise(&self, from: PartId, way: i32) -> Option<PartId> {
+        let at = *self.hung.iter().find(|hung| hung.id == from)?;
+        let way = f64::from(way.signum());
+        let away = |hung: &OnWall| libm::hypot(hung.along - at.along, hung.rise - at.rise);
+        self.hung
+            .iter()
+            .filter(|hung| (hung.rise - at.rise) * way > 0.0)
+            .filter(|hung| !share(hung.span(false), at.span(false)))
+            .min_by(|a, b| away(a).total_cmp(&away(b)).then(a.id.cmp(&b.id)))
+            .map(|hung| hung.id)
+    }
+
+    /// The ways it steps: left and right with two pictures or more, up and
+    /// down while one hangs over another.
+    pub(crate) fn reads(&self) -> Pad {
+        let along = match self.hung.len() > 1 {
+            true => Pad::LEFT | Pad::RIGHT,
+            false => Pad::NONE,
+        };
+        match self.hung.iter().any(|hung| self.rise(hung.id, 1).is_some()) {
+            true => along | Pad::UP | Pad::DOWN,
+            false => along,
+        }
+    }
+
+    /// Its pictures in reading order.
+    #[cfg(test)]
+    fn order(&self) -> Vec<u64> {
+        self.hung.iter().map(|hung| hung.id.0).collect()
+    }
+}
+
+/// Whether two pictures hang side by side on one wall: on one plane and
+/// faced one way, and no farther apart along it than the wider of the two
+/// is wide, nor up it than the taller is tall. Their own sizes bound the
+/// gap, so a gallery's spacing holds whatever its scale, and a picture on
+/// another building along the same line is apart.
+fn neighbours(a: &Hung, b: &Hung) -> bool {
+    let faces = a.faces();
+    let right = a.quad.matrix3.x_axis.normalize_or_zero();
+    let up = a.quad.matrix3.y_axis.normalize_or_zero();
+    let off = b.quad.translation - a.quad.translation;
+    let ([a_wide, a_tall], [b_wide, b_tall]) = (a.extent(right, up), b.extent(right, up));
+    let close = |apart: f64, a: f64, b: f64| apart.abs() - (a + b) / 2.0 <= a.max(b);
+    b.faces().dot(faces) >= SAME_FACING
+        && off.dot(faces).abs() <= PLANE_M
+        && close(off.dot(right), a_wide, b_wide)
+        && close(off.dot(up), a_tall, b_tall)
+}
+
+/// Whether two spans share more than half the shorter.
+fn share(a: (f64, f64), b: (f64, f64)) -> bool {
+    let shared = a.1.min(b.1) - a.0.max(b.0);
+    shared > (a.1 - a.0).min(b.1 - b.0) / 2.0
+}
+
+/// Pictures in reading order: rows from the top, each row's columns from
+/// the left, each column's rows again, until each holds one picture. Two
+/// side by side over a wide one read left to right, then the wide one.
+fn reading(hung: Vec<OnWall>) -> Vec<OnWall> {
+    cut(hung, false, false)
+}
+
+/// Cuts pictures into bands, along the wall or up it, and each band the
+/// other way. A band neither way parts, `stuck`, reads as it is sorted.
+fn cut(mut hung: Vec<OnWall>, along: bool, stuck: bool) -> Vec<OnWall> {
+    if hung.len() < 2 {
+        return hung;
+    }
+    hung.sort_by(|a, b| first(a, b, along));
+    let mut bands = bands(hung, along);
+    match (bands.len(), stuck) {
+        (1, true) => bands.remove(0),
+        (1, false) => cut(bands.remove(0), !along, true),
+        _ => bands
+            .into_iter()
+            .flat_map(|band| cut(band, !along, false))
+            .collect(),
+    }
+}
+
+/// Which of two comes first cutting along the wall, the one that starts
+/// left, or up it, the one that ends higher: a tie, the other way, then
+/// by id.
+fn first(a: &OnWall, b: &OnWall, along: bool) -> Ordering {
+    let left = a.span(true).0.total_cmp(&b.span(true).0);
+    let higher = b.span(false).1.total_cmp(&a.span(false).1);
+    match along {
+        true => left.then(higher),
+        false => higher.then(left),
+    }
+    .then(a.id.cmp(&b.id))
+}
+
+/// Pictures in order cut into bands, along the wall or up it: each joins
+/// the band before it while it shares more than half the shorter of its
+/// span and the band's.
+fn bands(sorted: Vec<OnWall>, along: bool) -> Vec<Vec<OnWall>> {
+    let mut bands: Vec<((f64, f64), Vec<OnWall>)> = Vec::new();
+    for hung in sorted {
+        let span = hung.span(along);
+        match bands.last_mut() {
+            Some((band, members)) if share(*band, span) => {
+                *band = (band.0.min(span.0), band.1.max(span.1));
+                members.push(hung);
+            }
+            _ => bands.push((span, vec![hung])),
+        }
+    }
+    bands.into_iter().map(|(_, members)| members).collect()
 }
 
 #[cfg(test)]
@@ -719,34 +1012,173 @@ mod tests {
         assert!(left < right);
     }
 
+    /// The part last said viewed, and where it lies on the view, in the
+    /// events drained.
+    fn viewed_at(client: &mut Client) -> (Value, [f64; 4]) {
+        let event = events(client)
+            .into_iter()
+            .rev()
+            .find(|event| event["type"] == "items.viewing")
+            .expect("a view said");
+        let at = event["at"]
+            .as_array()
+            .map_or([0.0; 4], |at| [0, 1, 2, 3].map(|i| at[i].as_f64().unwrap()));
+        (event["part"].clone(), at)
+    }
+
     #[test]
-    fn a_line_meets_a_picture_inside_it_from_either_side() {
+    fn a_picture_is_offered_pointed_at_from_afar_and_near_without_aiming() {
+        let (mut client, _, row) = before_a_row();
+        let host = client.host("items");
+        let body = host.body().position;
+        let hung = Hung::of(&host, row[0]).unwrap();
+        let quad = hung.quad;
+        let out = Hung {
+            quad: hung.seen_from(body),
+        }
+        .faces();
+        // From over the ground before it, looking down at it a little.
+        let up = quad.matrix3.y_axis.normalize();
+        let back = (out + up * 0.4).normalize();
+        let right = up.cross(back).normalize();
+        let before = |away_m: f64, pointer: [f64; 2]| Eye {
+            position: quad.translation + back * away_m,
+            rotation: DQuat::from_mat3(&DMat3::from_cols(right, back.cross(right), back)),
+            pointer,
+            ..eye(1.5, [0.0, 0.0, 1.0, 1.0])
+        };
+        // Forty metres off and pointed at: offered, the card on its
+        // middle.
+        let (id, on, card) = offered(&host, &before(40.0, [0.5, 0.5])).unwrap();
+        assert_eq!(id, row[0]);
+        assert!(
+            matches!(on, On::Pointed(at) if (at - quad.translation).length() < 0.1),
+            "{on:?}"
+        );
+        // Seen from above it, the middle of its shape on the view is a
+        // hair off its own.
+        assert!((card - quad.translation).length() < 0.01, "{card}");
+        // Pointed past it, the body within reach of it: offered near, at
+        // its nearest point.
+        let (id, on, _) = offered(&host, &before(40.0, [0.02, 0.5])).unwrap();
+        assert_eq!(id, row[0]);
+        assert_eq!(on, On::Point(nearest(&quad, body)));
+    }
+
+    #[test]
+    fn a_click_views_what_it_is_on_goes_to_another_and_leaves_anywhere_else() {
+        let (mut client, mut input, row) = before_a_row();
+        update(&mut client, &mut input);
+        assert!(client.pointed(), "the picture before the eye is pointed at");
+        // On it, it is viewed.
+        input.click([0.5, 0.5]);
+        settle(&mut client, &mut input);
+        let (part, [_, top, right, bottom]) = viewed_at(&mut client);
+        assert_eq!(part, row[0].0);
+        // On the one beside it, seen at the edge: that one.
+        assert!(right < 0.98, "the next is in view: {right}");
+        input.click([(right + 1.0) / 2.0, (top + bottom) / 2.0].map(|n| n as f32));
+        settle(&mut client, &mut input);
+        assert_eq!(viewing(&mut client).unwrap(), row[1].0);
+        // The wall read on from there.
+        press(&mut client, &mut input, Pad::RIGHT);
+        assert_eq!(viewing(&mut client).unwrap(), row[2].0);
+        settle(&mut client, &mut input);
+        // Anywhere else, the one viewed too: left.
+        input.click([0.5, 0.5]);
+        update(&mut client, &mut input);
+        assert_eq!(viewing(&mut client).unwrap(), Value::Null);
+        assert!(!client.controls_lent());
+    }
+
+    #[test]
+    fn an_agent_views_a_picture_however_far() {
+        let (mut client, mut input, row) = before_a_row();
+        // The last one taken sixty metres along.
+        client.command_json(r#"{"type":"items.edit","on":true}"#);
+        client.command_json(&format!(r#"{{"type":"items.pick","id":{}}}"#, row[2].0));
+        let at = client.parts().get(row[2]).unwrap().1.pose.at;
+        let along = 60.0 / topology::BLOCK_M;
+        client.command_json(&format!(
+            r#"{{"type":"items.set","at":[{},{},{}]}}"#,
+            at[0] + along,
+            at[1],
+            at[2]
+        ));
+        client.command_json(r#"{"type":"items.edit","on":false}"#);
+        update(&mut client, &mut input);
+        let far = client
+            .host("items")
+            .part_transform(row[2])
+            .unwrap()
+            .translation;
+        assert!((far - client.host("items").body().position).length() > 55.0);
+        client.command_json(&format!(r#"{{"type":"items.view","part":{}}}"#, row[2].0));
+        settle(&mut client, &mut input);
+        assert_eq!(viewing(&mut client).unwrap(), row[2].0);
+    }
+
+    #[test]
+    fn a_lone_picture_reads_no_ways() {
+        let (mut client, mut input, row) = before_a_row();
+        // The other two taken away.
+        client.command_json(r#"{"type":"items.edit","on":true}"#);
+        for id in &row[1..] {
+            client.command_json(&format!(r#"{{"type":"items.pick","id":{}}}"#, id.0));
+            client.command_json(r#"{"type":"items.remove"}"#);
+        }
+        client.command_json(r#"{"type":"items.edit","on":false}"#);
+        update(&mut client, &mut input);
+        assert_eq!(client.parts().all().count(), 1);
+        client.command_json(&format!(r#"{{"type":"items.view","part":{}}}"#, row[0].0));
+        settle(&mut client, &mut input);
+        assert_eq!(
+            said(&mut client),
+            (Some(row[0].0.into()), Some((Some("items".into()), vec![])))
+        );
+    }
+
+    #[test]
+    fn the_card_hangs_in_the_middle_of_what_the_view_shows_of_the_picture() {
+        // An eye three metres before the wall, looking at it, up `+z`.
+        let at = |x: f64| Eye {
+            position: DVec3::new(x, -3.0, 1.5),
+            rotation: DQuat::from_rotation_x(core::f64::consts::FRAC_PI_2),
+            ..eye(1.0, [0.0, 0.0, 1.0, 1.0])
+        };
         let quad = hung(0.0, 1.5, 1.0, 1.0);
-        let at = met(&quad, DVec3::new(0.2, -3.0, 1.6), DVec3::Y);
-        assert!((at.unwrap() - 3.0).abs() < 1e-9);
-        assert!(met(&quad, DVec3::new(0.2, 3.0, 1.6), DVec3::NEG_Y).is_some());
-        assert_eq!(
-            met(&quad, DVec3::new(0.7, -3.0, 1.6), DVec3::Y),
-            None,
-            "past its edge"
+        assert!((card_on(&quad, &at(0.0)) - quad.translation).length() < 1e-9);
+        // Two metres wide, half past the right edge of the view: on the
+        // half shown, in its middle.
+        let edge = 3.0 * libm::tan(0.5);
+        let half_off = hung(edge, 1.5, 2.0, 1.0);
+        let card = card_on(&half_off, &at(0.0));
+        assert!(
+            (card - DVec3::new(edge - 0.5, 0.0, 1.5)).length() < 1e-9,
+            "{card}"
         );
-        assert_eq!(
-            met(&quad, DVec3::new(0.2, -3.0, 1.6), DVec3::NEG_Y),
-            None,
-            "turned away"
-        );
-        assert_eq!(
-            met(&quad, DVec3::new(0.2, -3.0, 1.6), DVec3::X),
-            None,
-            "along it"
-        );
+        // Wholly out of the view, or behind the eye: its middle.
+        let behind = hung(0.0, 1.5, 1.0, 1.0);
+        let past = Eye {
+            position: DVec3::new(0.0, 3.0, 1.5),
+            ..at(0.0)
+        };
+        assert_eq!(card_on(&behind, &past), behind.translation);
+    }
+
+    #[test]
+    fn the_nearest_point_of_a_picture_is_on_it() {
+        let quad = hung(0.0, 1.5, 2.0, 1.0);
+        let nearest = |x, y, z| nearest(&quad, DVec3::new(x, y, z));
+        assert!((nearest(0.3, -2.0, 1.4) - DVec3::new(0.3, 0.0, 1.4)).length() < 1e-9);
+        assert!((nearest(5.0, -2.0, 0.0) - DVec3::new(1.0, 0.0, 1.0)).length() < 1e-9);
     }
 
     /// A wall facing `-y`: five pictures along it, one hung lower in a
     /// row under them, one far along, one on a wall at right angles, one
     /// on a wall two metres before it, and one on its far side, faced the
     /// other way.
-    fn wall() -> Vec<(PartId, Hung)> {
+    fn gallery() -> Vec<(PartId, Hung)> {
         let at = |id, quad| (PartId(id), Hung { quad });
         let across = DAffine3 {
             matrix3: DMat3::from_cols(DVec3::Y, DVec3::Z, DVec3::X * 0.01),
@@ -774,36 +1206,195 @@ mod tests {
         ]
     }
 
-    fn next(from: PartId, body: DVec3, step: i32) -> Option<PartId> {
-        let wall = wall();
-        let (_, hung) = wall.iter().find(|(id, _)| *id == from).unwrap();
-        let others = wall.iter().copied().filter(|(id, _)| *id != from);
-        beside(*hung, body, others, step)
+    /// The wall `from` hangs on, among `pictures`, as one at `body` sees
+    /// it.
+    fn wall_of(from: u64, body: DVec3, pictures: &[(PartId, Hung)]) -> Wall {
+        let viewed = *pictures.iter().find(|(id, _)| id.0 == from).unwrap();
+        Wall::of(viewed, body, pictures)
+    }
+
+    const EVERY_WAY: Pad =
+        Pad::from_bits(Pad::LEFT.bits() | Pad::RIGHT.bits() | Pad::UP.bits() | Pad::DOWN.bits());
+
+    #[test]
+    fn a_wall_is_its_pictures_neighbour_to_neighbour_in_reading_order() {
+        // Not the one far along, at right angles, before it or on its far
+        // side; the same set from any of its own.
+        let wall = wall_of(3, BEFORE, &gallery());
+        assert_eq!(wall.order(), [1, 2, 3, 4, 6, 5]);
+        assert_eq!(wall_of(5, BEFORE, &gallery()).order(), [1, 2, 3, 4, 6, 5]);
+        let step = |from, way| wall.step(PartId(from), way).map(|id| id.0);
+        let rise = |from, way| wall.rise(PartId(from), way).map(|id| id.0);
+        assert_eq!(step(3, 1), Some(4));
+        assert_eq!(step(3, -1), Some(2));
+        assert_eq!(step(6, 1), Some(5), "on to the next row");
+        assert_eq!((step(1, -1), step(5, 1)), (None, None), "no wrap");
+        // Up and down: the nearest above or below, never one beside.
+        assert_eq!(rise(5, 1), Some(4));
+        assert_eq!(rise(3, -1), Some(5));
+        assert_eq!(rise(3, 1), None);
+        assert_eq!(wall.reads(), EVERY_WAY);
+        // The one far along is a wall of its own: a lone picture reads no
+        // ways.
+        let alone = wall_of(9, BEFORE, &gallery());
+        assert_eq!(alone.order(), [9]);
+        assert_eq!(alone.reads(), Pad::NONE);
+        assert_eq!(alone.step(PartId(9), 1), None);
     }
 
     #[test]
-    fn the_picture_beside_is_the_nearest_along_the_same_wall_its_row_kept() {
-        // Right from the middle: the one in its row, not the one lower
-        // though as near along, nor the nearer ones on the far side of the
-        // wall, on a wall before it or at right angles.
-        assert_eq!(next(PartId(3), BEFORE, 1), Some(PartId(4)));
-        assert_eq!(next(PartId(4), BEFORE, 1), Some(PartId(6)));
-        assert_eq!(next(PartId(3), BEFORE, -1), Some(PartId(2)));
-        assert_eq!(next(PartId(2), BEFORE, -1), Some(PartId(1)));
-        // At the ends, nothing: the one far along is past a sane step.
-        assert_eq!(next(PartId(1), BEFORE, -1), None);
-        assert_eq!(next(PartId(6), BEFORE, 1), None);
-        // From the lower row, the upper one beside it.
-        assert_eq!(next(PartId(5), BEFORE, -1), Some(PartId(3)));
-    }
-
-    #[test]
-    fn seen_from_behind_the_wall_runs_the_other_way() {
+    fn seen_from_behind_the_wall_reads_the_other_way() {
+        let wall = wall_of(3, BEHIND, &gallery());
+        assert_eq!(wall.order(), [6, 4, 3, 2, 1, 5]);
         assert_eq!(
-            next(PartId(3), BEHIND, 1),
+            wall.step(PartId(3), 1),
             Some(PartId(2)),
             "its right is the front's left"
         );
-        assert_eq!(next(PartId(3), BEHIND, -1), Some(PartId(4)));
+    }
+
+    #[test]
+    fn a_picture_hung_over_a_row_is_reached_and_left_by_every_key() {
+        // Three square ones in a row, and an upright one over the middle.
+        let at = |id, x, z, wide, tall| {
+            (
+                PartId(id),
+                Hung {
+                    quad: hung(x, z, wide, tall),
+                },
+            )
+        };
+        let pictures = [
+            at(1, -1.2, 1.5, 1.0, 1.0),
+            at(2, 0.0, 1.5, 1.0, 1.0),
+            at(3, 1.2, 1.5, 1.0, 1.0),
+            at(4, 0.0, 2.95, 1.0, 1.5),
+        ];
+        let wall = wall_of(2, BEFORE, &pictures);
+        assert_eq!(wall.order(), [4, 1, 2, 3]);
+        let step = |from, way| wall.step(PartId(from), way).map(|id| id.0);
+        let rise = |from, way| wall.rise(PartId(from), way).map(|id| id.0);
+        // Left from the row's first reaches it, right leaves it.
+        assert_eq!((step(1, -1), step(4, 1)), (Some(4), Some(1)));
+        // Up from any of the row reaches it, down leaves it for the one
+        // under it.
+        for below in [1, 2, 3] {
+            assert_eq!(rise(below, 1), Some(4));
+        }
+        assert_eq!((rise(4, -1), rise(4, 1)), (Some(2), None));
+        assert_eq!(wall.reads(), EVERY_WAY);
+    }
+
+    #[test]
+    fn a_grid_reads_row_by_row_and_up_and_down_keep_the_column() {
+        // Three rows of four, a metre square, a quarter apart.
+        let pictures: Vec<(PartId, Hung)> = (0..3u64)
+            .flat_map(|row| {
+                (0..4u64).map(move |column| {
+                    let quad = hung(column as f64 * 1.25, 3.0 - row as f64 * 1.25, 1.0, 1.0);
+                    (PartId(1 + row * 4 + column), Hung { quad })
+                })
+            })
+            .collect();
+        let wall = wall_of(6, BEFORE, &pictures);
+        assert_eq!(wall.order(), (1..=12).collect::<Vec<_>>());
+        assert_eq!(wall.rise(PartId(6), 1), Some(PartId(2)));
+        assert_eq!(wall.rise(PartId(6), -1), Some(PartId(10)));
+        assert_eq!(
+            wall.step(PartId(4), 1),
+            Some(PartId(5)),
+            "on to the next row"
+        );
+        assert_eq!(wall.reads(), EVERY_WAY);
+        // One row alone reads along it only.
+        assert_eq!(
+            wall_of(2, BEFORE, &pictures[..4]).reads(),
+            Pad::LEFT | Pad::RIGHT
+        );
+    }
+
+    #[test]
+    fn a_mosaic_reads_a_tall_picture_with_the_rows_it_spans() {
+        // A tall one spanning two rows, then two columns of two beside it.
+        let at = |id, x, z, tall| {
+            (
+                PartId(id),
+                Hung {
+                    quad: hung(x, z, 1.0, tall),
+                },
+            )
+        };
+        let pictures = [
+            at(1, 0.0, 1.5, 2.2),
+            at(2, 1.2, 2.05, 1.0),
+            at(3, 1.2, 0.95, 1.0),
+            at(4, 2.4, 2.05, 1.0),
+            at(5, 2.4, 0.95, 1.0),
+        ];
+        let wall = wall_of(1, BEFORE, &pictures);
+        assert_eq!(wall.order(), [1, 2, 3, 4, 5]);
+        assert_eq!(wall.rise(PartId(3), 1), Some(PartId(2)));
+        assert_eq!(wall.rise(PartId(1), 1), None, "beside it, not over it");
+    }
+
+    /// [`hung`] on a wall bent over a world `radius` metres round, as its
+    /// ground is: each picture's up leans from its neighbour's, so two
+    /// hung level are not level in each other's sight.
+    fn bent(x: f64, z: f64, wide: f64, tall: f64, radius: f64) -> DAffine3 {
+        let centre = DVec3::NEG_Z * radius;
+        DAffine3::from_translation(centre)
+            * DAffine3::from_rotation_y(x / radius)
+            * DAffine3::from_translation(-centre)
+            * hung(0.0, z, wide, tall)
+    }
+
+    #[test]
+    fn a_mosaic_reads_one_order_from_each_of_its_pictures_on_a_round_world() {
+        // Two tall ones at the ends; between them columns of two, and a
+        // wide one under two side by side; three over the first two
+        // columns. From its left edge and its bottom, metres.
+        let mosaic = [
+            (1, 0.0, 0.0, 1.4625, 2.6),
+            (2, 1.6625, 0.0, 1.8, 1.2),
+            (3, 1.6625, 1.4, 2.4, 1.2),
+            (4, 3.6625, 0.0, 1.2, 1.2),
+            (5, 4.2625, 1.4, 0.8, 1.2),
+            (6, 5.2625, 0.0, 2.1333, 1.6),
+            (7, 5.2625, 1.8, 0.8, 0.8),
+            (8, 6.2625, 1.8, 1.2, 0.8),
+            (9, 7.6625, 0.0, 1.4625, 2.6),
+            (10, 0.0, 2.8, 1.6, 0.8),
+            (11, 1.8, 2.8, 0.6667, 1.0),
+            (12, 2.6667, 2.8, 0.8, 0.8),
+        ];
+        let pictures: Vec<(PartId, Hung)> = mosaic
+            .iter()
+            .map(|&(id, left, bottom, wide, tall)| {
+                let quad = bent(left + wide / 2.0, bottom + tall / 2.0, wide, tall, 1000.0);
+                (PartId(id), Hung { quad })
+            })
+            .collect();
+        // The three over first, then column by column: the two side by
+        // side left to right before the wide one under them.
+        let order = [10, 11, 12, 1, 3, 2, 5, 4, 7, 8, 6, 9];
+        for &(viewed, _) in &pictures {
+            assert_eq!(
+                wall_of(viewed.0, BEFORE, &pictures).order(),
+                order,
+                "seen from {}",
+                viewed.0
+            );
+        }
+        // Stepped right from the first, each step from the wall of the one
+        // viewed, as a view steps: every picture once, to the last.
+        let mut read = vec![order[0]];
+        for _ in 1..pictures.len() {
+            let from = *read.last().unwrap();
+            match wall_of(from, BEFORE, &pictures).step(PartId(from), 1) {
+                Some(next) => read.push(next.0),
+                None => break,
+            }
+        }
+        assert_eq!(read, order);
     }
 }

@@ -228,10 +228,11 @@ pub const NEAR: &str = "near";
 /// favourite.
 pub const LANDMARKS: &str = "landmarks";
 /// `items.view`: view a picture whole, the controls lent and the eye
-/// before it, by its name, `{"type":"items.view","part":7}`, within the
-/// reach a picture is looked for in; or, while one is viewed, the one
-/// beside it on its wall, `"step":1` to the right as the eye sees it, `-1`
-/// to the left. `leave` comes back.
+/// before it, by its name, `{"type":"items.view","part":7}`, wherever it
+/// hangs; or, while one is viewed, another on its wall, `"step":1` the
+/// next in reading order, to the right as the eye sees it, `-1` the one
+/// before, or `"rise":1` the nearest above, `-1` below. `leave` comes
+/// back.
 pub const VIEW: &str = "view";
 /// `items.crossed`: the body walked through a portal: which, the landmark
 /// it leads to, and the place the body now stands, `null` when the portal
@@ -426,6 +427,7 @@ impl MediaBody {
 struct Viewed {
     part: Option<u64>,
     step: Option<i32>,
+    rise: Option<i32>,
 }
 
 #[derive(Deserialize)]
@@ -1450,17 +1452,24 @@ impl Plugin for Items {
                 Some(Viewed {
                     part: Some(part),
                     step: None,
+                    rise: None,
                 }) => {
-                    self.view_near(PartId(part), host);
+                    self.view(PartId(part), host);
                     self.close_while_lent(host);
                 }
                 Some(Viewed {
                     part: None,
                     step: Some(step),
-                }) => self.view_beside(step, host),
-                Some(_) => {
-                    host.reject("a picture by its `part`, or a `step` along its wall".into())
-                }
+                    rise: None,
+                }) => self.view_step(step, 0, host),
+                Some(Viewed {
+                    part: None,
+                    step: None,
+                    rise: Some(rise),
+                }) => self.view_step(0, rise, host),
+                Some(_) => host.reject(
+                    "a picture by its `part`, a `step` along its wall or a `rise` up it".into(),
+                ),
                 None => {}
             },
             FAVOUR => {
