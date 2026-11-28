@@ -39,8 +39,11 @@ struct Finger {
     id: i32,
     at: [f32; 2],
     /// Where it went down, while it has stayed within [`SLOP_PX`] of it
-    /// and pinched nothing: lifted, it taps there; it looks once it leaves.
+    /// and pinched nothing: lifted alone, it taps there; it looks once it
+    /// leaves.
     still: Option<[f32; 2]>,
+    /// No other finger has touched the canvas while it is down.
+    alone: bool,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -50,6 +53,8 @@ struct Stick {
     at: [f32; 2],
     /// The finger has moved past [`SLOP_PX`]: the stick walks and is drawn.
     awake: bool,
+    /// No other finger has touched the canvas while it is down.
+    alone: bool,
 }
 
 impl Stick {
@@ -76,10 +81,20 @@ impl Fingers {
     /// that does pinches. Says whether the finger is held: a third that
     /// would only look is left alone.
     pub fn down(&mut self, id: i32, at: [f32; 2], width: f32) -> bool {
+        // Two fingers on the canvas at once, neither taps: a tap is a finger
+        // alone, never a thumb lifted while the other walks or looks.
+        let alone = self.stick.is_none() && self.look.is_none() && self.pinch.is_none();
+        if let Some(stick) = self.stick.as_mut() {
+            stick.alone = false;
+        }
+        if let Some(look) = self.look.as_mut() {
+            look.alone = false;
+        }
         let finger = Finger {
             id,
             at,
             still: Some(at),
+            alone,
         };
         if self.stick.is_none() && at[0] < width / 2.0 {
             self.stick = Some(Stick {
@@ -87,11 +102,12 @@ impl Fingers {
                 center: at,
                 at,
                 awake: false,
+                alone,
             });
         } else if self.look.is_none() {
             self.look = Some(finger);
         } else if self.pinch.is_none() {
-            // Two fingers pinch: neither taps.
+            // Two fingers pinch, and neither looks while they do.
             self.pinch = Some(Finger {
                 still: None,
                 ..finger
@@ -158,13 +174,13 @@ impl Fingers {
             self.moved |= stick.awake;
             self.stick = None;
             input.stick = [0.0; 2];
-            if !stick.awake {
+            if !stick.awake && stick.alone {
                 tap(stick.center, input);
             }
         } else if let Some(look) = self.look.filter(|look| look.id == id) {
             // The one left of a pinch looks on from where it is.
             self.look = self.pinch.take();
-            if let Some(at) = look.still {
+            if let Some(at) = look.still.filter(|_| look.alone) {
                 tap(at, input);
             }
         } else if self.pinch.is_some_and(|pinch| pinch.id == id) {
@@ -315,6 +331,28 @@ mod tests {
         fingers.down(1, [300.0, 400.0], WIDTH);
         fingers.up(1, None, &mut input);
         assert_eq!(input.clicked(), None);
+    }
+
+    #[test]
+    fn a_finger_lifted_while_another_is_down_taps_nothing() {
+        // A stick held still while the other thumb looks, lifted: no tap.
+        let (mut fingers, mut input) = (Fingers::default(), Input::default());
+        fingers.down(1, [100.0, 600.0], WIDTH);
+        fingers.down(2, [300.0, 400.0], WIDTH);
+        fingers.moved(2, [340.0, 400.0], &mut input);
+        assert!(fingers.up(1, Some(SIZE), &mut input));
+        assert_eq!(input.clicked(), None);
+        // Nor the other way: the look's finger still, lifted after a stick
+        // touched and went; then alone again, it taps.
+        fingers.up(2, Some(SIZE), &mut input);
+        fingers.down(2, [300.0, 400.0], WIDTH);
+        fingers.down(1, [100.0, 600.0], WIDTH);
+        fingers.up(1, Some(SIZE), &mut input);
+        fingers.up(2, Some(SIZE), &mut input);
+        assert_eq!(input.clicked(), None);
+        fingers.down(2, [300.0, 400.0], WIDTH);
+        fingers.up(2, Some(SIZE), &mut input);
+        assert_eq!(input.clicked(), Some([300.0 / SIZE[0], 400.0 / SIZE[1]]));
     }
 
     #[test]
