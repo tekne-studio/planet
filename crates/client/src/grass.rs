@@ -158,31 +158,36 @@ pub fn build(
 /// grid, and the ground's normal there: on the triangle that draws it, so
 /// whatever stands there sits on it.
 pub fn surface(vertices: &[TerrainVertex], x: f32, y: f32) -> (Vec3, Vec3) {
-    let g = PATCH_GRID as usize;
-    let (i, j) = ((x as usize).min(g - 1), (y as usize).min(g - 1));
-    let (fx, fy) = (x - i as f32, y - j as f32);
-    let (ids, weights) = if fx + fy <= 1.0 {
-        (
-            [j * (g + 1) + i, j * (g + 1) + i + 1, (j + 1) * (g + 1) + i],
-            [1.0 - fx - fy, fx, fy],
-        )
-    } else {
-        (
-            [
-                j * (g + 1) + i + 1,
-                (j + 1) * (g + 1) + i + 1,
-                (j + 1) * (g + 1) + i,
-            ],
-            [1.0 - fy, fx + fy - 1.0, 1.0 - fx],
-        )
-    };
     let mut root = Vec3::ZERO;
     let mut normal = Vec3::ZERO;
-    for (id, w) in ids.into_iter().zip(weights) {
+    for (id, w) in triangle(x, y) {
         root += Vec3::from(vertices[id].position) * w;
         normal += Vec3::from(vertices[id].normal) * w;
     }
     (root, normal.normalize())
+}
+
+/// The triangle of a patch's grid that draws the ground at `x` and `y`
+/// samples into it, as the shared index buffer cuts each square: its
+/// vertices, row by row, and the weight of each at that point.
+pub fn triangle(x: f32, y: f32) -> [(usize, f32); 3] {
+    let g = PATCH_GRID as usize;
+    let (i, j) = ((x as usize).min(g - 1), (y as usize).min(g - 1));
+    let (fx, fy) = (x - i as f32, y - j as f32);
+    let at = |i: usize, j: usize| j * (g + 1) + i;
+    if fx + fy <= 1.0 {
+        [
+            (at(i, j), 1.0 - fx - fy),
+            (at(i + 1, j), fx),
+            (at(i, j + 1), fy),
+        ]
+    } else {
+        [
+            (at(i + 1, j), 1.0 - fy),
+            (at(i + 1, j + 1), fx + fy - 1.0),
+            (at(i, j + 1), 1.0 - fx),
+        ]
+    }
 }
 
 #[cfg(test)]

@@ -888,3 +888,45 @@ mod tests {
         }
     }
 }
+
+thread_local! {
+    static SIGHT: RefCell<Option<(Client, glam::DVec3, glam::DVec3)>> = const { RefCell::new(None) };
+}
+
+/// The longest line of sight a picture pointed at asks of the ground: a
+/// body in herd country, the ground drawn whole around it, and the lowest
+/// line from its eye ahead that clears 256 m of it, so the march over the
+/// ground drawn runs to the end.
+#[wasm_bindgen]
+pub fn sight_start() {
+    let mut client = Client::new(Recipe::new(1)).expect("the current generator version");
+    let side = f64::from(client.sphere().blocks().side());
+    let (sector, [u, v]) = HERDS_AT;
+    client.teleport(SurfacePoint::new(Sector::ALL[sector], u * side, v * side));
+    client.set_view([1280, 720]);
+    let mut input = Input::default();
+    for _ in 0..3 {
+        client.update(1.0 / 60.0, &mut input);
+    }
+    client.settled_frame();
+    let host = client.host("items");
+    let body = host.body();
+    let from = body.position + body.up * 0.8;
+    let toward = (0..500)
+        .map(|step| (body.facing + body.up * (f64::from(step) * 0.002)).normalize())
+        .find(|&toward| host.clear_m(from, toward, 256.0) >= 256.0)
+        .expect("a line over the ground");
+    SIGHT.with(|sight| *sight.borrow_mut() = Some((client, from, toward)));
+}
+
+/// That line of sight cleared `rounds` times to `away_m`. The host times
+/// the call.
+#[wasm_bindgen]
+pub fn sight(away_m: f64, rounds: i32) -> f64 {
+    SIGHT.with(|sight| {
+        let mut sight = sight.borrow_mut();
+        let (client, from, toward) = sight.as_mut().expect("sight_start comes first");
+        let host = client.host("items");
+        (0..rounds).map(|_| host.clear_m(*from, *toward, away_m)).sum()
+    })
+}

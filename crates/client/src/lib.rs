@@ -1249,6 +1249,7 @@ impl Client {
             markers: &mut self.markers,
             moon,
             picture_reach_m: f64::from(self.effects.picture_reach_m),
+            ground: [&self.terrain, &self.moon_terrain],
         };
         (&mut self.plugins, lent)
     }

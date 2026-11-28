@@ -752,6 +752,9 @@ mod tests {
         let mut row: Vec<PartId> = client.parts().all().map(|(id, ..)| id).collect();
         row.sort();
         assert_eq!(row.len(), 3);
+        // The ground drawn whole around, as a person sees it a moment on:
+        // a line of sight goes over the ground drawn.
+        client.settled_frame();
         (client, input, row)
     }
 

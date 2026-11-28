@@ -101,6 +101,24 @@ const FOOTING_BUDGET_MS = 0.05;
 	console.log(`     ${(ms * 1000).toFixed(1)} us a footing`);
 }
 
+// A picture pointed at is offered while the pointer's line runs clear to
+// it, the ground drawn along it marched each frame: at the far end of a
+// picture's reach, the march is under a hundredth of a frame's budget.
+const SIGHT_BUDGET_MS = 0.1;
+{
+	bench.sight_start();
+	const cost = (away: number, rounds: number) => {
+		bench.sight(away, rounds);
+		const start = performance.now();
+		bench.sight(away, rounds);
+		return (performance.now() - start) / rounds;
+	};
+	const [near, middle, far] = [cost(10, 4000), cost(50, 2000), cost(256, 1000)];
+	report('planet: a line of sight 256 m over the ground drawn', far, SIGHT_BUDGET_MS);
+	const us = (ms: number) => (ms * 1000).toFixed(1);
+	console.log(`     ${us(near)} us at 10 m, ${us(middle)} us at 50 m, ${us(far)} us at 256 m`);
+}
+
 // A body running across cave country, where every frame reads the density
 // field for what holds it up and for what stops it. Terrain keeps streaming
 // under it, so this is the whole frame and not only the collision in it.

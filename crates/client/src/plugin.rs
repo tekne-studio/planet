@@ -43,6 +43,7 @@ use crate::pets::{Pet, Pets};
 use crate::place::Pose;
 use crate::seam::{Event, Level, PluginOn};
 use crate::session::Session;
+use crate::terrain::Terrain;
 use crate::way::{Way, Ways};
 
 /// How far from the moon's centre a point of the world is the moon's,
@@ -317,6 +318,9 @@ pub(crate) struct Lent<'a> {
     pub moon: DVec3,
     /// How far from the body a picture is drawn, metres: the eye's own.
     pub picture_reach_m: f64,
+    /// The ground of the planet and of the moon as the last update drew
+    /// it: what a line of sight meets.
+    pub ground: [&'a Terrain; 2],
 }
 
 impl<'a> Lent<'a> {
@@ -349,6 +353,7 @@ impl<'a> Lent<'a> {
             markers: self.markers,
             moon: self.moon,
             picture_reach_m: self.picture_reach_m,
+            ground: self.ground,
         }
     }
 
@@ -809,15 +814,7 @@ impl Host<'_> {
     /// ground that far.
     pub fn ground_hit(&self, from: DVec3, toward: DVec3, reach_m: f64) -> Option<(Feet, f64)> {
         let generator = self.lent.generator;
-        let bodies = [Body::Planet, Body::Moon].into_iter().filter(|&body| {
-            // A line nowhere near a body meets no ground of it.
-            let centre = self.lent.cells.centre(body);
-            let radius_m = seat::sphere_of(generator, body).radius_m();
-            let to = centre - from;
-            let along = to.dot(toward).clamp(0.0, reach_m);
-            (to - toward * along).length() < radius_m + MOON_REACH_M
-        });
-        let hits = bodies.filter_map(|body| {
+        let hits = self.bodies_near(from, toward, reach_m).filter_map(|body| {
             let sphere = seat::sphere_of(generator, body);
             let from = from - self.lent.cells.centre(body);
             let under = |at: DVec3| {
@@ -836,6 +833,20 @@ impl Host<'_> {
         });
         hits.min_by(|a, b| a.0.total_cmp(&b.0))
             .map(|(away_m, feet)| (feet, away_m))
+    }
+
+    /// The bodies a line from a point of the world along a direction, unit,
+    /// comes near within `reach_m`: a line nowhere near one meets no ground
+    /// of it.
+    fn bodies_near(&self, from: DVec3, toward: DVec3, reach_m: f64) -> impl Iterator<Item = Body> {
+        let generator = self.lent.generator;
+        let cells = &*self.lent.cells;
+        [Body::Planet, Body::Moon].into_iter().filter(move |&body| {
+            let radius_m = seat::sphere_of(generator, body).radius_m();
+            let to = cells.centre(body) - from;
+            let along = to.dot(toward).clamp(0.0, reach_m);
+            (to - toward * along).length() < radius_m + MOON_REACH_M
+        })
     }
 
     /// Takes the pointer, or lets it go: with it, the pointer stays free to
@@ -1091,12 +1102,20 @@ impl Host<'_> {
     /// How far a line of sight from a point of the world along a direction,
     /// unit, runs clear of what is built and of the ground, metres, up to
     /// `reach_m`: whether a thing that far along it is seen. Cells are met
-    /// within the reach a hand aims in, the ground all the way.
+    /// within the reach a hand aims in, the ground all the way, as it is
+    /// drawn: what the eye sees, at no sample of the generator.
     pub fn clear_m(&self, from: DVec3, toward: DVec3, reach_m: f64) -> f64 {
         let built_m = self.lent.cells.built_m(from, toward);
         let reach_m = built_m.map_or(reach_m, |built_m| built_m.min(reach_m));
-        self.ground_hit(from, toward, reach_m)
-            .map_or(reach_m, |(_, away_m)| away_m)
+        self.bodies_near(from, toward, reach_m)
+            .filter_map(|body| {
+                let ground = match body {
+                    Body::Planet => self.lent.ground[0],
+                    Body::Moon => self.lent.ground[1],
+                };
+                ground.ground_run_m(from - self.lent.cells.centre(body), toward, reach_m)
+            })
+            .fold(reach_m, f64::min)
     }
 
     /// Whether a picture is drawn: within the eye's reach for pictures of

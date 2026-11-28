@@ -34,6 +34,10 @@ use worldgen::{Generator, MOON_RADIUS_M, Material, Sample};
 /// A node splits when an eye is closer than this many node widths.
 const SPLIT_DISTANCE: f64 = 2.4;
 
+/// Times a line of sight that went into the ground halves the step it went
+/// in by, to find where: a sixteenth of the ground's half spacing.
+const HALVINGS: usize = 4;
+
 /// An eye the terrain is streamed for: a camera, and how much coarser its
 /// ground may be than the view's own: 1 for the view, 4 for a sight drawn
 /// at a quarter of its height, the world seen through a portal. A node
@@ -193,6 +197,13 @@ impl Node {
         })
     }
 
+    /// Whether a point of the body lies in the node's square.
+    fn holds(self, point: SurfacePoint) -> bool {
+        let side = f64::from(self.body.grid().side() >> self.depth);
+        let within = |t: f64, n: u32| (f64::from(n) * side..f64::from(n + 1) * side).contains(&t);
+        point.sector == self.sector && within(point.u, self.x) && within(point.v, self.y)
+    }
+
     /// The unit direction of a point of the node, `s` and `t` in `0..=1`.
     /// Values outside reach past the node, and past the sector: the projection
     /// stays continuous there, which is all the mesher needs for normals at
@@ -223,9 +234,30 @@ struct Built {
     /// by, metres.
     seen_m: f64,
     last_used: u64,
+    /// The last update it was visited in, split or drawn: the ground drawn
+    /// over a point is the deepest node visited by the last update.
+    visited: u64,
     /// Whether the patch is near enough the ground to grow grass or
     /// plants, covered or not.
     grows: bool,
+    /// The height of its ground over the datum at each vertex of its grid,
+    /// row by row, metres: what it draws, so a line of sight meets the
+    /// ground the eye sees.
+    heights: Box<[f32]>,
+}
+
+impl Built {
+    /// The height of the ground it draws under a point of its node,
+    /// metres over the datum: on the triangle that draws it.
+    fn ground_m(&self, node: Node, point: SurfacePoint) -> f64 {
+        let side = f64::from(node.body.grid().side() >> node.depth);
+        let into = |t: f64, n: u32| ((t - f64::from(n) * side) / side * f64::from(G)) as f32;
+        let (x, y) = (into(point.u, node.x), into(point.v, node.y));
+        super::grass::triangle(x.clamp(0.0, G as f32), y.clamp(0.0, G as f32))
+            .into_iter()
+            .map(|(id, weight)| f64::from(self.heights[id] * weight))
+            .sum()
+    }
 }
 
 pub struct Terrain {
@@ -430,6 +462,7 @@ impl Terrain {
                 continue;
             };
             built.last_used = self.frame;
+            built.visited = self.frame;
             let (center, seen_m) = (built.center, built.seen_m);
 
             let distance = nearness(center);
@@ -482,6 +515,13 @@ impl Terrain {
                 .map(|position| Vec3::from(position).length())
                 .fold(0.0, f32::max);
             let plants_m = flora.map_or(0.0, |flora| self.paint(flora, &mesh.foliage));
+            let heights = mesh.vertices[..((G + 1) * (G + 1)) as usize]
+                .iter()
+                .map(|vertex| {
+                    let position = mesh.origin + Vec3::from(vertex.position).as_dvec3();
+                    (position.length() - body.radius_m()) as f32
+                })
+                .collect();
             self.built.insert(
                 node,
                 Built {
@@ -489,7 +529,9 @@ impl Terrain {
                     radius_m: f64::from(radius_m),
                     seen_m: f64::from(radius_m.max(plants_m)),
                     last_used: self.frame,
+                    visited: 0,
                     grows: grows(node) || plants(node, self.afar),
+                    heights,
                 },
             );
             self.stale.remove(&node);
@@ -552,6 +594,84 @@ impl Terrain {
                     .last_used = self.frame;
             }
         }
+    }
+
+    /// The node whose ground the last update drew over a point, and what it
+    /// keeps: the deepest one it visited there. None where it drew nothing.
+    fn drawn_over(&self, point: SurfacePoint) -> Option<(Node, &Built)> {
+        let side = f64::from(self.body.grid().side());
+        let (s, t) = (
+            (point.u / side).clamp(0.0, 1.0 - 1e-12),
+            (point.v / side).clamp(0.0, 1.0 - 1e-12),
+        );
+        let at = |depth: u32| {
+            let cells = f64::from(1u32 << depth);
+            Node {
+                body: self.body,
+                sector: point.sector,
+                depth,
+                x: (s * cells) as u32,
+                y: (t * cells) as u32,
+            }
+        };
+        let visited = |node: Node| {
+            let built = self.built.get(&node)?;
+            (built.visited == self.frame).then_some((node, built))
+        };
+        let mut drawn = visited(at(0))?;
+        for depth in 1..=self.body.max_depth() {
+            match visited(at(depth)) {
+                Some(deeper) => drawn = deeper,
+                None => break,
+            }
+        }
+        Some(drawn)
+    }
+
+    /// How far a line from a point along a direction, unit, both from the
+    /// body's centre, runs before it goes into the ground the last update
+    /// drew, metres, within `reach_m`: none where it meets none, or where
+    /// nothing is drawn. It steps at half the spacing of the ground drawn
+    /// where it passes, then halves in, and samples no generator: the
+    /// ground it meets is the one the eye sees, kept when each patch was
+    /// built.
+    pub fn ground_run_m(&self, from: DVec3, toward: DVec3, reach_m: f64) -> Option<f64> {
+        let grid = self.body.grid();
+        let radius_m = self.body.radius_m();
+        let mut drawn: Option<(Node, &Built)> = None;
+        // How far under the ground drawn a point of the line is, metres,
+        // and the spacing of that ground: the node over the last point is
+        // kept while it holds the next.
+        let mut under = |away_m: f64| {
+            let at = from + toward * away_m;
+            let length = at.length();
+            let point = grid.surface_point((at / length).to_array());
+            if !drawn.is_some_and(|(node, _)| node.holds(point)) {
+                drawn = self.drawn_over(point);
+            }
+            let (node, built) = drawn?;
+            let spacing_m = node.side_m() / f64::from(G);
+            Some((built.ground_m(node, point) - (length - radius_m), spacing_m))
+        };
+        let (_, mut spacing_m) = under(0.0)?;
+        let mut over_m = 0.0;
+        while over_m < reach_m {
+            let away_m = (over_m + spacing_m / 2.0).min(reach_m);
+            let (depth_m, spacing) = under(away_m)?;
+            if depth_m > 0.0 {
+                let mut under_m = away_m;
+                for _ in 0..HALVINGS {
+                    let middle_m = (over_m + under_m) / 2.0;
+                    match under(middle_m)?.0 > 0.0 {
+                        true => under_m = middle_m,
+                        false => over_m = middle_m,
+                    }
+                }
+                return Some(under_m);
+            }
+            (over_m, spacing_m) = (away_m, spacing);
+        }
+        None
     }
 
     /// The spacing of the finest mesh built so far over a direction from the
@@ -1387,5 +1507,67 @@ mod tests {
             missed.len(),
             missed.first()
         );
+    }
+
+    #[test]
+    fn a_line_of_sight_goes_into_the_ground_drawn_and_through_none_where_none_is() {
+        let planet = Planet::new(1);
+        let (grid, radius_m) = (planet.body.grid(), planet.body.radius_m());
+        let column = topology::place(grid, "0-9AR0000").unwrap().column;
+        let up = DVec3::from(grid.column_direction(column));
+        let ground = |direction: DVec3| {
+            let height_m = planet
+                .body
+                .sample(&planet.generator, direction.to_array(), 1.0)
+                .height_m;
+            direction * (radius_m + height_m)
+        };
+        let north = up.any_orthonormal_vector();
+        let eye = ground(up) + up * 30.0;
+        let mut terrain = Terrain::new(planet.body);
+        assert_eq!(
+            terrain.ground_run_m(eye, -up, 100.0),
+            None,
+            "nothing drawn yet"
+        );
+        let back = -north;
+        let right = up.cross(back);
+        let rotation =
+            glam::DQuat::from_mat3(&glam::DMat3::from_cols(right, back.cross(right), back));
+        let ahead = Viewpoint {
+            camera: Camera {
+                position: eye,
+                rotation,
+                fov_y: 1.0,
+                near: 0.1,
+            },
+            coarseness: 1.0,
+        };
+        let nothing = |_: Sector, _: [f64; 2], _: [f64; 2]| false;
+        terrain.settle(&planet.generator, None, &nothing, &[ahead], 16.0 / 9.0);
+        assert_eq!(terrain.ground_run_m(eye, up, 256.0), None, "the sky");
+        // From 30 m up, at the ground 10, 50 and 250 m off: in where the
+        // line meets the ground drawn, by the generator's ground.
+        for off_m in [10.0, 50.0, 250.0] {
+            let target = ground((up + north * (off_m / radius_m)).normalize());
+            let toward = (target - eye).normalize();
+            let away_m = (target - eye).length();
+            let run_m = terrain
+                .ground_run_m(eye, toward, away_m + 50.0)
+                .expect("the ground");
+            let at = eye + toward * run_m;
+            let point = grid.surface_point(at.normalize().to_array());
+            let (node, built) = terrain.drawn_over(point).unwrap();
+            let spacing_m = node.side_m() / f64::from(G);
+            let depth_m = built.ground_m(node, point) - (at.length() - radius_m);
+            assert!(
+                (0.0..spacing_m / 8.0).contains(&depth_m),
+                "{off_m} m off: {depth_m} m under the ground drawn, spaced {spacing_m} m"
+            );
+            assert!(
+                (run_m - away_m).abs() < spacing_m * 4.0,
+                "{off_m} m off: in at {run_m} m, the generator's ground at {away_m} m"
+            );
+        }
     }
 }
