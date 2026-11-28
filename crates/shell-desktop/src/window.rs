@@ -8,7 +8,7 @@ use client::{Client, Event, Field, Input, Key, keys};
 use crate::assets;
 use render::{Gpu, Renderer, View, surface_configuration, wgpu};
 use winit::application::ApplicationHandler;
-use winit::dpi::PhysicalSize;
+use winit::dpi::{PhysicalPosition, PhysicalSize};
 use winit::event::{
     DeviceEvent, DeviceId, ElementState, MouseButton, MouseScrollDelta, WindowEvent,
 };
@@ -141,6 +141,20 @@ impl Stage {
         }
     }
 
+    /// Lets a captured pointer go where it aimed, the middle of the view,
+    /// so a click before the mouse moves lands where the eye was. Where the
+    /// platform cannot put it there, it is nowhere until it moves.
+    fn let_go(&mut self, input: &mut Input) {
+        self.set_looking(false);
+        let middle = PhysicalPosition::new(
+            f64::from(self.config.width) / 2.0,
+            f64::from(self.config.height) / 2.0,
+        );
+        if self.window.set_cursor_position(middle).is_ok() {
+            input.pointer = Some([0.5, 0.5]);
+        }
+    }
+
     fn draw(&mut self, client: &mut Client, input: &mut Input) {
         let now = Instant::now();
         let dt = now.duration_since(self.last_frame).as_secs_f64();
@@ -154,7 +168,7 @@ impl Stage {
         // A tool aims with a free pointer, and the controls lent take the
         // eye: either lets a captured pointer go.
         if (client.pointing() || client.controls_lent()) && self.looking {
-            self.set_looking(false);
+            self.let_go(input);
         }
         self.renderer.apply(client.drain_terrain_changes());
         self.renderer.apply_volumes(client.drain_volume_changes());
@@ -363,6 +377,9 @@ impl ApplicationHandler for App {
                             (false, Some(at)) if lent || self.client.pointed() => {
                                 self.input.click(at);
                             }
+                            // Let go where the platform could not place it,
+                            // it is where the eye aimed.
+                            (false, None) if lent => self.input.click([0.5, 0.5]),
                             (false, _) => {
                                 stage.set_looking(true);
                                 self.input.pointer = None;
@@ -398,7 +415,7 @@ impl ApplicationHandler for App {
                 let down = event.state == ElementState::Pressed;
                 if code == KeyCode::Escape && down && stage.looking {
                     // A captured pointer goes back first.
-                    stage.set_looking(false);
+                    stage.let_go(&mut self.input);
                     return;
                 }
                 let chord = held(self.modifiers).chord();
