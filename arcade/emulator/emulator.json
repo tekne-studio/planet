@@ -61,6 +61,23 @@
 		"KeyL": 8192,
 		"Digit2": 16384
 	},
+	"names": {
+		"KeyA": "A",
+		"ArrowLeft": "←",
+		"KeyD": "D",
+		"ArrowRight": "→",
+		"KeyW": "W",
+		"ArrowUp": "↑",
+		"KeyS": "S",
+		"ArrowDown": "↓",
+		"KeyV": "V",
+		"KeyK": "K",
+		"KeyB": "B",
+		"KeyL": "L",
+		"Enter": "Enter",
+		"NumpadEnter": "Enter",
+		"Digit1": "1"
+	},
 	"refusals": [
 		"size",
 		"invalid",
