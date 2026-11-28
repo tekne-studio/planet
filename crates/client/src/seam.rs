@@ -376,9 +376,11 @@ pub enum Event {
     /// the pad it reads by the controls' names: while one holds them, the
     /// keys press its controls and the eye is its, and a front end shows
     /// the keys that press what it reads and the one that leaves.
-    /// `stopped` while they came back without the person asking, the
-    /// console's keys pressing nothing until a key or a button that is not
-    /// one: a front end says the game stopped, and the key that leaves.
+    /// `stopped` while a game's holder gave them back without the person
+    /// asking, the console's keys pressing nothing until a key or a button
+    /// that is not one: a front end says the game stopped, and the key
+    /// that leaves. A holder that played no game, a picture viewed, gives
+    /// the keys back with them.
     ControlsChanged {
         plugin: Option<String>,
         controls: Vec<&'static str>,

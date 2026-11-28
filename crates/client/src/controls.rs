@@ -210,6 +210,9 @@ pub(crate) struct Controls {
     across: Option<(Look, f64)>,
     /// What a command holds down, until a command changes it.
     commanded: Pad,
+    /// Whether the holder plays a game: come back without the person
+    /// asking, a game's keys stay its, and nothing else's do.
+    game: bool,
     /// What the front end was last told of them.
     told: Told,
 }
@@ -233,6 +236,7 @@ impl Controls {
         let held = self.holder == Some(plugin);
         if !held {
             self.commanded = Pad::NONE;
+            self.game = false;
         }
         let Some(look) = look else {
             self.look_away();
@@ -301,6 +305,17 @@ impl Controls {
         self.holder = None;
         self.reads = Pad::NONE;
         self.commanded = Pad::NONE;
+    }
+
+    /// The holder plays a game, as it says each frame it does.
+    pub(crate) fn plays_game(&mut self) {
+        self.game = self.holder.is_some();
+    }
+
+    /// Whether the controls are lent, or came back from a holder that
+    /// played a game: what keeps a game's keys its.
+    pub(crate) fn game_kept(&self) -> bool {
+        self.holder.is_some() || self.game
     }
 
     /// Holds `pad` down, as a command does, in the place of what a command
@@ -410,7 +425,7 @@ impl Controls {
         let now = Told {
             holder: self.holder,
             reads: self.holder.map_or(Pad::NONE, |_| self.reads),
-            stopped: self.holder.is_none() && playing,
+            stopped: self.holder.is_none() && self.game && playing,
         };
         (self.told != now).then(|| {
             self.told = now;
@@ -426,8 +441,9 @@ pub(crate) struct Told {
     pub holder: Option<&'static str>,
     /// What of the pad the holder reads: none while nobody holds them.
     pub reads: Pad,
-    /// Whether they came back without the person asking while they
-    /// played: the console's keys still the game's, pressing nothing.
+    /// Whether a game's holder gave them back without the person asking
+    /// while they played: the console's keys still the game's, pressing
+    /// nothing.
     pub stopped: bool,
 }
 
@@ -723,16 +739,22 @@ mod tests {
             controls.tell(true),
             told(Some("p"), Pad::LEFT | Pad::RIGHT, false)
         );
+        controls.plays_game();
         controls.take_back();
         assert_eq!(
             controls.tell(true),
             told(None, Pad::NONE, true),
-            "stopped under one playing"
+            "a game stopped under one playing"
         );
         assert_eq!(controls.tell(false), told(None, Pad::NONE, false));
         controls.lend("p", None, Pad::ALL);
         controls.take_back();
         assert_eq!(controls.tell(false), None, "left as asked, nothing to tell");
+        // A holder that plays no game stops none, under one playing or not.
+        controls.lend("q", None, Pad::ALL);
+        controls.take_back();
+        assert_eq!(controls.tell(true), None, "nothing stopped");
+        assert!(!controls.game_kept());
     }
 
     #[test]

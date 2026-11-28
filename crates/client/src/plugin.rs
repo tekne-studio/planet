@@ -913,6 +913,9 @@ impl Host<'_> {
     /// it goes on from there.
     pub fn play_game(&mut self, id: PartId) {
         if let Some(key) = self.game_of(id) {
+            if self.holds_controls() {
+                self.lent.controls.plays_game();
+            }
             self.lent.carts.play(key);
         }
     }

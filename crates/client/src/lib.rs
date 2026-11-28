@@ -1610,9 +1610,14 @@ impl Client {
     }
 
     /// Says who holds the controls, and whether a game stopped under a
-    /// person still `playing`, when the front end was told otherwise.
-    fn tell_controls(&mut self, playing: bool) {
-        if let Some(told) = self.controls.tell(playing) {
+    /// person still playing, when the front end was told otherwise. Back
+    /// from a holder that played no game, the console's keys are the
+    /// body's again at once: a picture viewed is no game.
+    fn tell_controls(&mut self, input: &mut Input) {
+        if !self.controls.game_kept() {
+            input.play_nothing();
+        }
+        if let Some(told) = self.controls.tell(input.playing()) {
             self.events.push(Event::ControlsChanged {
                 plugin: told.holder.map(str::to_owned),
                 controls: told.reads.names().collect(),
@@ -2474,7 +2479,7 @@ impl Client {
             lent,
         );
         self.tell_mode();
-        self.tell_controls(input.playing());
+        self.tell_controls(input);
         self.tell_prompt();
         // A click on what the pointer is on acts on it; while the controls
         // are lent the click was their holder's, in its turn.

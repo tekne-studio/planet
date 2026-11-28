@@ -228,33 +228,25 @@ fn stopped(events: &[Event]) -> Option<bool> {
 }
 
 #[test]
-fn a_game_that_stops_under_one_playing_keeps_its_keys_until_they_leave() {
+fn a_holder_that_plays_no_game_gives_the_keys_back_with_the_controls() {
     let mut client = client();
     play(&mut client, "one");
     let mut input = Input::default();
     tap(&client, &mut input, "KeyB");
     run(&mut client, &mut input, 1);
-    // An agent leaves: the person, still playing, is told the game stopped,
-    // and B, the game's a moment ago, presses nothing.
+    // An agent leaves: no game stopped, and B, the holder's a moment ago,
+    // is the plugin's on foot at once.
     client.command_json(r#"{"type":"leave"}"#);
     run(&mut client, &mut input, 1);
-    assert_eq!(stopped(&client.drain_events()), Some(true));
-    tap(&client, &mut input, "KeyB");
-    run(&mut client, &mut input, 1);
-    let events = client.drain_events();
-    let heard = |events: &[Event]| {
-        events
-            .iter()
-            .any(|event| matches!(event, Event::Plugin(value) if value["type"] == "one.heard"))
-    };
-    assert!(!heard(&events), "B pressed nothing");
-    // Escape, as they would leave a game: told, and B is the plugin's.
-    tap(&client, &mut input, "Escape");
-    run(&mut client, &mut input, 1);
     assert_eq!(stopped(&client.drain_events()), Some(false));
+    assert!(!input.playing());
     tap(&client, &mut input, "KeyB");
     run(&mut client, &mut input, 1);
-    assert!(heard(&client.drain_events()), "on foot, B is the plugin's");
+    let heard = client
+        .drain_events()
+        .into_iter()
+        .any(|event| matches!(event, Event::Plugin(value) if value["type"] == "one.heard"));
+    assert!(heard, "on foot, B is the plugin's");
 }
 
 #[test]

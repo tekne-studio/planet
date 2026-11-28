@@ -41,10 +41,10 @@ pub fn press(
     lent: bool,
 ) -> bool {
     input.chord = chord;
-    // A game's keys stay its once the controls come back without the
-    // person asking, until they press a key or a button that is not one:
-    // what they pressed thinking they played, an avatar's V, a tool's B or
-    // the chat's Enter, does nothing. A person who leaves by Escape or E
+    // A game's keys stay its once its holder gives the controls back
+    // without the person asking, until they press a key or a button that
+    // is not one: what they pressed thinking they played, an avatar's V, a
+    // tool's B or the chat's Enter, does nothing. A person who leaves by Escape or E
     // pressed one that is not.
     let played = lent || input.playing();
     if !down {

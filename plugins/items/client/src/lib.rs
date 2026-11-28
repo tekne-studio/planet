@@ -2165,6 +2165,51 @@ mod tests {
         (client, input)
     }
 
+    /// `code` going down, or up, as a shell hands it to `client`.
+    pub(crate) fn press(client: &Client, input: &mut Input, code: &str, down: bool) {
+        let chord = client::Chord::default();
+        let (asked, lent) = (client.asks(code, chord), client.controls_lent());
+        client::keys::press(input, code, chord, (down, false), asked, lent);
+    }
+
+    /// Whether the controls were last said to have come back from a game
+    /// stopped under one playing, in the events drained.
+    pub(crate) fn stopped(client: &mut Client) -> Option<bool> {
+        client
+            .drain_events()
+            .into_iter()
+            .rev()
+            .find_map(|event| match event {
+                Event::ControlsChanged { stopped, .. } => Some(stopped),
+                _ => None,
+            })
+    }
+
+    #[test]
+    fn a_game_that_stops_under_one_playing_keeps_its_keys_until_they_leave() {
+        let (mut client, mut input) = playing();
+        let right = client::Pad::RIGHT.keys().next().unwrap();
+        press(&client, &mut input, right, true);
+        update(&mut client, &mut input);
+        press(&client, &mut input, right, false);
+        // An agent leaves: the person, still playing, is told the game
+        // stopped, and the stick's key, the game's a moment ago, walks
+        // nowhere.
+        client.command_json(r#"{"type":"leave"}"#);
+        update(&mut client, &mut input);
+        update(&mut client, &mut input);
+        assert_eq!(stopped(&mut client), Some(true));
+        press(&client, &mut input, right, true);
+        assert!(!input.held(Key::Right), "the game's key walks nowhere");
+        press(&client, &mut input, right, false);
+        // Escape, as they would leave a game: told, and the key walks.
+        press(&client, &mut input, "Escape", true);
+        update(&mut client, &mut input);
+        assert_eq!(stopped(&mut client), Some(false));
+        press(&client, &mut input, right, true);
+        assert!(input.held(Key::Right), "on foot, the key walks");
+    }
+
     #[test]
     fn the_cabinet_going_lets_its_player_go() {
         let (mut client, mut input) = playing();

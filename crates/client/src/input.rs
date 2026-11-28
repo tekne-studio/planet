@@ -237,6 +237,12 @@ impl Input {
         self.playing
     }
 
+    /// The console's keys are nobody's game's: what held them played
+    /// none.
+    pub(crate) fn play_nothing(&mut self) {
+        self.playing = false;
+    }
+
     /// Says whether a key of a keyboard is down, and nothing went down: how
     /// a shell keeps a held key in step with what a pointer says is held
     /// with it. Repeats are harmless.

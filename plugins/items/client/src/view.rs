@@ -1272,6 +1272,29 @@ mod tests {
     }
 
     #[test]
+    fn a_view_that_ends_unasked_is_no_game_stopped() {
+        let (mut client, mut input, row) = before_a_row();
+        client.command_json(&format!(r#"{{"type":"items.view","part":{}}}"#, row[0].0));
+        settle(&mut client, &mut input);
+        // Stepped along by the stick's key, then the picture viewed taken
+        // away by someone else.
+        press(&mut client, &mut input, Pad::RIGHT);
+        settle(&mut client, &mut input);
+        let viewed = viewing(&mut client).expect("viewing");
+        client.command_json(r#"{"type":"items.edit","on":true}"#);
+        client.command_json(&format!(r#"{{"type":"items.pick","id":{viewed}}}"#));
+        client.command_json(r#"{"type":"items.remove"}"#);
+        client.command_json(r#"{"type":"items.edit","on":false}"#);
+        settle(&mut client, &mut input);
+        assert!(!client.controls_lent());
+        // Told no game stopped, and the same key walks at once.
+        assert_eq!(crate::tests::stopped(&mut client), Some(false));
+        let right = Pad::RIGHT.keys().next().unwrap();
+        crate::tests::press(&client, &mut input, right, true);
+        assert!(input.held(Key::Right), "the key walks");
+    }
+
+    #[test]
     fn a_lone_picture_reads_no_ways() {
         let (mut client, mut input, row) = before_a_row();
         // The other two taken away.
