@@ -121,17 +121,24 @@ impl Hung {
     /// across runs the other way, left still left, as a picture is drawn
     /// from behind, and it faces out of that side.
     fn seen_from(&self, from: DVec3) -> DAffine3 {
+        self.sides(from)[0]
+    }
+
+    /// The quad as seen from each of its sides ([`Hung::seen_from`]), the
+    /// side `from` stands on first.
+    fn sides(&self, from: DVec3) -> [DAffine3; 2] {
         let quad = self.quad;
+        let behind = DAffine3 {
+            matrix3: DMat3::from_cols(
+                -quad.matrix3.x_axis,
+                quad.matrix3.y_axis,
+                -quad.matrix3.z_axis,
+            ),
+            ..quad
+        };
         match (from - quad.translation).dot(self.faces()) >= 0.0 {
-            true => quad,
-            false => DAffine3 {
-                matrix3: DMat3::from_cols(
-                    -quad.matrix3.x_axis,
-                    quad.matrix3.y_axis,
-                    -quad.matrix3.z_axis,
-                ),
-                ..quad
-            },
+            true => [quad, behind],
+            false => [behind, quad],
         }
     }
 
@@ -266,7 +273,7 @@ impl Items {
         let Some((look, at)) = self.framing(host, picture) else {
             return host.reject(format!("part {} is no picture to view", picture.0));
         };
-        let reads = wall_of(host, picture).map_or(Pad::NONE, |wall| wall.reads());
+        let reads = wall_of(host, picture, look.position).map_or(Pad::NONE, |wall| wall.reads());
         if host.hold_controls(Some(look), reads) {
             let held = self.viewing.map_or(Pad::NONE, |viewing| viewing.held);
             self.viewing = Some(Viewing {
@@ -287,7 +294,11 @@ impl Items {
         let Some(viewing) = self.viewing else {
             return host.reject("no picture is viewed".into());
         };
-        let next = wall_of(host, viewing.picture).and_then(|wall| match (along, up) {
+        let Some((look, _)) = self.framing(host, viewing.picture) else {
+            return;
+        };
+        let wall = wall_of(host, viewing.picture, look.position);
+        let next = wall.and_then(|wall| match (along, up) {
             (along, 0) => wall.step(viewing.picture, along),
             (0, up) => wall.rise(viewing.picture, up),
             _ => None,
@@ -328,14 +339,22 @@ impl Items {
         );
     }
 
-    /// The look before the picture `picture`, from the side the body is
-    /// on, framed in the eye last seen, and where the picture lies on the
-    /// view from there.
+    /// The look before the picture `picture`, framed in the eye last seen,
+    /// and where the picture lies on the view from there: from the side
+    /// the eye is on, or from the other while the picture is not seen from
+    /// the look on the eye's side, a partition, a wall or the ground before
+    /// it.
     fn framing(&self, host: &Host<'_>, picture: PartId) -> Option<(Look, [f64; 4])> {
         let hung = Hung::of(host, picture)?;
         let eye = self.eye?;
-        let quad = hung.seen_from(host.body().position);
-        let look = framed(quad, &eye)?;
+        let [first, other] = hung
+            .sides(eye.position)
+            .map(|quad| Some((quad, framed(quad, &eye)?)));
+        let (quad, look) = [first, other]
+            .into_iter()
+            .flatten()
+            .find(|(quad, look)| sees(host, look.position, picture, quad.translation))
+            .or(first)?;
         let at = on_view(&quad, &look, &eye);
         let look = Look {
             shows: Some(picture),
@@ -400,13 +419,14 @@ fn pointed(host: &Host<'_>, eye: &Eye) -> Option<(PartId, On)> {
 }
 
 /// The picture within [`OFFER_REACH_M`] of the body, measured to its
-/// nearest point, as a cabinet is, and that point: of several, the one
-/// most before the eye.
+/// nearest point, as a cabinet is, and that point: of those the eye sees,
+/// the one most before it.
 fn near(host: &Host<'_>, eye: &Eye) -> Option<(PartId, On)> {
     let body = host.body().position;
     let feet = host.feet();
     let ahead = eye.rotation * DVec3::NEG_Z;
-    host.parts()
+    let mut near: Vec<_> = host
+        .parts()
         .near(feet.seat, feet.point, OFFER_REACH_M)
         .filter(|(_, _, part)| matches!(part.shape, Shape::Image(_)))
         .map(|(id, ..)| id)
@@ -418,10 +438,23 @@ fn near(host: &Host<'_>, eye: &Eye) -> Option<(PartId, On)> {
             let before = (quad.translation - eye.position)
                 .normalize_or_zero()
                 .dot(ahead);
-            ((at - body).length() <= OFFER_REACH_M).then_some((id, at, before))
+            ((at - body).length() <= OFFER_REACH_M).then_some((id, quad, at, before))
         })
-        .max_by(|a, b| a.2.total_cmp(&b.2).then(b.0.cmp(&a.0)))
-        .map(|(id, at, _)| (id, On::Point(at)))
+        .collect();
+    near.sort_by(|a, b| b.3.total_cmp(&a.3).then(a.0.cmp(&b.0)));
+    near.into_iter()
+        .find(|(id, quad, ..)| sees(host, eye.position, *id, card_on(quad, eye)))
+        .map(|(id, _, at, _)| (id, On::Point(at)))
+}
+
+/// Whether a line from `from` to `point` of the picture `picture` meets
+/// it before any other part, with nothing built nor the ground before it.
+fn sees(host: &Host<'_>, from: DVec3, picture: PartId, point: DVec3) -> bool {
+    let toward = (point - from).normalize_or_zero();
+    match host.pick(from, toward) {
+        Some((met, away_m)) => met == picture && host.clear_m(from, toward, away_m) >= away_m,
+        None => false,
+    }
 }
 
 /// The point of a quad nearest `point`.
@@ -506,8 +539,8 @@ fn centroid(shape: &[DVec3]) -> Option<DVec3> {
     (area.abs() > f64::EPSILON).then(|| sum / (3.0 * area))
 }
 
-/// The wall the picture `picture` hangs on, as the body sees it.
-fn wall_of(host: &Host<'_>, picture: PartId) -> Option<Wall> {
+/// The wall the picture `picture` hangs on, as one at `from` sees it.
+fn wall_of(host: &Host<'_>, picture: PartId, from: DVec3) -> Option<Wall> {
     let viewed = Hung::of(host, picture)?;
     let pictures: Vec<(PartId, Hung)> = host
         .parts()
@@ -518,7 +551,7 @@ fn wall_of(host: &Host<'_>, picture: PartId) -> Option<Wall> {
         .into_iter()
         .filter_map(|id| Some((id, Hung::of(host, id)?)))
         .collect();
-    Some(Wall::of((picture, viewed), host.body().position, &pictures))
+    Some(Wall::of((picture, viewed), from, &pictures))
 }
 
 /// The pictures of one wall: every picture reached from one of them,
@@ -1292,6 +1325,66 @@ mod tests {
         let right = Pad::RIGHT.keys().next().unwrap();
         crate::tests::press(&client, &mut input, right, true);
         assert!(input.held(Key::Right), "the key walks");
+    }
+
+    #[test]
+    fn a_picture_behind_a_partition_is_not_offered_through_it_and_is_viewed_from_its_side() {
+        let (mut client, mut input, row) = before_a_row();
+        let pose = |client: &Client, id: PartId| client.parts().get(id).unwrap().1.pose;
+        let first = pose(&client, row[0]);
+        let feet = client.host("items").feet().point;
+        // Its out toward the body, in the flat frame.
+        let out = first.rotation * DVec3::Y;
+        let toward = (feet.u - first.at[0]) * out.x + (feet.v - first.at[1]) * out.y;
+        let out = out * toward.signum();
+        let behind = |back: f64, h: f64| {
+            let [u, v, up] = first.at;
+            [u - out.x * back, v - out.y * back, up + h]
+        };
+        // A partition just before the first picture, as wide as it, the
+        // first now hung on its far face, the second clear of it.
+        client.command_json(r#"{"type":"items.edit","on":true}"#);
+        client.command_json(r#"{"type":"items.take","item":"cube","ahead":true}"#);
+        let [u, v, h] = behind(-0.3, -2.0);
+        client.command_json(&format!(
+            r#"{{"type":"items.set","at":[{u},{v},{h}],"rotation":{:?},"scale":[3.2,0.2,8]}}"#,
+            crate::degrees(first.rotation)
+        ));
+        client.command_json(r#"{"type":"items.edit","on":false}"#);
+        update(&mut client, &mut input);
+        let camera = client.settled_frame().camera;
+        let seen = Eye {
+            position: camera.position,
+            rotation: camera.rotation,
+            ..eye(16.0 / 9.0, [0.0, 0.0, 1.0, 1.0])
+        };
+        let host = client.host("items");
+        let body = host.body().position;
+        let quad = |id: PartId| Hung::of(&host, id).unwrap().quad;
+        // The one behind is within reach and the most before the eye: but
+        // for the partition, it would be offered.
+        let before = |id: PartId| {
+            (quad(id).translation - seen.position)
+                .normalize()
+                .dot(seen.rotation * DVec3::NEG_Z)
+        };
+        assert!((nearest(&quad(row[0]), body) - body).length() <= OFFER_REACH_M);
+        assert!(before(row[0]) > before(row[1]));
+        // The one the eye sees is offered instead.
+        assert_eq!(near(&host, &seen).map(|(id, _)| id), Some(row[1]));
+        // Viewed all the same, the eye looks at it from its own side, never
+        // at the partition.
+        let hidden = quad(row[0]);
+        let facing_body = Hung {
+            quad: Hung { quad: hidden }.seen_from(body),
+        }
+        .faces();
+        client.command_json(&format!(r#"{{"type":"items.view","part":{}}}"#, row[0].0));
+        settle(&mut client, &mut input);
+        let (eye, _) = eye_of(&mut client);
+        assert!((eye - hidden.translation).dot(facing_body) < 0.0, "{eye}");
+        let host = client.host("items");
+        assert!(sees(&host, eye, row[0], hidden.translation));
     }
 
     #[test]
