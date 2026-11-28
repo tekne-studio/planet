@@ -800,6 +800,9 @@ impl Items {
         if on && !host.may_change() {
             return refuse(host, Refusal::Level);
         }
+        if on {
+            self.leave_while_editing(host);
+        }
         self.editing = on;
         if !on {
             self.item = None;
@@ -817,6 +820,16 @@ impl Items {
         }
     }
 
+    /// The menu opened takes the place of a cabinet played or a picture
+    /// viewed: the controls are let go, as the menu closes when either
+    /// starts. What is asked last is what holds.
+    fn leave_while_editing(&mut self, host: &mut Host<'_>) {
+        self.leave_view(host);
+        if self.played.is_some() {
+            self.leave(host);
+        }
+    }
+
     /// Takes an item in hand or puts it down. The menu opens with it.
     pub(crate) fn take(&mut self, item: Option<Item>, host: &mut Host<'_>) {
         if item.is_none() {
@@ -826,6 +839,7 @@ impl Items {
             return refuse(host, Refusal::Level);
         }
         if item.is_some() {
+            self.leave_while_editing(host);
             self.editing = true;
             self.unpick(host);
             host.point(true);
@@ -2221,6 +2235,15 @@ mod tests {
         update(&mut client, &mut input);
         assert_eq!(holder(&mut client), Some(None));
         assert!(!client.controls_lent());
+    }
+
+    #[test]
+    fn the_menu_opened_leaves_the_game() {
+        let (mut client, mut input) = playing();
+        client.command_json(r#"{"type":"items.edit","on":true}"#);
+        update(&mut client, &mut input);
+        assert_eq!(holder(&mut client), Some(None));
+        assert!(!client.controls_lent() && client.pointing());
     }
 
     #[test]

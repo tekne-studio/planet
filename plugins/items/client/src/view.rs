@@ -1342,6 +1342,23 @@ mod tests {
     }
 
     #[test]
+    fn the_menu_opened_leaves_the_view() {
+        let (mut client, mut input, row) = before_a_row();
+        client.command_json(&format!(r#"{{"type":"items.view","part":{}}}"#, row[0].0));
+        settle(&mut client, &mut input);
+        assert!(client.controls_lent());
+        client.command_json(r#"{"type":"items.edit","on":true}"#);
+        update(&mut client, &mut input);
+        assert_eq!(viewing(&mut client), Some(Value::Null), "said left");
+        assert!(!client.controls_lent());
+        assert!(client.pointing(), "the menu is open");
+        // Viewed again, the menu closes.
+        client.command_json(&format!(r#"{{"type":"items.view","part":{}}}"#, row[0].0));
+        update(&mut client, &mut input);
+        assert!(client.controls_lent() && !client.pointing());
+    }
+
+    #[test]
     fn a_view_that_ends_unasked_is_no_game_stopped() {
         let (mut client, mut input, row) = before_a_row();
         client.command_json(&format!(r#"{{"type":"items.view","part":{}}}"#, row[0].0));
