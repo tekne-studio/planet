@@ -163,6 +163,23 @@ fn a_passage_takes_them_back_and_none_holds_them_through_it() {
 }
 
 #[test]
+fn an_arrival_takes_them_back_and_the_eye_with_them_at_once() {
+    let mut client = client();
+    play(&mut client, "one");
+    run(&mut client, &mut Input::default(), 60);
+    // The look is the planet's middle: the eye is there.
+    let at = client.settled_frame().camera.position;
+    assert!((at - DVec3::Z).length() < 1e-9, "{at}");
+    client.go_to("0-1").unwrap();
+    run(&mut client, &mut Input::default(), 1);
+    assert_eq!(holder(&mut client), Some(None));
+    assert!(
+        client.settled_frame().camera.position.length() > 1000.0,
+        "home"
+    );
+}
+
+#[test]
 fn the_body_stands_while_they_are_lent_and_walks_once_back() {
     let mut client = client();
     let mut input = Input::default();

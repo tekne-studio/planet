@@ -307,6 +307,14 @@ impl Controls {
         self.commanded = Pad::NONE;
     }
 
+    /// Takes the controls home with the eye at once: the body arrived
+    /// somewhere new, and nothing eases from the place it left.
+    pub(crate) fn arrive(&mut self) {
+        self.take_back();
+        self.eased = 0.0;
+        self.ease(0.0);
+    }
+
     /// The holder plays a game, as it says each frame it does.
     pub(crate) fn plays_game(&mut self) {
         self.game = self.holder.is_some();
@@ -399,9 +407,9 @@ impl Controls {
         between(&camera, &to, smooth(self.eased))
     }
 
-    /// Whether the eye is away from the body at all: held by a look, on
-    /// its way there, or on its way home.
-    pub(crate) fn away(&self) -> bool {
+    /// Whether the eye is the holder's at all: held by a look, on its way
+    /// there, or on its way home.
+    pub(crate) fn eye_lent(&self) -> bool {
         self.eased > 0.0
     }
 
@@ -895,22 +903,28 @@ mod tests {
     }
 
     #[test]
-    fn the_eye_is_away_from_a_look_until_it_is_home() {
+    fn the_eye_is_lent_from_a_look_until_it_is_home() {
         let mut controls = Controls::default();
         controls.eye(camera());
         controls.lend("p", None, Pad::ALL);
         controls.ease(EASE_S);
-        assert!(!controls.away(), "lent with no look, the eye stays");
+        assert!(!controls.eye_lent(), "lent with no look, the eye stays");
         controls.lend("p", Some(on(1, 1.0)), Pad::ALL);
-        assert!(!controls.away(), "not yet on its way");
+        assert!(!controls.eye_lent(), "not yet on its way");
         controls.ease(EASE_S / 2.0);
-        assert!(controls.away());
+        assert!(controls.eye_lent());
         controls.ease(EASE_S);
         controls.take_back();
         controls.ease(EASE_S / 2.0);
-        assert!(controls.away(), "on its way home");
+        assert!(controls.eye_lent(), "on its way home");
         controls.ease(EASE_S);
-        assert!(!controls.away());
+        assert!(!controls.eye_lent());
+        // An arrival takes them home at once.
+        controls.lend("p", Some(on(1, 1.0)), Pad::ALL);
+        controls.ease(EASE_S);
+        controls.arrive();
+        assert!(!controls.eye_lent() && controls.holder().is_none());
+        assert_eq!(controls.eye(camera()).position, camera().position);
     }
 
     #[test]

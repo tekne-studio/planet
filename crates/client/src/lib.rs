@@ -644,6 +644,7 @@ impl Client {
     /// Stands the avatar at a point of any sector. Arrival, not travel.
     pub fn teleport(&mut self, point: SurfacePoint) {
         self.controller.teleport(point, &self.generator);
+        self.controls.arrive();
     }
 
     /// Local up where the avatar stands: out of the body it is on.
@@ -691,6 +692,9 @@ impl Client {
     pub fn go_to(&mut self, text: &str) -> Result<(), String> {
         let moon = self.moon_position();
         land(&mut self.controller, &self.generator, moon, text)?;
+        // Nothing holds a body that arrives, nor eases its eye from where
+        // it was.
+        self.controls.arrive();
         // What lives near waits on what is built there, not where it was.
         self.cells.arrived();
         // A height off the ground is a flight, and a front end that showed a
@@ -3121,7 +3125,7 @@ impl Client {
     /// body, or the eye while a holder has it away, so what stands round a
     /// thing viewed from afar is drawn as for a body beside it.
     fn drawn_from(&self, camera: &scene::Camera) -> (protocol::Body, DVec3) {
-        match self.controls.away() {
+        match self.controls.eye_lent() {
             true => self.body_of(camera.position),
             false => self.controller.held_by(),
         }
