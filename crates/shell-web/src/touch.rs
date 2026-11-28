@@ -13,9 +13,10 @@ use client::Input;
 /// How far a stick reaches, in CSS pixels: pulled past it, its centre
 /// follows the finger, so the way back is never longer than the reach.
 const REACH_PX: f32 = 48.0;
-/// How far a finger moves before its stick wakes: one that only rests on
-/// the glass does not walk.
-const WAKE_PX: f32 = 3.0;
+/// How far a finger moves before it drags, in CSS pixels, as phones tell a
+/// drag from a tap: within it a finger lifted taps, its stick does not
+/// walk and the eye does not turn, so a tap's tremble moves nothing.
+const SLOP_PX: f32 = 8.0;
 /// How much faster a finger dragged looks than a mouse moved as far: a
 /// thumb across half a phone turns the eye about a right angle.
 const LOOK_GAIN: f32 = 3.0;
@@ -37,8 +38,8 @@ pub(crate) struct Fingers {
 struct Finger {
     id: i32,
     at: [f32; 2],
-    /// Where it went down, while it has stayed within [`WAKE_PX`] of it
-    /// and pinched nothing: lifted, it taps there.
+    /// Where it went down, while it has stayed within [`SLOP_PX`] of it
+    /// and pinched nothing: lifted, it taps there; it looks once it leaves.
     still: Option<[f32; 2]>,
 }
 
@@ -47,7 +48,7 @@ struct Stick {
     id: i32,
     center: [f32; 2],
     at: [f32; 2],
-    /// The finger has moved past [`WAKE_PX`]: the stick walks and is drawn.
+    /// The finger has moved past [`SLOP_PX`]: the stick walks and is drawn.
     awake: bool,
 }
 
@@ -108,7 +109,7 @@ impl Fingers {
     pub fn moved(&mut self, id: i32, at: [f32; 2], input: &mut Input) -> bool {
         if let Some(stick) = self.stick.as_mut().filter(|stick| stick.id == id) {
             stick.at = at;
-            stick.awake |= len(sub(at, stick.center)) > WAKE_PX;
+            stick.awake |= len(sub(at, stick.center)) > SLOP_PX;
             if stick.awake {
                 stick.follow();
                 input.stick = stick.points();
@@ -131,11 +132,13 @@ impl Fingers {
                 true
             }
             (Some(look), None) if look.id == id => {
-                let [dx, dy] = sub(at, look.at);
-                input.look[0] += dx * LOOK_GAIN;
-                input.look[1] += dy * LOOK_GAIN;
+                look.still = look.still.filter(|&from| len(sub(at, from)) <= SLOP_PX);
+                if look.still.is_none() {
+                    let [dx, dy] = sub(at, look.at);
+                    input.look[0] += dx * LOOK_GAIN;
+                    input.look[1] += dy * LOOK_GAIN;
+                }
                 look.at = at;
-                look.still = look.still.filter(|&from| len(sub(at, from)) <= WAKE_PX);
                 true
             }
             _ => false,
@@ -219,7 +222,7 @@ mod tests {
     fn a_stick_wakes_past_a_few_pixels_and_walks_where_it_points() {
         let (mut fingers, mut input) = (Fingers::default(), Input::default());
         assert!(fingers.down(1, [100.0, 600.0], WIDTH));
-        fingers.moved(1, [102.0, 600.0], &mut input);
+        fingers.moved(1, [106.0, 600.0], &mut input);
         assert_eq!(input.stick, [0.0; 2]);
         assert_eq!(fingers.told(), None);
         // Up the screen is forward.
@@ -288,11 +291,13 @@ mod tests {
 
     #[test]
     fn a_finger_lifted_where_it_went_down_alone_taps_there() {
-        // On the look's half, and on the stick's before it wakes.
+        // On the look's half, and on the stick's before it wakes: trembled
+        // within the slop, it neither looked nor walked.
         for at in [[300.0, 400.0], [100.0, 200.0]] {
             let (mut fingers, mut input) = (Fingers::default(), Input::default());
             fingers.down(1, at, WIDTH);
-            fingers.moved(1, [at[0] + 2.0, at[1]], &mut input);
+            fingers.moved(1, [at[0] + 5.0, at[1] - 5.0], &mut input);
+            assert_eq!((input.look, input.stick), ([0.0; 2], [0.0; 2]));
             assert!(fingers.up(1, Some(SIZE), &mut input));
             assert_eq!(input.clicked(), Some([at[0] / SIZE[0], at[1] / SIZE[1]]));
         }

@@ -275,7 +275,9 @@ impl Items {
         };
         let reads = wall_of(host, picture, look.position).map_or(Pad::NONE, |wall| wall.reads());
         if host.hold_controls(Some(look), reads) {
-            let held = self.viewing.map_or(Pad::NONE, |viewing| viewing.held);
+            // Every way counts as held as a view starts: one held then, a
+            // stick pushed as the other thumb taps, steps only pressed again.
+            let held = self.viewing.map_or(Pad::ALL, |viewing| viewing.held);
             self.viewing = Some(Viewing {
                 picture,
                 held,
@@ -1323,6 +1325,20 @@ mod tests {
         client.command_json(r#"{"type":"leave"}"#);
         settle(&mut client, &mut input);
         assert_eq!(drawn(&mut client), [false, true], "home");
+    }
+
+    #[test]
+    fn a_way_held_as_the_view_starts_steps_only_pressed_again() {
+        let (mut client, mut input, row) = before_a_row();
+        key(&mut input, Pad::RIGHT, true);
+        update(&mut client, &mut input);
+        client.command_json(&format!(r#"{{"type":"items.view","part":{}}}"#, row[0].0));
+        settle(&mut client, &mut input);
+        assert_eq!(viewing(&mut client).unwrap(), row[0].0, "it stays");
+        key(&mut input, Pad::RIGHT, false);
+        update(&mut client, &mut input);
+        press(&mut client, &mut input, Pad::RIGHT);
+        assert_eq!(viewing(&mut client).unwrap(), row[1].0);
     }
 
     #[test]
