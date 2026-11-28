@@ -2,9 +2,8 @@
 //! the updates by the emulator's clock, the screen scaled by whole pixels.
 //! No sound yet: the runner lets the oldest tones go.
 //!
-//! The keys are a cabinet's, by the core's bindings and the pad's table
-//! (`client::Pad::keyed`): WASD or the arrows the stick, Space or Z A,
-//! Shift or X B, Enter start; Escape closes the window.
+//! The keys are a cabinet's, the console's own (`client::Pad::keyed`);
+//! the key that leaves a game, by the core's bindings, closes the window.
 
 use std::num::NonZeroU32;
 use std::rc::Rc;
@@ -64,8 +63,8 @@ struct App {
     title: String,
     scale: u32,
     stage: Option<Stage>,
-    /// The keys held.
-    held: Vec<Key>,
+    /// The keys held, by the names the web gives them.
+    held: Vec<String>,
     /// What the keys that went down since the last update press: a tap
     /// between two updates still reaches the game.
     tapped: Pad,
@@ -89,7 +88,7 @@ impl App {
         let held = self
             .held
             .iter()
-            .fold(Pad::NONE, |pad, &key| pad | Pad::keyed(key));
+            .fold(Pad::NONE, |pad, code| pad | Pad::keyed(code));
         let emulator = &mut self.emulator;
         let broken = |e: arcade_host::Broken| e.to_string();
         emulator
@@ -194,16 +193,18 @@ impl ApplicationHandler for App {
                 ..
             } => {
                 let down = state == ElementState::Pressed;
-                match crate::window::binding(key) {
-                    Some(Key::Leave) => event_loop.exit(),
-                    Some(key) if down => {
-                        if !self.held.contains(&key) {
-                            self.held.push(key);
-                        }
-                        self.tapped = self.tapped | Pad::keyed(key);
+                // winit names its key codes as the web does: `KeyB`, `Enter`.
+                let code = format!("{key:?}");
+                let pad = Pad::keyed(&code);
+                if crate::window::binding(key) == Some(Key::Leave) {
+                    event_loop.exit();
+                } else if !down {
+                    self.held.retain(|held| *held != code);
+                } else if pad != Pad::NONE {
+                    if !self.held.contains(&code) {
+                        self.held.push(code);
                     }
-                    Some(key) => self.held.retain(|&held| held != key),
-                    None => {}
+                    self.tapped = self.tapped | pad;
                 }
             }
             WindowEvent::RedrawRequested => {

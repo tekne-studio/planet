@@ -15,7 +15,7 @@ use core::ops::BitOr;
 use glam::{DQuat, DVec3};
 
 use crate::PartId;
-use crate::input::{Input, Key};
+use crate::input::{Chord, Input};
 
 /// How long the eye takes to ease to a holder's look, and back, seconds.
 pub const EASE_S: f64 = 0.35;
@@ -104,43 +104,49 @@ impl Pad {
             .map(|&(_, pad)| pad)
     }
 
-    /// What a key presses on the pad: the game's keys, one table for a
-    /// cabinet and a cartridge's own window, read from the shells' key
-    /// bindings.
-    pub const fn keyed(key: Key) -> Pad {
-        match key {
-            Key::Left => Pad::LEFT,
-            Key::Right => Pad::RIGHT,
-            Key::Forward => Pad::UP,
-            Key::Back => Pad::DOWN,
-            Key::Up | Key::ButtonA => Pad::JUMP,
-            Key::Sprint | Key::ButtonB => Pad::SPRINT,
-            Key::Start => Pad::START,
-            _ => Pad::NONE,
-        }
+    /// What a key of a keyboard presses on the pad, by the name the web
+    /// gives it: the console's own table, one person's keys
+    /// ([`arcade::KEYS`]), so a cabinet is played by the keys every host of
+    /// the console plays by. A key the table does not name presses nothing.
+    pub fn keyed(code: &str) -> Pad {
+        arcade::KEYS
+            .iter()
+            .find(|(key, _)| *key == code)
+            .map_or(Pad::NONE, |&(_, bits)| Pad::from_bits(bits as u8))
+    }
+
+    /// The keys of a keyboard that press exactly this, by the names the
+    /// web gives them, in the table's order.
+    pub fn keys(self) -> impl Iterator<Item = &'static str> {
+        arcade::KEYS
+            .iter()
+            .filter(move |&&(_, bits)| bits == self.buttons())
+            .map(|&(key, _)| key)
     }
 
     /// What the keys that went down since the last turn press: a key
     /// pressed and let go within one frame is pressed all the same.
-    pub(crate) fn tapped(keys: &[Key]) -> Pad {
-        keys.iter()
-            .map(|&key| Pad::keyed(key))
+    pub(crate) fn tapped(codes: &[(String, Chord)]) -> Pad {
+        codes
+            .iter()
+            .map(|(code, _)| Pad::keyed(code))
             .fold(Pad::NONE, BitOr::bitor)
     }
 
-    /// What the keys and the stick of `input` press now.
+    /// What the stick and the keys of `input` press now: the stick's four
+    /// ways once it is pushed past half its reach, and the table's keys
+    /// held.
     pub(crate) fn of(input: &Input) -> Pad {
-        let [right, forward] = input.movement();
+        let [right, forward] = input.stick;
         let pressed = |on: bool, pad: Pad| if on { pad } else { Pad::NONE };
-        let buttons = [Key::Up, Key::ButtonA, Key::Sprint, Key::ButtonB, Key::Start];
         pressed(right <= -STICK_PRESSES, Pad::LEFT)
             | pressed(right >= STICK_PRESSES, Pad::RIGHT)
             | pressed(forward >= STICK_PRESSES, Pad::UP)
             | pressed(forward <= -STICK_PRESSES, Pad::DOWN)
-            | buttons
-                .into_iter()
-                .filter(|&key| input.held(key))
-                .map(Pad::keyed)
+            | input
+                .codes_held()
+                .iter()
+                .map(|code| Pad::keyed(code))
                 .fold(Pad::NONE, BitOr::bitor)
     }
 }
@@ -347,6 +353,7 @@ fn between(from: &scene::Camera, to: &scene::Camera, t: f64) -> scene::Camera {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::input::Key;
 
     fn camera() -> scene::Camera {
         scene::Camera {
@@ -357,17 +364,24 @@ mod tests {
         }
     }
 
+    /// A key of a keyboard going down, as a shell passes it while the
+    /// controls are lent.
+    fn down(input: &mut Input, code: &str) {
+        input.code(code, Chord::default(), true);
+    }
+
     #[test]
     fn the_keys_and_the_stick_press_the_pad() {
+        let [left, a] = [Pad::LEFT, Pad::JUMP].map(|pad| pad.keys().next().expect("a key"));
         let mut input = Input::default();
-        input.key(Key::Left, true);
-        input.key(Key::Up, true);
+        down(&mut input, left);
+        down(&mut input, a);
         assert_eq!(Pad::of(&input), Pad::LEFT | Pad::JUMP);
-        input.key(Key::Left, false);
+        input.hold(left, false);
         input.stick = [0.0, 0.8];
         assert_eq!(Pad::of(&input), Pad::UP | Pad::JUMP);
         input.stick = [0.3, 0.0];
-        input.key(Key::Up, false);
+        input.hold(a, false);
         assert_eq!(Pad::of(&input), Pad::NONE, "a stick pushed a little");
     }
 
@@ -415,14 +429,15 @@ mod tests {
 
     #[test]
     fn a_key_tapped_within_a_frame_presses() {
+        let [start, left] = [Pad::START, Pad::LEFT].map(|pad| pad.keys().next().expect("a key"));
         let mut input = Input::default();
-        input.key(Key::Start, true);
-        input.key(Key::Left, true);
-        input.key(Key::Start, false);
-        input.key(Key::Left, false);
+        down(&mut input, start);
+        down(&mut input, left);
+        input.code(start, Chord::default(), false);
+        input.code(left, Chord::default(), false);
         let taken = input.take_frame();
         assert_eq!(Pad::of(&input), Pad::NONE);
-        assert_eq!(Pad::tapped(&taken.pressed), Pad::START | Pad::LEFT);
+        assert_eq!(Pad::tapped(&taken.codes), Pad::START | Pad::LEFT);
     }
 
     #[test]
@@ -604,18 +619,25 @@ mod tests {
     }
 
     #[test]
-    fn z_and_x_press_a_and_b_as_space_and_shift_do() {
-        let played = [
-            (Key::Up, Pad::JUMP),
-            (Key::ButtonA, Pad::JUMP),
-            (Key::Sprint, Pad::SPRINT),
-            (Key::ButtonB, Pad::SPRINT),
-        ];
-        for (key, pad) in played {
+    fn each_key_of_the_console_presses_its_button_and_no_other_key_does() {
+        let codes = |input: &mut Input| input.take_frame().codes;
+        for &(code, bits) in arcade::KEYS.iter() {
+            let button = Pad::from_bits(bits as u8);
+            assert_ne!(button, Pad::NONE, "{code}");
+            assert!(button.keys().any(|key| key == code), "{code}");
             let mut input = Input::default();
-            input.key(key, true);
-            assert_eq!(Pad::of(&input), pad, "{key:?} held");
-            assert_eq!(Pad::tapped(&[key]), pad, "{key:?} tapped");
+            down(&mut input, code);
+            assert_eq!(Pad::of(&input), button, "{code} held");
+            assert_eq!(Pad::tapped(&codes(&mut input)), button, "{code} tapped");
         }
+        // The body's own keys press nothing on the pad: the table's do.
+        let mut input = Input::default();
+        for key in [Key::Up, Key::Sprint, Key::Act, Key::Forward] {
+            input.key(key, true);
+        }
+        down(&mut input, "KeyE");
+        down(&mut input, "Escape");
+        assert_eq!(Pad::of(&input), Pad::NONE);
+        assert_eq!(Pad::tapped(&codes(&mut input)), Pad::NONE);
     }
 }

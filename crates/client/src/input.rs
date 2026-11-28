@@ -66,14 +66,6 @@ pub enum Key {
     Act,
     /// Whistle: [`crate::Command::Sound`] with the core's whistle.
     Whistle,
-    /// Start, while the controls are lent: what a pad's start does is the
-    /// holder's. Nothing on foot.
-    Start,
-    /// A pad's A and B while the controls are lent, beside jump and sprint
-    /// that press them too: the keys a game is played with on a keyboard.
-    /// Nothing on foot.
-    ButtonA,
-    ButtonB,
     /// Take the controls back from whoever holds them: the key that always
     /// leaves.
     Leave,
@@ -198,9 +190,11 @@ impl Input {
     }
 
     /// Records a transition of a key of a keyboard by the name the web gives
-    /// it, with what is held with it: what the plugins hear. A shell passes
-    /// the keys [`crate::Client::asks`] for as they go down, leaving out the
-    /// repeats of a key held, and every key as it comes up.
+    /// it, with what is held with it: what a plugin hears, or a game while
+    /// the controls are lent. A shell passes the keys [`crate::Client::asks`]
+    /// for, and while the controls are lent the keys a game plays by
+    /// ([`crate::Pad::keyed`]), as they go down, leaving out the repeats of
+    /// a key held, and every key as it comes up.
     pub fn code(&mut self, code: &str, chord: Chord, down: bool) {
         self.hold(code, down);
         if down {
@@ -325,7 +319,7 @@ pub(crate) struct Taken {
 
 /// The keys read held until they come up, each at its slot of
 /// `Input::held`. The others are heard only as they go down.
-const HELD: [Key; 12] = [
+const HELD: [Key; 9] = [
     Key::Forward,
     Key::Back,
     Key::Left,
@@ -335,9 +329,6 @@ const HELD: [Key; 12] = [
     Key::Sprint,
     Key::Use,
     Key::Act,
-    Key::Start,
-    Key::ButtonA,
-    Key::ButtonB,
 ];
 
 fn held_slot(key: Key) -> Option<usize> {

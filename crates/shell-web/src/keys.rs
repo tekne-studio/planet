@@ -1,7 +1,7 @@
 //! The core's keys on the web: which key a code is, and where it goes.
 //! Plain logic, so its tests run natively.
 
-use client::{Chord, Input, Key};
+use client::{Chord, Input, Key, Pad};
 
 /// The core's key bindings. Mirrors `shell-desktop`, with DOM
 /// `KeyboardEvent.code` names. A plugin's keys are asked for by name
@@ -21,9 +21,6 @@ pub fn binding(code: &str) -> Option<Key> {
         "KeyP" => Key::FirstPerson,
         "KeyE" => Key::Act,
         "KeyQ" => Key::Whistle,
-        "Enter" | "NumpadEnter" => Key::Start,
-        "KeyZ" => Key::ButtonA,
-        "KeyX" => Key::ButtonB,
         "Escape" => Key::Leave,
         _ => return None,
     })
@@ -43,8 +40,8 @@ pub fn press(
 ) -> bool {
     input.chord = chord;
     if !down {
-        // A key let go is let go whatever is held with it: Z let go under
-        // Control would otherwise hold a game's A on.
+        // A key let go is let go whatever is held with it: a game's key let
+        // go under Control would otherwise hold its button on.
         input.hold(code, false);
         if let Some(key) = binding(code) {
             input.key(key, false);
@@ -59,6 +56,14 @@ pub fn press(
                 false => Key::Undo,
             };
             input.key(key, true);
+        }
+        true
+    } else if lent && !chord.command && Pad::keyed(code) != Pad::NONE {
+        // While the controls are lent a key of the console's is the game's,
+        // whatever it is on foot, the body's or a plugin's. With Command it
+        // is not, so the browser's chords stay the browser's.
+        if down && !repeat {
+            input.code(code, chord, true);
         }
         true
     } else if asked {
@@ -92,14 +97,11 @@ pub struct Reach {
     pub taken: bool,
 }
 
-/// Where `key` going down or up goes, the controls `lent` or not. Enter,
-/// Escape, Z and X are the page's on foot, Enter and Escape the chat's and
-/// the panels'; lent, they are start, leave, A and B. A key let go is heard
-/// whoever holds them: Enter held through a leave would otherwise hold the
-/// next game's start.
+/// Where `key` going down or up goes, the controls `lent` or not. Escape
+/// is the page's on foot, the panels'; lent, it leaves. A key let go is
+/// heard whoever holds them.
 pub fn reach(key: Key, down: bool, lent: bool) -> Reach {
-    let lent_only = matches!(key, Key::Start | Key::Leave | Key::ButtonA | Key::ButtonB);
-    let pages = lent_only && !lent;
+    let pages = key == Key::Leave && !lent;
     Reach {
         input: !(pages && down),
         taken: !pages,
@@ -110,10 +112,26 @@ pub fn reach(key: Key, down: bool, lent: bool) -> Reach {
 mod tests {
     use super::*;
 
+    /// Every key of the console's, one person's: the keys of each button.
+    fn console_keys() -> impl Iterator<Item = &'static str> {
+        (0..7).flat_map(|bit| Pad::from_bits(1 << bit).keys())
+    }
+
+    /// `code` going down or up with nothing held, a plugin asking for it or
+    /// not, the controls `lent` or not: whether the world took it.
+    fn key(input: &mut Input, code: &str, down: bool, asked: bool, lent: bool) -> bool {
+        press(input, code, Chord::default(), (down, false), asked, lent)
+    }
+
+    const COMMAND: Chord = Chord {
+        command: true,
+        shift: false,
+    };
+
     #[test]
-    fn enter_and_escape_are_the_pages_on_foot_and_let_go_either_way() {
-        let lent = |down| reach(Key::Start, down, true);
-        let foot = |down| reach(Key::Start, down, false);
+    fn escape_is_the_pages_on_foot_and_let_go_either_way() {
+        let lent = |down| reach(Key::Leave, down, true);
+        let foot = |down| reach(Key::Leave, down, false);
         assert_eq!(
             lent(true),
             Reach {
@@ -134,7 +152,7 @@ mod tests {
                 input: true,
                 taken: false
             },
-            "Enter let go after leaving is let go"
+            "Escape let go after leaving is let go"
         );
         assert_eq!(
             reach(Key::Act, true, false),
@@ -146,37 +164,57 @@ mod tests {
     }
 
     #[test]
-    fn z_and_x_are_a_and_b_lent_and_the_pages_on_foot() {
-        assert_eq!(binding("KeyZ"), Some(Key::ButtonA));
-        assert_eq!(binding("KeyX"), Some(Key::ButtonB));
-        for key in [Key::ButtonA, Key::ButtonB] {
-            assert!(reach(key, true, true).taken && reach(key, true, true).input);
-            assert!(!reach(key, true, false).taken);
+    fn a_key_of_the_console_is_the_games_while_lent_and_as_it_was_on_foot() {
+        assert!(console_keys().count() >= 7, "every button has a key");
+        for code in console_keys() {
+            // Lent, it is the game's alone: neither a plugin's that asked
+            // for it nor the body's.
+            let mut input = Input::default();
+            assert!(key(&mut input, code, true, true, true), "{code}");
+            assert_eq!(input.codes_held(), [code]);
+            assert_eq!(
+                input.keys_held().count(),
+                0,
+                "{code} holds none of the body's"
+            );
+            assert!(key(&mut input, code, false, true, true), "{code}");
+            assert!(input.codes_held().is_empty(), "{code} let go");
+            // On foot it is the body's, when it binds one, or the page's.
+            let mut input = Input::default();
+            let taken = key(&mut input, code, true, false, false);
+            assert_eq!(taken, binding(code).is_some(), "{code}");
+            assert!(input.codes_held().is_empty(), "{code}");
+        }
+    }
+
+    #[test]
+    fn no_key_of_the_console_is_one_the_core_keeps_while_lent() {
+        // Lent, the body's keys reach nothing but E, which acts on the
+        // holder's offers, and Escape, which leaves.
+        for code in console_keys() {
+            let kept = matches!(binding(code), Some(Key::Act | Key::Leave));
+            assert!(!kept, "{code}");
+        }
+    }
+
+    #[test]
+    fn command_with_a_key_of_the_console_is_never_the_games() {
+        for code in console_keys() {
+            let mut input = Input::default();
+            press(&mut input, code, COMMAND, (true, false), false, true);
+            assert!(input.codes_held().is_empty(), "Command {code}");
         }
     }
 
     #[test]
     fn a_key_let_go_with_command_held_is_let_go() {
-        // Z held as A while a game is played, Control pressed, Z let go: A
-        // is let go with it.
+        // A key held as A while a game is played, Control pressed, the key
+        // let go: A is let go with it.
+        let a = Pad::JUMP.keys().next().expect("a key presses A");
         let mut input = Input::default();
-        let command = Chord {
-            command: true,
-            shift: false,
-        };
-        press(
-            &mut input,
-            "KeyZ",
-            Chord::default(),
-            (true, false),
-            false,
-            true,
-        );
-        assert!(input.held(Key::ButtonA));
-        press(&mut input, "KeyZ", command, (false, false), false, true);
-        assert!(
-            !input.held(Key::ButtonA),
-            "Z let go under Control lets A go"
-        );
+        key(&mut input, a, true, false, true);
+        assert_eq!(input.codes_held(), [a]);
+        press(&mut input, a, COMMAND, (false, false), false, true);
+        assert!(input.codes_held().is_empty(), "{a} let go under Control");
     }
 }

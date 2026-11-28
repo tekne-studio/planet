@@ -1,7 +1,7 @@
 //! The controls lent: one plugin holds them at a time, the body stands
 //! while it does, and every way they come back without the holder asking.
 
-use client::{Client, Event, Host, Input, Key, Look, Pad, Plugin, Recipe, Turn};
+use client::{Chord, Client, Command, Event, Host, Input, Key, Look, Pad, Plugin, Recipe, Turn};
 use glam::{DQuat, DVec3};
 use protocol::server_message;
 use serde_json::{Value, json};
@@ -94,6 +94,13 @@ fn play(client: &mut Client, plugin: &str) {
     assert_eq!(holder(client), Some(Some(plugin.to_owned())));
 }
 
+/// Holds down or lets go the console's first key that presses `pad`, as a
+/// shell passes it while the controls are lent.
+fn key(input: &mut Input, pad: Pad, down: bool) {
+    let code = pad.keys().next().expect("a key presses it");
+    input.code(code, Chord::default(), down);
+}
+
 /// What the holder was last said pressed, in the events drained.
 fn pressed(client: &mut Client) -> Option<u8> {
     client
@@ -113,13 +120,13 @@ fn away_from_the_world_the_holder_keeps_them_and_is_pressed_nothing() {
     let mut client = client();
     play(&mut client, "one");
     let mut input = Input::default();
-    input.key(Key::Left, true);
+    key(&mut input, Pad::LEFT, true);
     run(&mut client, &mut input, 1);
     assert_eq!(pressed(&mut client), Some(Pad::LEFT.bits()));
     // The window left: every key let go, and the person away.
     input.release_all();
     client.away(true);
-    input.key(Key::Left, true);
+    key(&mut input, Pad::LEFT, true);
     run(&mut client, &mut input, 1);
     assert!(client.controls_lent());
     assert_eq!(pressed(&mut client), None, "nothing said pressed");
@@ -150,14 +157,16 @@ fn the_body_stands_while_they_are_lent_and_walks_once_back() {
     let mut input = Input::default();
     let stood = client.here();
     play(&mut client, "one");
+    // The body's walk held from before, and the game's up.
     input.key(Key::Forward, true);
+    key(&mut input, Pad::UP, true);
     run(&mut client, &mut input, 60);
     assert_eq!(client.here(), stood, "lent, the body takes no movement");
     let pressed = client.drain_events().into_iter().any(|event| {
         matches!(event, Event::Plugin(value)
             if value["type"] == "one.pressed" && value["pad"] == Pad::UP.bits())
     });
-    assert!(pressed, "the key the body walks by presses up instead");
+    assert!(pressed, "the game's key presses up");
     client.command_json(r#"{"type":"leave"}"#);
     run(&mut client, &mut input, 60);
     assert_ne!(client.here(), stood, "back, the body walks");
@@ -179,7 +188,7 @@ fn a_second_holder_takes_them_from_the_first() {
     play(&mut client, "one");
     play(&mut client, "two");
     let mut input = Input::default();
-    input.key(Key::Right, true);
+    key(&mut input, Pad::RIGHT, true);
     run(&mut client, &mut input, 1);
     let pressed: Vec<_> = client
         .drain_events()
@@ -206,4 +215,42 @@ fn press_and_leave_are_refused_alike_while_nobody_holds_them() {
             .any(|event| matches!(event, Event::Rejected { .. }));
         assert!(refused, "{command}");
     }
+}
+
+/// Serves what the client asked for from the committed assets.
+fn serve(client: &mut Client) {
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../assets");
+    for request in client.drain_asset_requests() {
+        let bytes = std::fs::read(root.join(&request.path)).map_err(|e| e.to_string());
+        client.asset_loaded(request.id, bytes);
+    }
+}
+
+#[test]
+fn the_bodys_keys_wait_while_they_are_lent() {
+    // The next avatar's key, heard while a game holds the controls, wears
+    // nothing: a key of the console's may be one of the body's on foot.
+    let mut client = client();
+    client.command(Command::SetAvatar {
+        path: "avatars/Skull.vrm".into(),
+    });
+    serve(&mut client);
+    play(&mut client, "one");
+    let mut input = Input::default();
+    let changed = |client: &mut Client| {
+        serve(client);
+        client
+            .drain_events()
+            .iter()
+            .any(|event| matches!(event, Event::AvatarChanged { .. }))
+    };
+    input.key(Key::NextAvatar, true);
+    run(&mut client, &mut input, 1);
+    assert!(!changed(&mut client), "lent, the body wears what it wore");
+    input.key(Key::NextAvatar, false);
+    client.command_json(r#"{"type":"leave"}"#);
+    run(&mut client, &mut input, 1);
+    input.key(Key::NextAvatar, true);
+    run(&mut client, &mut input, 1);
+    assert!(changed(&mut client), "back, it wears the next");
 }

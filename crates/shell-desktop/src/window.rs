@@ -3,7 +3,7 @@
 use std::sync::Arc;
 use std::time::Instant;
 
-use client::{Chord, Client, Event, Field, Input, Key};
+use client::{Chord, Client, Event, Field, Input, Key, Pad};
 
 use crate::assets;
 use render::{Gpu, Renderer, View, surface_configuration, wgpu};
@@ -387,8 +387,9 @@ impl ApplicationHandler for App {
                 // winit names its key codes the same: `KeyB`, `AltLeft`.
                 let name = format!("{code:?}");
                 if !down {
-                    // A key let go is let go whatever is held with it: Z
-                    // let go under Control would otherwise hold a game's A on.
+                    // A key let go is let go whatever is held with it: a
+                    // game's key let go under Control would otherwise hold
+                    // its button on.
                     self.input.hold(&name, false);
                     if let Some(key) = binding(code) {
                         self.input.key(key, false);
@@ -406,6 +407,15 @@ impl ApplicationHandler for App {
                             false => Key::Undo,
                         };
                         self.input.key(key, true);
+                    }
+                } else if self.client.controls_lent()
+                    && !chord.command
+                    && Pad::keyed(&name) != Pad::NONE
+                {
+                    // While the controls are lent a key of the console's is
+                    // the game's, whatever it is on foot.
+                    if down && !event.repeat {
+                        self.input.code(&name, chord, true);
                     }
                 } else if self.client.asks(&name, chord) {
                     if down && !event.repeat {
@@ -436,8 +446,8 @@ impl ApplicationHandler for App {
 }
 
 /// The core's key bindings. `shell-web` mirrors this table with DOM key
-/// codes. A plugin's keys are asked for by name and reach it by that name;
-/// a cartridge's own window plays by it too.
+/// codes. A plugin's keys are asked for by name and reach it by that name,
+/// and a game's are the console's (`client::Pad::keyed`).
 pub(crate) fn binding(code: KeyCode) -> Option<Key> {
     Some(match code {
         KeyCode::KeyW | KeyCode::ArrowUp => Key::Forward,
@@ -453,9 +463,6 @@ pub(crate) fn binding(code: KeyCode) -> Option<Key> {
         KeyCode::KeyP => Key::FirstPerson,
         KeyCode::KeyE => Key::Act,
         KeyCode::KeyQ => Key::Whistle,
-        KeyCode::Enter | KeyCode::NumpadEnter => Key::Start,
-        KeyCode::KeyZ => Key::ButtonA,
-        KeyCode::KeyX => Key::ButtonB,
         KeyCode::Escape => Key::Leave,
         _ => return None,
     })

@@ -1874,6 +1874,13 @@ mod tests {
         assert!(bare.models.iter().all(|model| model.picture.is_none()));
     }
 
+    /// Holds down or lets go the console's first key that presses `pad`, as
+    /// a shell passes it while the controls are lent.
+    pub(crate) fn key(input: &mut Input, pad: client::Pad, down: bool) {
+        let code = pad.keys().next().expect("a key presses it");
+        input.code(code, client::Chord::default(), down);
+    }
+
     #[test]
     fn a_cabinet_is_played_pressed_and_left() {
         let mut client = client();
@@ -1893,7 +1900,7 @@ mod tests {
         assert!(client.controls_lent());
         // The keys press the game's buttons, and a command holds them until
         // the next.
-        input.key(Key::Left, true);
+        key(&mut input, client::Pad::LEFT, true);
         update(&mut client, &mut input);
         let pressed = |client: &mut Client| {
             client
@@ -1905,7 +1912,7 @@ mod tests {
                 })
         };
         assert_eq!(pressed(&mut client), Some(client::Pad::LEFT));
-        input.key(Key::Left, false);
+        key(&mut input, client::Pad::LEFT, false);
         client.command_json(r#"{"type":"press","controls":["start"]}"#);
         update(&mut client, &mut input);
         assert_eq!(pressed(&mut client), Some(client::Pad::START));
@@ -1969,7 +1976,7 @@ mod tests {
         // controls still lent, pressing nothing.
         client.away(true);
         assert_eq!(client.drain_running(), [client::Running::Hold(picture)]);
-        input.key(Key::Left, true);
+        key(&mut input, client::Pad::LEFT, true);
         update(&mut client, &mut input);
         assert!(client.controls_lent());
         assert!(client.drain_running().is_empty(), "nothing pressed");
@@ -2013,7 +2020,7 @@ mod tests {
         };
         // Held short of the reset: the game is pressed Start, and the ring
         // over it fills.
-        input.key(Key::Start, true);
+        key(&mut input, client::Pad::START, true);
         for _ in 0..60 {
             update(&mut client, &mut input);
         }
@@ -2041,9 +2048,9 @@ mod tests {
         }
         assert!(client.drain_running().is_empty(), "nothing pressed");
         assert_eq!(ring(&mut client), None, "no ring while it is held still");
-        input.key(Key::Start, false);
+        key(&mut input, client::Pad::START, false);
         update(&mut client, &mut input);
-        input.key(Key::Start, true);
+        key(&mut input, client::Pad::START, true);
         update(&mut client, &mut input);
         assert_eq!(
             client.drain_running(),
@@ -2053,7 +2060,7 @@ mod tests {
             }]
         );
         // An agent holds it by the same controls, and resets it the same.
-        input.key(Key::Start, false);
+        key(&mut input, client::Pad::START, false);
         update(&mut client, &mut input);
         client.command_json(r#"{"type":"press","controls":["start"]}"#);
         for _ in 0..124 {

@@ -1,18 +1,19 @@
 // The four ways a touch screen's pad presses, by the stick or by the cross,
 // and how a thumb on the cross picks them.
+import { keyOf } from './keys';
 
 /** The four ways the stick presses, as the console knows them. */
 export type Way = 'up' | 'down' | 'left' | 'right';
 
 /**
  * The key a touch screen's cross presses for each way, by the name the web
- * gives it: the arrows, which press the four ways a keyboard's stick does.
+ * gives it: a key of the console's for that way.
  */
 export const WAY_KEYS = {
-	up: 'ArrowUp',
-	down: 'ArrowDown',
-	left: 'ArrowLeft',
-	right: 'ArrowRight'
+	up: keyOf('up'),
+	down: keyOf('down'),
+	left: keyOf('left'),
+	right: keyOf('right')
 } as const satisfies Record<Way, string>;
 
 /** What presses the four ways on a touch screen's pad: the stick or the cross, as the person chose. */

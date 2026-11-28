@@ -1,19 +1,29 @@
 import { t } from "$lib/i18n";
+import { keyOf, type Button } from "./keys";
 
 /** What a holder of the controls is pressed by, besides leaving. */
 export const CONTROLS = ["stick", "jump", "sprint", "start"] as const;
 
 export type Control = (typeof CONTROLS)[number];
 
+/** The console's buttons each control presses: the stick its four ways, in the order W A S D reads them. */
+export const PRESSES = {
+  stick: ["up", "left", "down", "right"],
+  jump: ["a"],
+  sprint: ["b"],
+  start: ["start"],
+} as const satisfies Record<Control, readonly Button[]>;
+
 /**
  * The key a touch screen's pad presses for each control but the stick, by
- * the name the web gives it: a game's own A and B, which press nothing on
- * foot, and start. The stick is the web shell's, read from the fingers.
+ * the name the web gives it: a key of the console's for its button, the
+ * game's while the controls are lent. The stick is the web shell's, read
+ * from the fingers.
  */
 export const PAD_KEYS = {
-  jump: "KeyZ",
-  sprint: "KeyX",
-  start: "Enter",
+  jump: keyOf(PRESSES.jump[0]),
+  sprint: keyOf(PRESSES.sprint[0]),
+  start: keyOf(PRESSES.start[0]),
 } as const satisfies Record<Exclude<Control, "stick">, string>;
 
 /** The key that takes the controls back from their holder. */

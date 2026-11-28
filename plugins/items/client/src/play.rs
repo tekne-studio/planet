@@ -249,11 +249,11 @@ fn facing(screen: DAffine3, eye: &Eye) -> Option<Look> {
 
 #[cfg(test)]
 mod tests {
-    use client::{Client, Input, Key, Pad, Running};
+    use client::{Client, Input, Pad, Running};
     use topology::SurfacePoint;
 
     use super::*;
-    use crate::tests::{client, games, placed, shown, update};
+    use crate::tests::{client, games, key, placed, shown, update};
 
     /// A screen half a metre wide and 0.375 tall, facing +y: its across
     /// runs toward -x, as the right of one looking at it from +y.
@@ -416,7 +416,7 @@ mod tests {
         client.command_json(r#"{"type":"act"}"#);
         update(&mut client, &mut input);
         shown(&mut client).expect("the game opens");
-        input.key(Key::Right, true);
+        key(&mut input, Pad::RIGHT, true);
         let mut fed = Vec::new();
         for _ in 0..60 {
             update(&mut client, &mut input);
@@ -490,7 +490,7 @@ mod tests {
         // A stick and three buttons a station, over the body bare of them.
         assert_eq!(rest.len(), idle.len() + 4 * stations);
         // Held left, player 1's stick leans, and nothing else moves.
-        input.key(client::Key::Left, true);
+        key(&mut input, Pad::LEFT, true);
         update(&mut client, &mut input);
         update(&mut client, &mut input);
         let held = client.update(1.0 / 60.0, &mut input).models;

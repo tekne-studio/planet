@@ -1,5 +1,9 @@
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
 import { Fingers } from './fingers';
+import { keyOf } from './keys';
+
+/** The keys the pad's A, B and start press: the console's. */
+const [A, B, START] = (['a', 'b', 'start'] as const).map(keyOf);
 
 // What lies under a finger, as `document.elementFromPoint` finds it: the
 // key of a button that rolls, by where the finger is.
@@ -48,45 +52,45 @@ function cancel(finger: number) {
 describe('fingers on buttons that stand in for keys', () => {
 	test('two fingers hold two keys at once, each until it lifts', () => {
 		const { fingers, pressed } = pad();
-		land(fingers.hold('KeyZ', true), 1);
-		land(fingers.hold('KeyX', true), 2);
-		expect(fingers.holds('KeyZ') && fingers.holds('KeyX')).toBe(true);
+		land(fingers.hold(A, true), 1);
+		land(fingers.hold(B, true), 2);
+		expect(fingers.holds(A) && fingers.holds(B)).toBe(true);
 		lift(1);
-		expect(pressed).toEqual(['KeyZ down', 'KeyX down', 'KeyZ up']);
-		expect(fingers.holds('KeyX')).toBe(true);
+		expect(pressed).toEqual([`${A} down`, `${B} down`, `${A} up`]);
+		expect(fingers.holds(B)).toBe(true);
 	});
 
 	test('a key two fingers hold goes up with the last', () => {
 		const { fingers, pressed } = pad();
-		const a = fingers.hold('KeyZ', true);
+		const a = fingers.hold(A, true);
 		land(a, 1);
 		land(a, 2);
 		lift(1);
-		expect(pressed).toEqual(['KeyZ down']);
+		expect(pressed).toEqual([`${A} down`]);
 		lift(2);
-		expect(pressed).toEqual(['KeyZ down', 'KeyZ up']);
+		expect(pressed).toEqual([`${A} down`, `${A} up`]);
 	});
 
 	test('a thumb rolls from B to A: A goes down before B goes up', () => {
 		const { fingers, pressed } = pad();
-		const b = fingers.hold('KeyX', true);
+		const b = fingers.hold(B, true);
 		land(b, 1);
-		under['300,700'] = 'KeyZ';
+		under['300,700'] = A;
 		slide(b, 1, 300, 700);
-		expect(pressed).toEqual(['KeyX down', 'KeyZ down', 'KeyX up']);
+		expect(pressed).toEqual([`${B} down`, `${A} down`, `${B} up`]);
 		// Off every button it keeps what it held.
 		slide(b, 1, 10, 10);
 		lift(1);
-		expect(pressed).toEqual(['KeyX down', 'KeyZ down', 'KeyX up', 'KeyZ up']);
+		expect(pressed).toEqual([`${B} down`, `${A} down`, `${B} up`, `${A} up`]);
 	});
 
 	test('a button that does not roll keeps its finger wherever it slides', () => {
 		const { fingers, pressed } = pad();
-		const start = fingers.hold('Enter');
+		const start = fingers.hold(START);
 		land(start, 1);
-		under['300,700'] = 'KeyZ';
+		under['300,700'] = A;
 		slide(start, 1, 300, 700);
-		expect(pressed).toEqual(['Enter down']);
+		expect(pressed).toEqual([`${START} down`]);
 	});
 
 	test('what is held when the buttons leave is let go, and no lift comes after', () => {
