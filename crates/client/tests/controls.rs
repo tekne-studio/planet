@@ -1,13 +1,16 @@
 //! The controls lent: one plugin holds them at a time, the body stands
 //! while it does, and every way they come back without the holder asking.
 
-use client::{Chord, Client, Command, Event, Host, Input, Key, Look, Pad, Plugin, Recipe, Turn};
+use client::{
+    Chord, Client, Command, Event, Host, Input, Key, KeyAsk, Look, Pad, Plugin, Recipe, Turn, keys,
+};
 use glam::{DQuat, DVec3};
 use protocol::server_message;
 use serde_json::{Value, json};
 
 /// A plugin that takes the controls when told to, and says each turn what
-/// they press while it holds them.
+/// they press while it holds them. On foot it asks for B, a key of the
+/// console's, and says when it hears it.
 struct Player(&'static str);
 
 impl Plugin for Player {
@@ -36,6 +39,14 @@ impl Plugin for Player {
         if let Some(pad) = turn.controls {
             host.emit("pressed", &json!({ "pad": pad.bits() }));
         }
+    }
+
+    fn keys(&self) -> Vec<KeyAsk> {
+        vec![KeyAsk::pressed("b", "KeyB")]
+    }
+
+    fn key(&mut self, name: &str, host: &mut Host<'_>) {
+        host.emit("heard", &json!({ "key": name }));
     }
 }
 
@@ -98,7 +109,7 @@ fn play(client: &mut Client, plugin: &str) {
 /// shell passes it while the controls are lent.
 fn key(input: &mut Input, pad: Pad, down: bool) {
     let code = pad.keys().next().expect("a key presses it");
-    input.code(code, Chord::default(), down);
+    input.play(code, down);
 }
 
 /// What the holder was last said pressed, in the events drained.
@@ -170,6 +181,57 @@ fn the_body_stands_while_they_are_lent_and_walks_once_back() {
     client.command_json(r#"{"type":"leave"}"#);
     run(&mut client, &mut input, 60);
     assert_ne!(client.here(), stood, "back, the body walks");
+}
+
+#[test]
+fn a_key_of_the_games_is_its_though_they_come_back_before_the_turn() {
+    let mut client = client();
+    play(&mut client, "one");
+    // B goes down while lent, as a shell hands it, and an agent leaves
+    // before the next update: the plugins that asked for B hear nothing.
+    let mut input = Input::default();
+    let (asked, lent) = (
+        client.asks("KeyB", Chord::default()),
+        client.controls_lent(),
+    );
+    keys::press(
+        &mut input,
+        "KeyB",
+        Chord::default(),
+        (true, false),
+        asked,
+        lent,
+    );
+    client.command_json(r#"{"type":"leave"}"#);
+    run(&mut client, &mut input, 1);
+    let heard = client.drain_events().into_iter().any(|event| {
+        matches!(event, Event::Plugin(value) if value["type"].as_str().is_some_and(|kind| kind.ends_with(".heard")))
+    });
+    assert!(!heard, "B was the game's");
+    // On foot, B is theirs again.
+    keys::press(
+        &mut input,
+        "KeyB",
+        Chord::default(),
+        (false, false),
+        false,
+        false,
+    );
+    let asked = client.asks("KeyB", Chord::default());
+    keys::press(
+        &mut input,
+        "KeyB",
+        Chord::default(),
+        (true, false),
+        asked,
+        false,
+    );
+    run(&mut client, &mut input, 1);
+    let heard = client
+        .drain_events()
+        .into_iter()
+        .any(|event| matches!(event, Event::Plugin(value) if value["type"] == "one.heard"));
+    assert!(heard, "on foot, B is the plugin's");
 }
 
 #[test]

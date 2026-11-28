@@ -66,7 +66,7 @@ pub fn press(
         // whatever it is on foot, the body's or a plugin's. With Command it
         // is not, so the browser's chords stay the browser's.
         if down && !repeat {
-            input.code(code, chord, true);
+            input.play(code, true);
         }
         true
     } else if asked {

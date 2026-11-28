@@ -1878,7 +1878,7 @@ mod tests {
     /// a shell passes it while the controls are lent.
     pub(crate) fn key(input: &mut Input, pad: client::Pad, down: bool) {
         let code = pad.keys().next().expect("a key presses it");
-        input.code(code, client::Chord::default(), down);
+        input.play(code, down);
     }
 
     #[test]

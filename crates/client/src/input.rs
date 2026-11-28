@@ -147,9 +147,11 @@ pub struct Input {
     /// The keys of a keyboard that are down, as the web names them: what a
     /// plugin may have asked to read held.
     codes_held: Vec<String>,
-    /// Those that went down since the last update, each with what was held
-    /// with it.
+    /// Those a plugin asked for that went down since the last update, each
+    /// with what was held with it.
     codes_pressed: Vec<(String, Chord)>,
+    /// Those that went down for a game since the last update.
+    played: Vec<String>,
     /// Whether the shell let everything go since the last update.
     interrupted: bool,
     /// Whether the pointer's secondary button was tapped since the last
@@ -190,16 +192,27 @@ impl Input {
         held_slot(key).is_some_and(|slot| self.held[slot])
     }
 
-    /// Records a transition of a key of a keyboard by the name the web gives
-    /// it, with what is held with it: what a plugin hears, or a game while
-    /// the controls are lent. A shell passes the keys [`crate::Client::asks`]
-    /// for, and while the controls are lent the keys a game plays by
-    /// ([`crate::Pad::keyed`]), as they go down, leaving out the repeats of
-    /// a key held, and every key as it comes up.
+    /// Records a transition of a key of a keyboard a plugin asked for, by
+    /// the name the web gives it, with what is held with it. A shell passes
+    /// the keys [`crate::Client::asks`] for as they go down, leaving out the
+    /// repeats of a key held, and every key as it comes up.
     pub fn code(&mut self, code: &str, chord: Chord, down: bool) {
         self.hold(code, down);
         if down {
             self.codes_pressed.push((code.to_owned(), chord));
+        }
+    }
+
+    /// Records a transition of a key of a keyboard a game plays by
+    /// ([`crate::Pad::keyed`]), by the name the web gives it. A shell passes
+    /// the keys of the console's while the controls are lent, as they go
+    /// down, leaving out the repeats of a key held, and every key as it
+    /// comes up. A key is the game's from the moment it goes down: the
+    /// controls taken back before the next update, it reaches no plugin.
+    pub fn play(&mut self, code: &str, down: bool) {
+        self.hold(code, down);
+        if down {
+            self.played.push(code.to_owned());
         }
     }
 
@@ -292,6 +305,7 @@ impl Input {
         let taken = Taken {
             pressed: core::mem::take(&mut self.pressed),
             codes: core::mem::take(&mut self.codes_pressed),
+            played: core::mem::take(&mut self.played),
             look: self.look,
             zoom: self.zoom,
             interrupted: self.interrupted,
@@ -308,8 +322,11 @@ impl Input {
 /// The one shot input of a frame.
 pub(crate) struct Taken {
     pub pressed: Vec<Key>,
-    /// Keys of a keyboard that went down, each with what was held with it.
+    /// Keys of a keyboard a plugin asked for that went down, each with what
+    /// was held with it.
     pub codes: Vec<(String, Chord)>,
+    /// Keys of a keyboard that went down for a game.
+    pub played: Vec<String>,
     pub look: [f32; 2],
     pub zoom: f32,
     /// Whether the shell let everything go.

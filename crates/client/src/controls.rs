@@ -15,7 +15,7 @@ use core::ops::BitOr;
 use glam::{DQuat, DVec3};
 
 use crate::PartId;
-use crate::input::{Chord, Input};
+use crate::input::Input;
 
 /// How long the eye takes to ease to a holder's look, and back, seconds.
 pub const EASE_S: f64 = 0.35;
@@ -126,10 +126,10 @@ impl Pad {
 
     /// What the keys that went down since the last turn press: a key
     /// pressed and let go within one frame is pressed all the same.
-    pub(crate) fn tapped(codes: &[(String, Chord)]) -> Pad {
+    pub(crate) fn tapped(codes: &[String]) -> Pad {
         codes
             .iter()
-            .map(|(code, _)| Pad::keyed(code))
+            .map(|code| Pad::keyed(code))
             .fold(Pad::NONE, BitOr::bitor)
     }
 
@@ -367,7 +367,7 @@ mod tests {
     /// A key of a keyboard going down, as a shell passes it while the
     /// controls are lent.
     fn down(input: &mut Input, code: &str) {
-        input.code(code, Chord::default(), true);
+        input.play(code, true);
     }
 
     #[test]
@@ -433,11 +433,11 @@ mod tests {
         let mut input = Input::default();
         down(&mut input, start);
         down(&mut input, left);
-        input.code(start, Chord::default(), false);
-        input.code(left, Chord::default(), false);
+        input.play(start, false);
+        input.play(left, false);
         let taken = input.take_frame();
         assert_eq!(Pad::of(&input), Pad::NONE);
-        assert_eq!(Pad::tapped(&taken.codes), Pad::START | Pad::LEFT);
+        assert_eq!(Pad::tapped(&taken.played), Pad::START | Pad::LEFT);
     }
 
     #[test]
@@ -620,7 +620,7 @@ mod tests {
 
     #[test]
     fn each_key_of_the_console_presses_its_button_and_no_other_key_does() {
-        let codes = |input: &mut Input| input.take_frame().codes;
+        let codes = |input: &mut Input| input.take_frame().played;
         for &(code, bits) in arcade::KEYS.iter() {
             let button = Pad::from_bits(bits as u8);
             assert_ne!(button, Pad::NONE, "{code}");

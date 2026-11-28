@@ -2273,7 +2273,7 @@ impl Client {
         self.entropy = self.entropy.wrapping_add(dt.to_bits()).rotate_left(7);
         let struck = [Key::Forward, Key::Back].map(|key| taken.pressed.contains(&key));
         let lent = self.controls_lent();
-        let tapped = Pad::tapped(&taken.codes);
+        let tapped = Pad::tapped(&taken.played);
         for key in taken.pressed {
             // While the controls are lent the keys are theirs: the key that
             // acts reaches the holder's offers, and one key leaves.
@@ -2309,12 +2309,11 @@ impl Client {
                 _ => {}
             }
         }
-        // A plugin hears the keys it asked for by name, on foot: while the
-        // controls are lent the keys that went down are the game's.
-        if !lent {
-            let (plugins, lent) = self.lend();
-            plugins.keys(&taken.codes, lent);
-        }
+        // A plugin hears the keys it asked for by name, each a plugin's as it
+        // went down: a game's went to the game, though the controls came
+        // back since.
+        let (plugins, lent) = self.lend();
+        plugins.keys(&taken.codes, lent);
 
         // The clock takes every second, a stalled tab's too, so it keeps
         // pace with the server's. Long frames must not tunnel the avatar
