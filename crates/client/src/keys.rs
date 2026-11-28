@@ -1,11 +1,13 @@
-//! The core's keys on the web: which key a code is, and where it goes.
-//! Plain logic, so its tests run natively.
+//! A keyboard's keys, as every shell with one hears them: which of the
+//! core's keys each is, and where it goes as it goes down or up. A key is
+//! named as the web names it (`KeyboardEvent.code`), and winit names its
+//! codes the same.
 
-use client::{Chord, Input, Key, Pad};
+use crate::{Chord, Input, Key, Pad};
 
-/// The core's key bindings. Mirrors `shell-desktop`, with DOM
-/// `KeyboardEvent.code` names. A plugin's keys are asked for by name
-/// ([`client::Client::asks`]) and reach it by the same names.
+/// The core's keys on a keyboard. A plugin's keys are asked for by name
+/// ([`crate::Client::asks`]) and reach it by the same names; a game's are
+/// the console's ([`Pad::keyed`]).
 pub fn binding(code: &str) -> Option<Key> {
     Some(match code {
         "KeyW" | "ArrowUp" => Key::Forward,
@@ -29,7 +31,7 @@ pub fn binding(code: &str) -> Option<Key> {
 /// A key going down or up into `input`, by the name the web gives it, with
 /// what is held with it, `(down, repeat)`: `asked` whether a plugin asked
 /// for it, `lent` whether the controls are. Says whether the world took it,
-/// so the page leaves it be.
+/// so a page leaves it be.
 pub fn press(
     input: &mut Input,
     code: &str,
@@ -90,17 +92,17 @@ pub fn press(
 
 /// Where a bound key goes.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
-pub struct Reach {
+struct Reach {
     /// Whether the engine's input hears it.
-    pub input: bool,
+    input: bool,
     /// Whether the world takes it from the page.
-    pub taken: bool,
+    taken: bool,
 }
 
 /// Where `key` going down or up goes, the controls `lent` or not. Escape
-/// is the page's on foot, the panels'; lent, it leaves. A key let go is
+/// is a page's on foot, its panels'; lent, it leaves. A key let go is
 /// heard whoever holds them.
-pub fn reach(key: Key, down: bool, lent: bool) -> Reach {
+fn reach(key: Key, down: bool, lent: bool) -> Reach {
     let pages = key == Key::Leave && !lent;
     Reach {
         input: !(pages && down),

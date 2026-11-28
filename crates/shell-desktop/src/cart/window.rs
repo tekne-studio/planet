@@ -11,7 +11,7 @@ use std::time::{Duration, Instant};
 
 use arcade::{HEIGHT, TICKS, WIDTH};
 use arcade_host::Emulator;
-use client::{Key, Pad};
+use client::{Key, Pad, keys};
 use softbuffer::{Context, Surface};
 use winit::application::ApplicationHandler;
 use winit::dpi::LogicalSize;
@@ -196,7 +196,7 @@ impl ApplicationHandler for App {
                 // winit names its key codes as the web does: `KeyB`, `Enter`.
                 let code = format!("{key:?}");
                 let pad = Pad::keyed(&code);
-                if crate::window::binding(key) == Some(Key::Leave) {
+                if keys::binding(&code) == Some(Key::Leave) {
                     event_loop.exit();
                 } else if !down {
                     self.held.retain(|held| *held != code);

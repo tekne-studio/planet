@@ -1,7 +1,8 @@
 //! Input as the controller sees it: intent, not key codes.
 //!
-//! Platform shells translate their own key and pointer events into [`Key`]s
-//! and deltas. Bindings live in the shells; meaning lives here.
+//! A shell with a keyboard routes its keys by [`crate::keys`], by the names
+//! the web gives them; one without translates its own events into [`Key`]s
+//! and deltas. Meaning lives here.
 //!
 //! A plugin's keys are its own: it asks for each by name, as a [`KeyAsk`],
 //! and a shell hands over the keys of its keyboard that a plugin asked for,

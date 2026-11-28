@@ -3,10 +3,9 @@ use std::rc::Rc;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 
-use client::{Chord, Client, Form, Input, Key, Outbound};
+use client::{Chord, Client, Form, Input, Key, Outbound, keys};
 use render::{Gpu, Renderer, View, surface_configuration, wgpu};
 
-use crate::keys;
 use crate::start::{Backend, Power, Start, Step};
 use crate::{audio, carts, moving, touch};
 use wasm_bindgen::prelude::*;

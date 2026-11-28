@@ -24,6 +24,7 @@ mod hand;
 mod history;
 mod hover;
 mod input;
+pub mod keys;
 mod life;
 mod live;
 mod marker;

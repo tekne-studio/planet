@@ -18,7 +18,6 @@ mod games;
 #[cfg_attr(not(target_arch = "wasm32"), allow(dead_code))]
 mod heard;
 #[cfg_attr(not(target_arch = "wasm32"), allow(dead_code))]
-mod keys;
 #[cfg(target_arch = "wasm32")]
 mod moving;
 #[cfg_attr(not(target_arch = "wasm32"), allow(dead_code))]

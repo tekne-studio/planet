@@ -3,7 +3,7 @@
 use std::sync::Arc;
 use std::time::Instant;
 
-use client::{Chord, Client, Event, Field, Input, Key, Pad};
+use client::{Chord, Client, Event, Field, Input, Key, keys};
 
 use crate::assets;
 use render::{Gpu, Renderer, View, surface_configuration, wgpu};
@@ -378,55 +378,28 @@ impl ApplicationHandler for App {
                     return;
                 };
                 let down = event.state == ElementState::Pressed;
+                if code == KeyCode::Escape && down && stage.looking {
+                    // A captured pointer goes back first.
+                    stage.set_looking(false);
+                    return;
+                }
                 // Command on a Mac, Control elsewhere.
                 let chord = Chord {
                     command: self.modifiers.super_key() || self.modifiers.control_key(),
                     shift: self.modifiers.shift_key(),
                 };
-                // A plugin asks for a key by the name the web gives it, and
-                // winit names its key codes the same: `KeyB`, `AltLeft`.
+                // winit names its key codes as the web does: `KeyB`, `AltLeft`.
                 let name = format!("{code:?}");
-                if !down {
-                    // A key let go is let go whatever is held with it: a
-                    // game's key let go under Control would otherwise hold
-                    // its button on.
-                    self.input.hold(&name, false);
-                    if let Some(key) = binding(code) {
-                        self.input.key(key, false);
-                    }
-                }
-                if code == KeyCode::Escape && down && stage.looking {
-                    // A captured pointer goes back first.
-                    stage.set_looking(false);
-                } else if chord.command && matches!(code, KeyCode::KeyZ | KeyCode::KeyY) {
-                    // The core's chords: take back, and with Shift or Y put
-                    // back. No plugin asks for them.
-                    if down && !event.repeat {
-                        let key = match code == KeyCode::KeyY || chord.shift {
-                            true => Key::Redo,
-                            false => Key::Undo,
-                        };
-                        self.input.key(key, true);
-                    }
-                } else if self.client.controls_lent()
-                    && !chord.command
-                    && Pad::keyed(&name) != Pad::NONE
-                {
-                    // While the controls are lent a key of the console's is
-                    // the game's, whatever it is on foot.
-                    if down && !event.repeat {
-                        self.input.code(&name, chord, true);
-                    }
-                } else if self.client.asks(&name, chord) {
-                    if down && !event.repeat {
-                        self.input.code(&name, chord, true);
-                    }
-                } else if let Some(key) = binding(code) {
-                    // One shot keys must not fire again while held.
-                    if !(down && event.repeat) {
-                        self.input.key(key, down);
-                    }
-                }
+                let asked = self.client.asks(&name, chord);
+                let lent = self.client.controls_lent();
+                keys::press(
+                    &mut self.input,
+                    &name,
+                    chord,
+                    (down, event.repeat),
+                    asked,
+                    lent,
+                );
             }
             WindowEvent::RedrawRequested => {
                 stage.draw(&mut self.client, &mut self.input);
@@ -443,27 +416,4 @@ impl ApplicationHandler for App {
             self.input.look[1] += delta.1 as f32;
         }
     }
-}
-
-/// The core's key bindings. `shell-web` mirrors this table with DOM key
-/// codes. A plugin's keys are asked for by name and reach it by that name,
-/// and a game's are the console's (`client::Pad::keyed`).
-pub(crate) fn binding(code: KeyCode) -> Option<Key> {
-    Some(match code {
-        KeyCode::KeyW | KeyCode::ArrowUp => Key::Forward,
-        KeyCode::KeyS | KeyCode::ArrowDown => Key::Back,
-        KeyCode::KeyA | KeyCode::ArrowLeft => Key::Left,
-        KeyCode::KeyD | KeyCode::ArrowRight => Key::Right,
-        KeyCode::Space => Key::Up,
-        KeyCode::KeyC | KeyCode::ControlLeft => Key::Down,
-        KeyCode::ShiftLeft | KeyCode::ShiftRight => Key::Sprint,
-        KeyCode::KeyF => Key::ToggleMode,
-        KeyCode::KeyR => Key::NewSeed,
-        KeyCode::KeyV => Key::NextAvatar,
-        KeyCode::KeyP => Key::FirstPerson,
-        KeyCode::KeyE => Key::Act,
-        KeyCode::KeyQ => Key::Whistle,
-        KeyCode::Escape => Key::Leave,
-        _ => return None,
-    })
 }
