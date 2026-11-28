@@ -953,7 +953,8 @@ impl Listener {
         handler: impl FnMut(web_sys::Event) + 'static,
     ) -> Listener {
         let closure = Closure::new(handler);
-        // Not passive: the wheel handler must be able to stop the page scroll.
+        // Not passive: the wheel's and the touch's handlers must be able to
+        // stop what the page would do with them.
         let options = web_sys::AddEventListenerOptions::new();
         options.set_passive(false);
         target
@@ -1160,6 +1161,17 @@ fn listen(canvas: &HtmlCanvasElement, state: &Rc<RefCell<State>>) -> Vec<Listene
     let menu = move |event: web_sys::Event| {
         event.prevent_default();
     };
+    // A finger on the canvas is the world's alone. Only a touch cancelled
+    // as it starts is: `touch-action` stops no long press, and a pointer
+    // cancelled cancels only the mouse's events, so a thumb held on the
+    // stick would still bring the phone's magnifier, selection or callout.
+    // The pointer events still come; the click a touch makes does not,
+    // and a press focuses the canvas itself.
+    let keep = move |event: web_sys::Event| {
+        if event.cancelable() {
+            event.prevent_default();
+        }
+    };
     let wheel = {
         let state = state.clone();
         move |event: web_sys::Event| {
@@ -1229,6 +1241,7 @@ fn listen(canvas: &HtmlCanvasElement, state: &Rc<RefCell<State>>) -> Vec<Listene
         Listener::add(target, "pointercancel", up()),
         Listener::add(target, "pointermove", motion),
         Listener::add(target, "contextmenu", menu),
+        Listener::add(target, "touchstart", keep),
         Listener::add(target, "wheel", wheel),
         Listener::add(target, "blur", blur(false)),
     ]
