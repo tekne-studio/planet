@@ -4,6 +4,8 @@
 //!
 //! The keys are a cabinet's, the console's own (`client::Pad::keyed`);
 //! the key that leaves a game, by the core's bindings, closes the window.
+//! With Command or Control held a key is not the game's, as in the world:
+//! the system's chords stay the system's.
 
 use std::num::NonZeroU32;
 use std::rc::Rc;
@@ -12,12 +14,14 @@ use std::time::{Duration, Instant};
 use arcade::{HEIGHT, TICKS, WIDTH};
 use arcade_host::Emulator;
 use client::{Key, Pad, keys};
+
+use crate::window::held;
 use softbuffer::{Context, Surface};
 use winit::application::ApplicationHandler;
 use winit::dpi::LogicalSize;
 use winit::event::{ElementState, KeyEvent, WindowEvent};
 use winit::event_loop::{ActiveEventLoop, ControlFlow, EventLoop};
-use winit::keyboard::PhysicalKey;
+use winit::keyboard::{ModifiersState, PhysicalKey};
 use winit::window::{Window, WindowId};
 
 const BORDER: u32 = 0x0010_1014;
@@ -46,8 +50,7 @@ pub fn run(
         title,
         scale,
         stage: None,
-        held: Vec::new(),
-        tapped: Pad::NONE,
+        keys: Keys::default(),
         next: Instant::now(),
         rgba,
         failure: None,
@@ -63,11 +66,7 @@ struct App {
     title: String,
     scale: u32,
     stage: Option<Stage>,
-    /// The keys held, by the names the web gives them.
-    held: Vec<String>,
-    /// What the keys that went down since the last update press: a tap
-    /// between two updates still reaches the game.
-    tapped: Pad,
+    keys: Keys,
     /// When the next frame is due.
     next: Instant,
     rgba: Vec<u8>,
@@ -85,19 +84,15 @@ impl App {
     fn frame(&mut self) -> Result<(), String> {
         let now = Instant::now();
         self.next = now + Duration::from_secs(1) / TICKS;
-        let held = self
-            .held
-            .iter()
-            .fold(Pad::NONE, |pad, code| pad | Pad::keyed(code));
         let emulator = &mut self.emulator;
         let broken = |e: arcade_host::Broken| e.to_string();
         emulator
-            .press(CART, (held | self.tapped).buttons())
+            .press(CART, self.keys.pad().buttons())
             .map_err(broken)?;
         let ms = now.duration_since(self.began).as_secs_f64() * 1000.0;
         if emulator.tick(ms).map_err(broken)?.contains(&CART) {
             // An update ran: a tap reached it.
-            self.tapped = Pad::NONE;
+            self.keys.tapped = Pad::NONE;
             if let Some(rgba) = emulator.rgba(CART).map_err(broken)? {
                 self.rgba = rgba;
             }
@@ -116,6 +111,41 @@ impl App {
         let mut buffer = stage.surface.buffer_mut().map_err(|e| e.to_string())?;
         draw(&mut buffer, stage.size, &self.rgba);
         buffer.present().map_err(|e| e.to_string())
+    }
+}
+
+/// The keyboard as the cartridge's buttons.
+#[derive(Default)]
+struct Keys {
+    /// The keys held, by the names the web gives them.
+    held: Vec<String>,
+    /// What the keys that went down since the last update press: a tap
+    /// between two updates still reaches the game.
+    tapped: Pad,
+    /// What winit says is held of the modifiers.
+    modifiers: ModifiersState,
+}
+
+impl Keys {
+    /// `code` going down or up. A key let go is let go whatever is held
+    /// with it, so one let go under Control holds no button on.
+    fn key(&mut self, code: String, down: bool) {
+        let pad = Pad::keyed(&code);
+        if !down {
+            self.held.retain(|held| *held != code);
+        } else if pad != Pad::NONE && !held(self.modifiers).chord().command {
+            if !self.held.contains(&code) {
+                self.held.push(code);
+            }
+            self.tapped = self.tapped | pad;
+        }
+    }
+
+    /// What the keys press: those held, and those tapped since the last
+    /// update.
+    fn pad(&self) -> Pad {
+        let held = self.held.iter().map(|code| Pad::keyed(code));
+        held.fold(self.tapped, |pad, held| pad | held)
     }
 }
 
@@ -178,10 +208,8 @@ impl ApplicationHandler for App {
     fn window_event(&mut self, event_loop: &ActiveEventLoop, _: WindowId, event: WindowEvent) {
         match event {
             WindowEvent::CloseRequested => event_loop.exit(),
-            WindowEvent::Focused(false) => {
-                self.held.clear();
-                self.tapped = Pad::NONE;
-            }
+            WindowEvent::Focused(false) => self.keys = Keys::default(),
+            WindowEvent::ModifiersChanged(modifiers) => self.keys.modifiers = modifiers.state(),
             WindowEvent::KeyboardInput {
                 event:
                     KeyEvent {
@@ -192,19 +220,12 @@ impl ApplicationHandler for App {
                     },
                 ..
             } => {
-                let down = state == ElementState::Pressed;
                 // winit names its key codes as the web does: `KeyB`, `Enter`.
                 let code = format!("{key:?}");
-                let pad = Pad::keyed(&code);
                 if keys::binding(&code) == Some(Key::Leave) {
                     event_loop.exit();
-                } else if !down {
-                    self.held.retain(|held| *held != code);
-                } else if pad != Pad::NONE {
-                    if !self.held.contains(&code) {
-                        self.held.push(code);
-                    }
-                    self.tapped = self.tapped | pad;
+                } else {
+                    self.keys.key(code, state == ElementState::Pressed);
                 }
             }
             WindowEvent::RedrawRequested => {
@@ -224,5 +245,31 @@ impl ApplicationHandler for App {
             }
         }
         event_loop.set_control_flow(ControlFlow::WaitUntil(self.next));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_key_with_command_or_control_held_is_not_the_games() {
+        let start = Pad::START.keys().next().expect("a key starts");
+        for modifiers in [ModifiersState::SUPER, ModifiersState::CONTROL] {
+            let mut keys = Keys {
+                modifiers,
+                ..Keys::default()
+            };
+            keys.key(start.to_owned(), true);
+            assert_eq!(keys.pad(), Pad::NONE, "{modifiers:?}");
+        }
+        let mut keys = Keys::default();
+        keys.key(start.to_owned(), true);
+        assert_eq!(keys.pad(), Pad::START);
+        // Let go under Control, it holds no button on.
+        keys.modifiers = ModifiersState::CONTROL;
+        keys.key(start.to_owned(), false);
+        keys.tapped = Pad::NONE;
+        assert_eq!(keys.pad(), Pad::NONE);
     }
 }

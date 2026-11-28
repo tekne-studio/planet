@@ -417,7 +417,7 @@ impl ApplicationHandler for App {
 }
 
 /// What winit says is held of the modifiers.
-fn held(modifiers: ModifiersState) -> keys::Held {
+pub(crate) fn held(modifiers: ModifiersState) -> keys::Held {
     keys::Held {
         shift: modifiers.shift_key(),
         control: modifiers.control_key(),
