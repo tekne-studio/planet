@@ -59,6 +59,7 @@ export const pt: Messages = {
 	'engine.controls.cross': 'direcional',
 	'engine.controls.toCross': 'Usar o direcional',
 	'engine.controls.toStick': 'Usar o analógico',
+	'engine.controls.across': 'esquerda / direita',
 	'engine.controls.jump': 'pular',
 	'engine.controls.sprint': 'correr',
 	'engine.controls.start': 'iniciar',

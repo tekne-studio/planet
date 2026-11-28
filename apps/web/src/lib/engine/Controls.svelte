@@ -1,17 +1,19 @@
 <script lang="ts">
 	import { t } from '$lib/i18n';
-	import { CONTROLS, PRESSES, held, said } from './controls';
+	import { PRESSES, held, said, type Control } from './controls';
 	import { keysNamed } from './keys';
 
 	// The keys while the controls are lent: a row at the top of the world,
-	// clear of the prompt's card and the bars below, each control's keys,
-	// the first hand's of the console's (`keysNamed`), and what they press,
-	// in the holder's words (`said`), with what holding them does when the
-	// holder gives it something (`held`). Leaving is always the last. A game
-	// that stopped under the person's keys says so in their place: the keys
-	// press nothing until they leave, Esc on a keyboard, the pad's own on a
-	// touch screen.
+	// clear of the prompt's card and the bars below, each control the
+	// holder reads, its keys, the first hand's of the console's
+	// (`keysNamed`), and what it presses, in the holder's words (`said`),
+	// with what holding it does when the holder gives it something
+	// (`held`). Leaving is always the last. A game that stopped under the
+	// person's keys says so in their place: the keys press nothing until
+	// they leave, Esc on a keyboard, the pad's own on a touch screen.
 	interface Props {
+		/** What the holder is pressed by, each said once: none while stopped. */
+		controls?: readonly Control[];
 		/** Reads a key of the holder's words; a key it lacks comes back as it went. */
 		words?: (key: string) => string;
 		/** Whether the game stopped while played. */
@@ -20,14 +22,14 @@
 		touch?: boolean;
 	}
 
-	let { words, stopped = false, touch = false }: Props = $props();
+	let { controls = [], words, stopped = false, touch = false }: Props = $props();
 </script>
 
 <ul class="controls" aria-label={t('engine.controls')}>
 	{#if stopped}
 		<li>{t('engine.controls.stopped')}</li>
 	{:else}
-		{#each CONTROLS as control (control)}
+		{#each controls as control (control)}
 			{@const press = said(control, words)}
 			{@const does = held(control, words)}
 			<li>

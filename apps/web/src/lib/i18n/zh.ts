@@ -55,6 +55,7 @@ export const zh: Messages = {
 	'engine.controls.cross': '十字键',
 	'engine.controls.toCross': '使用十字键',
 	'engine.controls.toStick': '使用摇杆',
+	'engine.controls.across': '左 / 右',
 	'engine.controls.jump': '跳',
 	'engine.controls.sprint': '跑',
 	'engine.controls.start': '开始',

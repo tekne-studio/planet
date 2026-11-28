@@ -58,6 +58,7 @@ export const en = {
 	'engine.controls.cross': 'cross',
 	'engine.controls.toCross': 'Use the cross',
 	'engine.controls.toStick': 'Use the stick',
+	'engine.controls.across': 'left / right',
 	'engine.controls.jump': 'jump',
 	'engine.controls.sprint': 'run',
 	'engine.controls.start': 'start',

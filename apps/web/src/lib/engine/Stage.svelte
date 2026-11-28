@@ -25,7 +25,8 @@
 	import Touch from './Touch.svelte';
 	import Pad from './Pad.svelte';
 	import StickDrawn from './Stick.svelte';
-	import { CONTROLS } from './controls';
+	import type { Control } from './controls';
+	import { padded, pressedBy } from './reads';
 	import Buttons from './Buttons.svelte';
 	import { layerProps, type LayerProps, type Reads } from '$lib/plugins/plugin';
 	import {
@@ -190,6 +191,8 @@
 	let stopped = $state(false);
 	/** Whether the page is the game's: lent, or a game stopped under the person's keys. */
 	const lent = $derived(holder !== null || stopped);
+	/** What of the controls it reads, which the bar and the pad show. */
+	let holding = $state.raw<Control[]>([]);
 	let holds = $state(0);
 	let stats = $state<Extract<EngineEvent, { type: 'stats' }>>();
 	/** How long the world's day is, as the engine last said it. */
@@ -631,6 +634,7 @@
 		if (event.type === 'controls_changed') {
 			holder = event.plugin;
 			stopped = event.stopped;
+			holding = pressedBy(event.controls);
 			if (holder) opened = null;
 		}
 		if (isPluginEvent(event)) return heard(event);
@@ -841,7 +845,7 @@
 	{#if stopped}
 		<Controls stopped touch={touch.current} />
 	{:else if holder && !touch.current}
-		<Controls words={holderWords} />
+		<Controls controls={holding} words={holderWords} />
 	{/if}
 	{#if !pad}
 		<PromptLine {prompt} at={promptAt} {ring} {taps} pulse={holds} plugins={mounted} touch={touch.current} onkey={(down) => view?.key('KeyE', down)} />
@@ -852,7 +856,7 @@
 		{/if}
 		{#if pad}
 			<Pad
-				controls={CONTROLS}
+				controls={padded(holding)}
 				sticking={stick !== null}
 				words={holderWords}
 				onkey={(code, down) => view?.key(code, down)}
