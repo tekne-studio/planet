@@ -399,6 +399,12 @@ impl Controls {
         between(&camera, &to, smooth(self.eased))
     }
 
+    /// Whether the eye is away from the body at all: held by a look, on
+    /// its way there, or on its way home.
+    pub(crate) fn away(&self) -> bool {
+        self.eased > 0.0
+    }
+
     /// The part the eye is held on, while a holder gives a look that names
     /// one: what plays before every other picture that moves.
     pub(crate) fn held_on(&self) -> Option<PartId> {
@@ -886,6 +892,25 @@ mod tests {
         controls.lend("p", None, Pad::ALL);
         assert_eq!(controls.eye(camera()).position, there, "no cut");
         assert_eq!(glide(&mut controls, there, 0.5), DVec3::ZERO);
+    }
+
+    #[test]
+    fn the_eye_is_away_from_a_look_until_it_is_home() {
+        let mut controls = Controls::default();
+        controls.eye(camera());
+        controls.lend("p", None, Pad::ALL);
+        controls.ease(EASE_S);
+        assert!(!controls.away(), "lent with no look, the eye stays");
+        controls.lend("p", Some(on(1, 1.0)), Pad::ALL);
+        assert!(!controls.away(), "not yet on its way");
+        controls.ease(EASE_S / 2.0);
+        assert!(controls.away());
+        controls.ease(EASE_S);
+        controls.take_back();
+        controls.ease(EASE_S / 2.0);
+        assert!(controls.away(), "on its way home");
+        controls.ease(EASE_S);
+        assert!(!controls.away());
     }
 
     #[test]

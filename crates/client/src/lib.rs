@@ -2594,7 +2594,7 @@ impl Client {
     /// whose star is not known here asks the chart.
     fn labels(&mut self, camera: &scene::Camera) {
         let projection = Projection::of(camera, self.aspect);
-        let body = self.controller.held_by();
+        let body = self.drawn_from(camera);
         let mut unknown = false;
         let mut labels: Vec<(Label, DVec3)> = self
             .parts
@@ -3050,7 +3050,7 @@ impl Client {
     /// through the pane. A landmark this client does not hold is asked of
     /// the chart.
     fn through(&mut self, camera: &scene::Camera) -> Option<Seen> {
-        let body = self.controller.held_by();
+        let body = self.drawn_from(camera);
         let (_, id, to) = self
             .parts
             .all()
@@ -3114,6 +3114,16 @@ impl Client {
             h if h >= 0.5 => 1.0,
             h if h >= 0.25 => 0.5,
             _ => 0.25,
+        }
+    }
+
+    /// Where what is drawn is measured from, its reach and its detail: the
+    /// body, or the eye while a holder has it away, so what stands round a
+    /// thing viewed from afar is drawn as for a body beside it.
+    fn drawn_from(&self, camera: &scene::Camera) -> (protocol::Body, DVec3) {
+        match self.controls.away() {
+            true => self.body_of(camera.position),
+            false => self.controller.held_by(),
         }
     }
 
@@ -3230,7 +3240,7 @@ impl Client {
             height_px: f64::from(self.view_px[1]),
             play_m: f64::from(self.effects.video_play_m),
         };
-        let body = self.controller.held_by();
+        let body = self.drawn_from(camera);
         let reach_m = f64::from(self.effects.picture_reach_m);
         let eye_on = self.controls.held_on();
         self.pictures.begin_frame();
@@ -3413,7 +3423,7 @@ impl Client {
             },
             models: self.parts.drawn(
                 &self.generator,
-                self.controller.held_by(),
+                self.drawn_from(&camera),
                 f64::from(self.effects.model_reach_m),
                 self.clock_s,
                 &self.skins,
@@ -3424,7 +3434,7 @@ impl Client {
             pictures,
             panes: self.parts.panes(
                 &self.generator,
-                self.controller.held_by(),
+                self.drawn_from(&camera),
                 f64::from(self.effects.model_reach_m),
                 &self.seen,
             ),

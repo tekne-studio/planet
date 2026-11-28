@@ -1555,9 +1555,9 @@ impl Parts {
     }
 
     /// Every part drawn as a model, placed in the world this frame, and the
-    /// marks over them. A part further than `reach_m` from the body is not
-    /// drawn. `body` is where the client's own body is, from the centre of
-    /// the body it stands on. `skins`: the picture each skin shows this
+    /// marks over them. A part further than `reach_m` from `body` is not
+    /// drawn: the body of the world drawn from, and where from its centre.
+    /// `skins`: the picture each skin shows this
     /// frame, by its original's id, as `Pictures::dress` answered.
     /// `played`: the cabinet played here and what each of its stations
     /// holds, whose sticks lean and whose buttons sink with it.

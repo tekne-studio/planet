@@ -1279,13 +1279,14 @@ mod tests {
     }
 
     #[test]
-    fn an_agent_views_a_picture_however_far() {
+    fn an_agent_views_a_picture_however_far_and_it_is_drawn_there() {
         let (mut client, mut input, row) = before_a_row();
-        // The last one taken sixty metres along.
+        // The last one taken three hundred metres along, past the reach
+        // pictures are drawn in.
         client.command_json(r#"{"type":"items.edit","on":true}"#);
         client.command_json(&format!(r#"{{"type":"items.pick","id":{}}}"#, row[2].0));
         let at = client.parts().get(row[2]).unwrap().1.pose.at;
-        let along = 60.0 / topology::BLOCK_M;
+        let along = 300.0 / topology::BLOCK_M;
         client.command_json(&format!(
             r#"{{"type":"items.set","at":[{},{},{}]}}"#,
             at[0] + along,
@@ -1299,10 +1300,29 @@ mod tests {
             .part_transform(row[2])
             .unwrap()
             .translation;
-        assert!((far - client.host("items").body().position).length() > 55.0);
+        assert!((far - client.host("items").body().position).length() > 295.0);
+        // What is drawn is drawn round the eye: there while it views, by
+        // the body once it is home.
+        let [far, near] = [row[2], row[0]].map(|id| quad_of(&mut client, id).translation);
+        let drawn = |client: &mut Client| {
+            let frame = client.settled_frame();
+            [far, near].map(|at| {
+                (frame.pictures.iter())
+                    .any(|draw| (draw.transform.translation - at).length() < 1e-6)
+            })
+        };
+        assert_eq!(drawn(&mut client), [false, true], "too far to be drawn");
         client.command_json(&format!(r#"{{"type":"items.view","part":{}}}"#, row[2].0));
         settle(&mut client, &mut input);
         assert_eq!(viewing(&mut client).unwrap(), row[2].0);
+        assert_eq!(
+            drawn(&mut client),
+            [true, false],
+            "viewed, it is drawn there"
+        );
+        client.command_json(r#"{"type":"leave"}"#);
+        settle(&mut client, &mut input);
+        assert_eq!(drawn(&mut client), [false, true], "home");
     }
 
     #[test]
