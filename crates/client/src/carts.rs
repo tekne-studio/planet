@@ -345,6 +345,13 @@ impl Game {
             false => Running::Resume(self.picture),
         })
     }
+
+    /// Whether, left now, it waits for its player: it runs, `source` in the
+    /// budget with a frame made. One stopped, or left before its first
+    /// frame, has nothing to come back to and stops.
+    fn waits_when_left(&self, live: &Live, source: Source) -> bool {
+        !self.stopped && live.is_playing(source)
+    }
 }
 
 impl Carts {
@@ -694,13 +701,15 @@ impl Carts {
         let Some(game) = self.games.get_mut(&key) else {
             return;
         };
-        if game.stopped || game.left.is_some() || !live.is_open(source) {
+        if game.left.is_some() {
             return;
         }
-        if !runs || !live.is_playing(source) {
-            live.closed(source);
-            self.reads.remove(&game.picture);
-            self.running.push(Running::Close(game.picture));
+        if !(runs && game.waits_when_left(live, source)) {
+            if !game.stopped && live.is_open(source) {
+                live.closed(source);
+                self.reads.remove(&game.picture);
+                self.running.push(Running::Close(game.picture));
+            }
             return;
         }
         game.left = Some(self.now_s);
@@ -711,10 +720,22 @@ impl Carts {
         self.running.extend(game.pause(true, true));
     }
 
-    /// Whether the game `key` waits for the player who left it: sitting
-    /// again takes it back where it was.
-    pub(crate) fn waits(&self, key: GameId) -> bool {
-        self.games.get(&key).is_some_and(|game| game.left.is_some())
+    /// Whether the game `key` waits for the player who left it, `live` its
+    /// budget: sitting again takes it back where it was. Said as the frame
+    /// stands, as its end would leave it now, so the plugin that let it go
+    /// this frame reads it waiting in that same frame, never neither
+    /// played nor waiting.
+    pub(crate) fn waits(&self, key: GameId, live: &Live) -> bool {
+        let Some(game) = self.games.get(&key) else {
+            return false;
+        };
+        match self.playing.get(&key) {
+            // Asked this frame: played, taken back at its end if it waited.
+            Some(&asked) if asked == self.frame => false,
+            // Asked last frame and not yet in this one: left at its end.
+            Some(_) => game.waits_when_left(live, Source::Game(key.0, key.1)),
+            None => game.left.is_some(),
+        }
     }
 
     /// The games waiting for a player who left whose screen was in view
@@ -1157,6 +1178,11 @@ mod tests {
 
         fn end_frame(&mut self) {
             self.end_frame_after(FRAME_S);
+        }
+
+        /// Whether the game `key` waits for its player, by this budget.
+        fn waits(&self, key: GameId) -> bool {
+            self.carts.waits(key, &self.live)
         }
 
         fn end_frame_after(&mut self, dt: f64) {
@@ -1612,8 +1638,8 @@ mod tests {
         fed.feed(game, &[0x100], false, live);
         assert_eq!(fed.given(game, live), Some(6));
         carts.play(7, cart(2), at(3.0), &screen());
-        carts.end_frame();
         assert!(!carts.waits(game));
+        carts.end_frame();
         assert_eq!(
             carts.drain_running(),
             [Running::Feed {
@@ -1686,6 +1712,7 @@ mod tests {
         let game = (1, cart(1));
         carts.press(game, Pad::LEFT);
         carts.play(1, cart(1), at(3.0), &screen());
+        assert!(!carts.waits(game), "played, it waits for nobody");
         carts.end_frame();
         assert_eq!(
             carts.drain_running(),
@@ -1695,7 +1722,10 @@ mod tests {
             }]
         );
         // Left: held the frame it is asked no more, its buttons let go
-        // while it holds, and its last frame shown, open in the budget.
+        // while it holds, and its last frame shown, open in the budget. It
+        // waits from that frame on: its player's plugin reads it waiting
+        // before the frame's end holds it.
+        assert!(carts.waits(game));
         assert_eq!(
             shown(carts.draw(1, cart(1), at(3.0), &screen())),
             Some(picture)
@@ -1725,6 +1755,7 @@ mod tests {
         // once, its buttons pressed again after.
         carts.press(game, Pad::JUMP);
         carts.play(1, cart(1), at(3.0), &screen());
+        assert!(!carts.waits(game));
         carts.end_frame();
         assert_eq!(
             carts.drain_running(),
@@ -1736,7 +1767,6 @@ mod tests {
                 }
             ]
         );
-        assert!(!carts.waits(game));
     }
 
     #[test]
@@ -1782,6 +1812,8 @@ mod tests {
         carts.play(1, cart(1), at(3.0), &screen());
         carts.end_frame();
         let picture = opened(&carts.drain_running())[0];
+        // Nor does it wait in the frame it is let go.
+        assert!(!carts.waits((1, cart(1))));
         carts.end_frame();
         assert_eq!(carts.drain_running(), [Running::Close(picture)]);
         assert!(!carts.waits((1, cart(1))));
@@ -1818,12 +1850,12 @@ mod tests {
         carts.end_frame();
         carts.drain_running();
         // Gone between frames: held then, before any frame is drawn, and
-        // left not: it waits for no window.
+        // left not: played on while away, it waits for no window.
         carts.carts.away(true, &carts.live);
         assert_eq!(carts.drain_running(), [Running::Hold(picture)]);
-        assert!(!carts.waits((1, cart(1))));
         for _ in 0..waits_frames(GAME_WAITS_S) {
             carts.play(1, cart(1), at(3.0), &screen());
+            assert!(!carts.waits((1, cart(1))));
             carts.end_frame();
         }
         carts.play(1, cart(1), at(3.0), &screen());

@@ -1720,7 +1720,7 @@ mod tests {
 
     /// What the prompt was last said to offer a tap of, in the events
     /// drained.
-    fn tap(client: &mut Client) -> Option<&'static str> {
+    pub(crate) fn tap(client: &mut Client) -> Option<&'static str> {
         client
             .drain_events()
             .into_iter()

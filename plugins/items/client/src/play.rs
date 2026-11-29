@@ -262,7 +262,7 @@ mod tests {
     use topology::SurfacePoint;
 
     use super::*;
-    use crate::tests::{client, games, key, placed, shown, update};
+    use crate::tests::{client, games, key, placed, press, shown, tap, update};
 
     /// A screen half a metre wide and 0.375 tall, facing +y: its across
     /// runs toward -x, as the right of one looking at it from +y.
@@ -411,6 +411,83 @@ mod tests {
         assert!(!client.controls_lent());
         let off_m = flat(client.host("items").body().position - spot).length();
         assert!(off_m < 0.05, "{off_m} metres off where it played");
+    }
+
+    #[test]
+    fn a_game_left_by_either_key_is_played_again_by_e_where_it_was() {
+        // `frames` frames, what the shell was asked meanwhile, every game
+        // opened answered as the shell does.
+        fn run(client: &mut Client, input: &mut Input, frames: usize) -> Vec<Running> {
+            let mut asked = Vec::new();
+            for _ in 0..frames {
+                update(client, input);
+                for run in client.drain_running() {
+                    if let Running::Open { picture, .. } = run {
+                        client.running_opened(picture, Ok((160, 120)));
+                    }
+                    asked.push(run);
+                }
+            }
+            asked
+        }
+        // A key tapped, handed over as a shell hands it.
+        fn tap_key(client: &mut Client, input: &mut Input, code: &str) {
+            press(client, input, code, true);
+            update(client, input);
+            press(client, input, code, false);
+        }
+        let stopped = |asked: &[Running]| {
+            asked
+                .iter()
+                .any(|run| matches!(run, Running::Close(_) | Running::Open { .. }))
+        };
+        for (plays, leave) in [(1, "KeyE"), (1, "Escape"), (2, "KeyE"), (2, "Escape")] {
+            let mut client = client();
+            games(&mut client);
+            let cover = placed(&mut client);
+            client.running_plays(cover, plays);
+            client.command_json(r#"{"type":"items.edit","on":false}"#);
+            let mut input = Input::default();
+            update(&mut client, &mut input);
+            let cabinet = cabinet_of(&client);
+            let given = |client: &mut Client| client.host("items").game_given(cabinet);
+            tap_key(&mut client, &mut input, "KeyE");
+            run(&mut client, &mut input, 60);
+            assert!(client.controls_lent(), "{plays} pads: played");
+            client.drain_events();
+            // Left, and a second later played again, inside its wait: held
+            // meanwhile, a game of one pad told so, a game of two given no
+            // update more.
+            tap_key(&mut client, &mut input, leave);
+            let left = given(&mut client);
+            let mut asked = run(&mut client, &mut input, 60);
+            assert!(!client.controls_lent(), "{plays} pads, {leave}: left");
+            assert_eq!(
+                tap(&mut client),
+                Some(word::RESUME),
+                "{plays} pads, {leave}: it waits"
+            );
+            let held = given(&mut client);
+            assert_eq!(held, left, "{plays} pads, {leave}: held where it was left");
+            tap_key(&mut client, &mut input, "KeyE");
+            asked.extend(run(&mut client, &mut input, 60));
+            assert!(
+                client.controls_lent(),
+                "{plays} pads, {leave}: played again"
+            );
+            assert!(!stopped(&asked), "{plays} pads, {leave}: {asked:?}");
+            match held {
+                None => assert!(
+                    asked.iter().any(|run| matches!(run, Running::Hold(_)))
+                        && asked.iter().any(|run| matches!(run, Running::Resume(_))),
+                    "{plays} pads, {leave}: held, then run on: {asked:?}"
+                ),
+                Some(held) => assert!(
+                    given(&mut client).is_some_and(|given| given > held),
+                    "{plays} pads, {leave}: it runs on from there"
+                ),
+            }
+        }
     }
 
     #[test]

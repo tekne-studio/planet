@@ -929,10 +929,12 @@ impl Host<'_> {
     }
 
     /// Whether the game of the cabinet `id` waits for the player who left
-    /// it: playing it again goes on where it stopped.
+    /// it: playing it again goes on where it stopped. It waits from the
+    /// frame it is asked no more, so a plugin that let it go reads it
+    /// waiting in that same frame.
     pub fn game_waits(&self, id: PartId) -> bool {
         self.game_of(id)
-            .is_some_and(|key| self.lent.carts.waits(key))
+            .is_some_and(|key| self.lent.carts.waits(key, self.lent.live))
     }
 
     /// Holds `pad` down on the game of the cabinet `id` for this frame: its
