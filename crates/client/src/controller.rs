@@ -200,6 +200,9 @@ const FLY_ALIGN_PER_S: f64 = 1.5;
 const FLY_ALIGN_NEAR: f64 = 0.02;
 const FLY_ALIGN_FAR: f64 = 0.30;
 const EYE_M: f64 = 1.5;
+/// How near the body's eye draws, metres along its view: what is nearer is
+/// not drawn, nor met by a line of sight ([`crate::Eye::first_drawn_m`]).
+pub const EYE_NEAR_M: f64 = 0.1;
 /// How far under the eye a third person camera aims on a view taller than
 /// wide, metres: at the body's middle, so a phone held upright shows the
 /// body in the middle of the screen and not under it.
@@ -2698,7 +2701,7 @@ impl Controller {
             position,
             rotation,
             fov_y: 60f32.to_radians(),
-            near: 0.1,
+            near: EYE_NEAR_M as f32,
         }
     }
 }

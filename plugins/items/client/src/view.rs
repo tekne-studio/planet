@@ -1212,6 +1212,7 @@ mod tests {
             aspect,
             clear,
             pointer: [0.5, 0.5],
+            near_m: client::EYE_NEAR_M,
         }
     }
 
@@ -1330,6 +1331,7 @@ mod tests {
             position: quad.translation + back * away_m,
             rotation: DQuat::from_mat3(&DMat3::from_cols(right, back.cross(right), back)),
             pointer,
+            near_m: client::EYE_NEAR_M,
             ..eye(1.5, [0.0, 0.0, 1.0, 1.0])
         };
         // Forty metres off and pointed at: offered, the card on its

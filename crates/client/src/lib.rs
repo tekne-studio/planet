@@ -69,7 +69,7 @@ pub use carts::{GAME_LONGEST, GAME_WAITS_S, PADS, Running, UPDATES_PER_S};
 pub use cells::{Aim, Cells, Guide, Met, PALETTE, REACH_M, Refusal, Seat, Sight};
 pub use collision::BODY_M;
 use controller::Refused;
-pub use controller::{Built, Controller, GRAVITY_MPS2, Wish};
+pub use controller::{Built, Controller, EYE_NEAR_M, GRAVITY_MPS2, Wish};
 use controls::Controls;
 pub use controls::{Look, Pad};
 use figure::{Clips, Figure, Motion, Playing};
@@ -2474,6 +2474,7 @@ impl Client {
                 .or(input.pointer)
                 .unwrap_or([0.5, 0.5])
                 .map(f64::from),
+            near_m: f64::from(camera.near),
         };
         // Each plugin's turn, then the cells drawn as the turns left them,
         // and kept in step with what the world holds near the body.
@@ -3098,7 +3099,9 @@ impl Client {
                 position: carried.transform_point3(middle) + star.matrix3.z_axis * LENS_LIFT_M,
                 rotation,
                 fov_y: LENS_FOV_Y,
-                ..*camera
+                // Its own, as near as the body's eye: never the view's, which
+                // a look draws from far before the eye.
+                near: EYE_NEAR_M as f32,
             },
             turn,
             star: star.translation,

@@ -182,6 +182,11 @@ pub struct Look {
     /// the view as drawn once the eye is there ([`crate::overlay`]); a part
     /// that runs no game lays nothing.
     pub shows: Option<PartId>,
+    /// How near the eye draws from here, metres along its view: what is
+    /// nearer is not drawn, nor met by its lines of sight. As near as the
+    /// body's eye, [`crate::EYE_NEAR_M`], or as far as a little before what
+    /// the look shows, so nothing between covers it. Eased with the eye.
+    pub near_m: f64,
 }
 
 /// The controls and the eye, and who they are lent to.
@@ -226,10 +231,13 @@ impl Controls {
     /// Lends the controls to `plugin`, in the place of whoever held them,
     /// with the look the eye eases to and what of the pad it reads; with no
     /// look, the eye stays with the body, or eases back to it. False for a
-    /// look that is no place, and nothing is lent.
+    /// look that is no place or draws nothing, and nothing is lent.
     pub(crate) fn lend(&mut self, plugin: &'static str, look: Option<Look>, reads: Pad) -> bool {
         if let Some(look) = look
-            && !(look.position.is_finite() && look.rotation.is_finite())
+            && !(look.position.is_finite()
+                && look.rotation.is_finite()
+                && look.near_m.is_finite()
+                && look.near_m > 0.0)
         {
             return false;
         }
@@ -278,6 +286,7 @@ impl Controls {
         Some(Look {
             position: from.position.lerp(look.position, t),
             rotation: from.rotation.slerp(look.rotation, t),
+            near_m: from.near_m + (look.near_m - from.near_m) * t,
             ..look
         })
     }
@@ -397,6 +406,7 @@ impl Controls {
         let to = scene::Camera {
             position: hold.position,
             rotation: hold.rotation,
+            near: hold.near_m as f32,
             ..camera
         };
         // Eased all the way, the eye is the hold itself, whatever it eased
@@ -476,11 +486,15 @@ fn smooth(eased: f64) -> f64 {
     eased * eased * (3.0 - 2.0 * eased)
 }
 
-/// The camera `t` of the way from `from` to `to`, seeing as `from` does.
+/// The camera `t` of the way from `from` to `to`, as wide as `from`, and
+/// drawing from as near as it is along the way: an eye backing away from
+/// what it will show leaves behind it what it passes, and never cuts what
+/// it shows.
 fn between(from: &scene::Camera, to: &scene::Camera, t: f64) -> scene::Camera {
     scene::Camera {
         position: from.position.lerp(to.position, t),
         rotation: from.rotation.slerp(to.rotation, t),
+        near: from.near + (to.near - from.near) * t as f32,
         ..*from
     }
 }
@@ -495,7 +509,7 @@ mod tests {
             position: DVec3::ZERO,
             rotation: DQuat::IDENTITY,
             fov_y: 1.0,
-            near: 0.1,
+            near: crate::EYE_NEAR_M as f32,
         }
     }
 
@@ -582,6 +596,7 @@ mod tests {
             position: DVec3::new(0.0, 0.0, 2.0),
             rotation: DQuat::from_rotation_y(1.0),
             shows: None,
+            near_m: crate::EYE_NEAR_M,
         };
         controls.lend("p", Some(look), Pad::ALL);
         assert_eq!(controls.eye(camera()).position, DVec3::ZERO);
@@ -602,6 +617,66 @@ mod tests {
         assert_eq!(controls.eye(camera()).position, DVec3::ZERO);
     }
 
+    #[test]
+    fn the_eye_draws_from_as_near_as_its_look_asks_eased_in_across_and_home() {
+        let mut controls = Controls::default();
+        // The body's eye's, as the camera holds it.
+        let body = f64::from(crate::EYE_NEAR_M as f32);
+        // A look backing away down +Z from what it shows, 0.5 m before the
+        // body's eye, through a wall from 1 to 1.5 m behind it, drawing
+        // from a metre before what it shows.
+        let shown_z = -0.5;
+        let wall_back_z = 1.5;
+        let look = Look {
+            position: DVec3::new(0.0, 0.0, 4.0),
+            rotation: DQuat::IDENTITY,
+            shows: Some(PartId(1)),
+            near_m: 4.0 - shown_z - 1.0,
+        };
+        let near = |controls: &mut Controls| {
+            let eye = controls.eye(camera());
+            (eye.position.z, f64::from(eye.near))
+        };
+        assert_eq!(near(&mut controls), (0.0, body));
+        assert!(controls.lend("p", Some(look), Pad::ALL));
+        // On the way, what it shows is never cut, and once the eye is past
+        // the wall the wall is not drawn.
+        let way = |controls: &mut Controls| {
+            for _ in 0..30 {
+                controls.ease(EASE_S / 30.0);
+                let (z, near) = near(controls);
+                assert!(z - shown_z > near, "{z}: {near}");
+                assert!(z < wall_back_z || z - wall_back_z < near, "{z}: {near}");
+            }
+        };
+        way(&mut controls);
+        assert_eq!(near(&mut controls), (4.0, look.near_m));
+        // Across to a look on another part, its own near by the end.
+        let across = Look {
+            position: DVec3::new(1.0, 0.0, 4.0),
+            shows: Some(PartId(2)),
+            near_m: 2.0,
+            ..look
+        };
+        assert!(controls.lend("p", Some(across), Pad::ALL));
+        controls.ease(EASE_S / 2.0);
+        let (_, partway) = near(&mut controls);
+        assert!(partway > 2.0 && partway < look.near_m, "{partway}");
+        controls.ease(EASE_S);
+        assert_eq!(near(&mut controls).1, 2.0);
+        // Home, as near as the body's eye again.
+        controls.take_back();
+        controls.ease(EASE_S / 2.0);
+        let (_, partway) = near(&mut controls);
+        assert!(partway > body && partway < 2.0, "{partway}");
+        controls.ease(EASE_S);
+        assert_eq!(near(&mut controls), (0.0, body));
+        // A look that would draw nothing is no look.
+        for near_m in [0.0, -1.0, f64::NAN] {
+            assert!(!controls.lend("p", Some(Look { near_m, ..look }), Pad::ALL));
+        }
+    }
+
     /// The body's camera `x` metres along.
     fn moved(x: f64) -> scene::Camera {
         scene::Camera {
@@ -617,6 +692,7 @@ mod tests {
             position: DVec3::new(0.0, 0.0, 2.0),
             rotation: DQuat::IDENTITY,
             shows: None,
+            near_m: crate::EYE_NEAR_M,
         };
         // Seen from where the body stood, then lent as the holder steps it
         // a metre along.
@@ -645,6 +721,7 @@ mod tests {
             position: DVec3::new(0.0, 0.0, 2.0),
             rotation: DQuat::IDENTITY,
             shows: None,
+            near_m: crate::EYE_NEAR_M,
         };
         controls.eye(camera());
         controls.lend("p", Some(look), Pad::ALL);
@@ -671,6 +748,7 @@ mod tests {
             position: DVec3::new(0.0, 0.0, 2.0),
             rotation: DQuat::IDENTITY,
             shows: None,
+            near_m: crate::EYE_NEAR_M,
         };
         controls.lend("p", Some(look), Pad::ALL);
         controls.ease(EASE_S);
@@ -701,6 +779,7 @@ mod tests {
             position: DVec3::new(f64::NAN, 0.0, 0.0),
             rotation: DQuat::IDENTITY,
             shows: None,
+            near_m: crate::EYE_NEAR_M,
         };
         assert!(!controls.lend("p", Some(nowhere), Pad::ALL));
         assert_eq!(controls.holder(), None);
@@ -708,6 +787,7 @@ mod tests {
             position: DVec3::ZERO,
             rotation: DQuat::from_xyzw(f64::INFINITY, 0.0, 0.0, 1.0),
             shows: None,
+            near_m: crate::EYE_NEAR_M,
         };
         assert!(!controls.lend("p", Some(turned), Pad::ALL));
         assert!(controls.lend("p", None, Pad::ALL));
@@ -721,6 +801,7 @@ mod tests {
             position: DVec3::new(0.0, 0.0, 2.0),
             rotation: DQuat::IDENTITY,
             shows: Some(screen),
+            near_m: crate::EYE_NEAR_M,
         };
         controls.lend("p", Some(look), Pad::ALL);
         controls.ease(EASE_S * LAID_FROM);
@@ -794,6 +875,7 @@ mod tests {
             position: DVec3::new(x, 0.0, 2.0),
             rotation: DQuat::IDENTITY,
             shows: Some(PartId(part)),
+            near_m: crate::EYE_NEAR_M,
         }
     }
 

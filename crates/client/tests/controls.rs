@@ -27,6 +27,7 @@ impl Plugin for Player {
             position: DVec3::new(0.0, 0.0, 1.0),
             rotation: DQuat::IDENTITY,
             shows: None,
+            near_m: client::EYE_NEAR_M,
         };
         match kind {
             "play" if host.hold_controls(Some(look), Pad::ALL) => {}

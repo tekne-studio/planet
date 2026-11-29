@@ -160,6 +160,9 @@ pub struct Eye {
     pub clear: [f64; 4],
     /// Fractions of the view from the top left.
     pub pointer: [f64; 2],
+    /// How near it draws, metres along its view: what is nearer is not
+    /// drawn ([`Look::near_m`]).
+    pub near_m: f64,
 }
 
 impl Eye {
@@ -176,6 +179,17 @@ impl Eye {
         let tan = (self.fov_y / 2.0).tan();
         let look = DVec3::new(x * tan, y * tan, -1.0).normalize();
         (self.position, self.rotation * look)
+    }
+
+    /// How far along a line of sight from the eye, unit, the first point it
+    /// draws is: to the near plane, so what is nearer, not drawn, is not
+    /// met either. A line behind the eye draws nothing.
+    pub fn first_drawn_m(&self, toward: DVec3) -> f64 {
+        let ahead = (self.rotation * DVec3::NEG_Z).dot(toward);
+        match ahead > f64::EPSILON {
+            true => self.near_m / ahead,
+            false => f64::INFINITY,
+        }
     }
 }
 

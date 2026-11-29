@@ -125,6 +125,7 @@ fn eye_at(position: DVec3, target: DVec3) -> Eye {
         aspect: 1.5,
         clear: [0.0, 0.0, 1.0, 1.0],
         pointer: [0.5, 0.5],
+        near_m: client::EYE_NEAR_M,
     }
 }
 

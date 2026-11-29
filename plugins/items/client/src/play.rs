@@ -253,6 +253,7 @@ pub(crate) fn facing(screen: DAffine3, eye: &Eye) -> Option<Look> {
             - up * (y * half_tall * away_m),
         rotation: DQuat::from_mat3(&DMat3::from_cols(right_way, out.cross(right_way), out)),
         shows: None,
+        near_m: client::EYE_NEAR_M,
     })
 }
 
@@ -286,6 +287,7 @@ mod tests {
             aspect,
             clear,
             pointer: [0.5, 0.5],
+            near_m: client::EYE_NEAR_M,
         }
     }
 
