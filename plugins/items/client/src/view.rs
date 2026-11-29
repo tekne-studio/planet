@@ -20,10 +20,13 @@
 //! button gives the controls back, and the eye eases home. So does the
 //! items menu opened; a body in a passage views nothing.
 //!
-//! The eye is a view, and passes where a body would not: what stands
-//! between it and the picture, a wall behind the body or a part, is drawn
-//! as it stands, measured from the eye. A picture that moves plays before
-//! every other, heard at the eye.
+//! The eye is a view, and passes where a body would not: it draws from
+//! just past what stands between it and the picture ([`cleared`]), so a
+//! room's far wall it backs through, or a part before the picture, never
+//! covers it, and a click goes past them to a picture beside. With
+//! nothing between, it draws as a body's eye. What is drawn is measured
+//! from the eye. A picture that moves plays before every other, heard at
+//! the eye.
 //!
 //! An agent views by the same words: `act` on the offer, or `items.view`
 //! with a picture by its part, at any distance, or a step along its wall
@@ -31,7 +34,9 @@
 
 use std::cmp::Ordering;
 
-use client::{Eye, Host, IMAGE_QUAD, Look, OFFER_REACH_M, Offer, On, Pad, PartId, Shape, Turn};
+use client::{
+    EYE_NEAR_M, Eye, Host, IMAGE_QUAD, Look, OFFER_REACH_M, Offer, On, Pad, PartId, Shape, Turn,
+};
 use glam::{DAffine3, DMat3, DVec3};
 use serde::Serialize;
 
@@ -76,6 +81,22 @@ const FILLS: f64 = 0.92;
 /// How far off the plane of a picture one beside it on its wall may stand,
 /// metres: a wall's pictures hang a little proud of it, or sunk.
 const PLANE_M: f64 = 0.3;
+
+/// How far before a picture viewed what stands there is always drawn,
+/// metres: a picture beside it hangs as far as [`PLANE_M`] before its
+/// plane, and what is built round it, a frame or a ledge, a cell before
+/// that. The eye draws from no nearer the picture ([`cleared`]).
+const KEPT_M: f64 = PLANE_M + topology::BLOCK_M;
+
+/// How many lines a way, across and up, are run from a look to a picture
+/// to find what stands between: one a cell apart, for a picture up to 8 m.
+const LINES: usize = 17;
+
+/// How many things one line is stepped past before all that stands
+/// before the picture is taken as between, and how far past each the eye
+/// draws from, metres.
+const MET: usize = 8;
+const PAST_M: f64 = 0.01;
 
 /// How far the facing of a picture beside may turn from its neighbour's,
 /// as the cosine of the angle: the same wall, faced the same way.
@@ -390,8 +411,8 @@ impl Items {
 
     /// The look before the picture `picture`, framed in the eye last seen,
     /// where the picture lies on the view from there, and the side it is
-    /// framed from: `side`, or the other while the picture is not seen from
-    /// the look on `side`, a partition, a wall or the ground before it.
+    /// framed from: `side`, or the other while what the look on `side`
+    /// draws hides the picture, a partition or a wall against its face.
     fn framing(
         &self,
         host: &Host<'_>,
@@ -400,12 +421,27 @@ impl Items {
     ) -> Option<(Look, [f64; 4], Side)> {
         let hung = Hung::of(host, picture)?;
         let eye = self.eye?;
-        let [first, other] =
-            [side, side.other()].map(|side| Some((side, framed(hung.seen(side), &eye)?)));
-        let (side, look) = [first, other]
-            .into_iter()
-            .flatten()
-            .find(|(_, look)| sees(host, look.position, picture, hung.quad.translation))
+        let middle = hung.quad.translation;
+        // Seen from the first point the look draws toward its middle: what
+        // is nearer, not drawn, hides nothing.
+        let drawn_from = |look: &Look| {
+            let seen = Eye {
+                position: look.position,
+                rotation: look.rotation,
+                near_m: look.near_m,
+                ..eye
+            };
+            let toward = (middle - look.position).normalize_or_zero();
+            look.position + toward * seen.first_drawn_m(toward)
+        };
+        let look_from = |side: Side| {
+            let seen = hung.seen(side);
+            Some((side, cleared(host, framed(seen, &eye)?, &seen)))
+        };
+        let sees_it = |(_, look): &(Side, Look)| sees(host, drawn_from(look), picture, middle);
+        let first = look_from(side);
+        let (side, look) = (first.filter(sees_it))
+            .or_else(|| look_from(side.other()).filter(sees_it))
             .or(first)?;
         let at = on_view(&hung.seen(side), &look, &eye);
         let look = Look {
@@ -429,6 +465,63 @@ pub(crate) fn framed(quad: DAffine3, eye: &Eye) -> Option<Look> {
         ..quad
     };
     facing(grown, eye)
+}
+
+/// `look`, square before the picture `quad`, drawing from just past the
+/// last thing built the lines from it to the picture meet: a wall the eye
+/// stands behind, a part before the picture. Never from nearer the picture
+/// than [`KEPT_M`] before its plane, so what hangs beside it and what is
+/// built round it stay; with nothing met, from as near as the body's eye,
+/// so a picture with nothing before it is seen as a body there would see
+/// it. The ground is drawn as it lies, never cut. The lines run to points
+/// a cell apart on the picture ([`LINES`] a way at most), so no cell
+/// between slips through.
+fn cleared(host: &Host<'_>, look: Look, quad: &DAffine3) -> Look {
+    let ahead = look.rotation * DVec3::NEG_Z;
+    // Square to it, its plane is as far along the view as its middle.
+    let kept_m = (quad.translation - look.position).dot(ahead) - KEPT_M;
+    let lines = |axis: DVec3| ((axis.length() / topology::BLOCK_M).ceil() as usize + 1).min(LINES);
+    let [across, up] = [lines(quad.matrix3.x_axis), lines(quad.matrix3.y_axis)];
+    let at = |n: usize, of: usize| n as f64 / (of - 1).max(1) as f64 - 0.5;
+    let mut near_m = EYE_NEAR_M;
+    for (x, y) in (0..across).flat_map(|x| (0..up).map(move |y| (x, y))) {
+        let point = quad.transform_point3(DVec3::new(at(x, across), at(y, up), 0.0));
+        near_m = past(host, look.position, ahead, point, near_m, kept_m);
+    }
+    Look {
+        near_m: near_m.min(kept_m).max(EYE_NEAR_M),
+        ..look
+    }
+}
+
+/// How near an eye at `eye` looking along `ahead` draws, from `near_m`
+/// on, metres along its view, so that its line to `point` meets nothing
+/// built short of `kept_m`: stepped past each cell or part met, one after
+/// another. Past [`MET`] of them, `kept_m`: all before it is between.
+fn past(host: &Host<'_>, eye: DVec3, ahead: DVec3, point: DVec3, near_m: f64, kept_m: f64) -> f64 {
+    let toward = (point - eye).normalize_or_zero();
+    let along = toward.dot(ahead);
+    if along <= f64::EPSILON {
+        return near_m;
+    }
+    let mut near_m = near_m;
+    for _ in 0..MET {
+        let (from_m, reach_m) = (near_m / along, (kept_m - near_m) / along);
+        if reach_m <= 0.0 {
+            return near_m;
+        }
+        let from = eye + toward * from_m;
+        let part_m = host
+            .seen(from, toward)
+            .map_or(reach_m, |(_, away_m)| away_m);
+        let cell_m = host.cells().hides_m(from, toward, reach_m.min(part_m));
+        let met_m = cell_m.map_or(part_m, |cell_m| cell_m.min(part_m));
+        if met_m >= reach_m {
+            return near_m;
+        }
+        near_m = (from_m + met_m) * along + PAST_M;
+    }
+    kept_m
 }
 
 /// Where a quad lies on the view `eye` sees from `look`, square before it,
@@ -459,10 +552,12 @@ fn offered(host: &Host<'_>, eye: &Eye) -> Option<(PartId, On, DVec3)> {
 
 /// The picture under the eye's pointer, and the point of it there: one
 /// drawn, the first part the line of sight meets, with nothing built nor
-/// the ground before it. Any distance it is drawn at: the pointer is on it
-/// while one pixel of the view shows it.
+/// the ground before it, from the first point the eye draws on it. Any
+/// distance it is drawn at: the pointer is on it while one pixel of the
+/// view shows it.
 fn pointed(host: &Host<'_>, eye: &Eye) -> Option<(PartId, On)> {
-    let (from, toward) = eye.sight();
+    let (at, toward) = eye.sight();
+    let from = at + toward * eye.first_drawn_m(toward);
     let (id, away_m) = host.pick_picture(from, toward)?;
     if host.clear_m(from, toward, away_m) < away_m {
         return None;
@@ -1212,7 +1307,7 @@ mod tests {
             aspect,
             clear,
             pointer: [0.5, 0.5],
-            near_m: client::EYE_NEAR_M,
+            near_m: EYE_NEAR_M,
         }
     }
 
@@ -1331,7 +1426,7 @@ mod tests {
             position: quad.translation + back * away_m,
             rotation: DQuat::from_mat3(&DMat3::from_cols(right, back.cross(right), back)),
             pointer,
-            near_m: client::EYE_NEAR_M,
+            near_m: EYE_NEAR_M,
             ..eye(1.5, [0.0, 0.0, 1.0, 1.0])
         };
         // Forty metres off and pointed at: offered, the card on its
@@ -1619,6 +1714,242 @@ mod tests {
         assert!((eye - hidden.translation).dot(facing_body) < 0.0, "{eye}");
         let host = client.host("items");
         assert!(sees(&host, eye, row[0], hidden.translation));
+    }
+
+    /// A wall of cells 8 m wide and 5.5 m tall 1.25 m before the body, its
+    /// eye at its head, and on it pictures hung by their middle
+    /// `[across, up]` from the wall's foot in front of the body and their
+    /// size `[wide, tall]`, metres; with `room`, the rest of a room of
+    /// cells round the body, 3 m deep and open to the sky. The pictures'
+    /// names in that order, and how far the room's far wall stands, or
+    /// would, from the pictures' plane.
+    fn on_a_wall(hung: &[[f64; 4]], room: bool) -> (Client, Input, Vec<PartId>, f64) {
+        let mut client = client();
+        let mut input = Input::default();
+        update(&mut client, &mut input);
+        client.pose(0.0, 0.0, 0.0);
+        update(&mut client, &mut input);
+        let mut host = client.host("items");
+        let feet = host.feet();
+        let body = host.body();
+        // The room's axes, the ones of the cells nearest the body's facing.
+        let ahead = host.feet_at(body.position + body.facing).point;
+        let [du, dv] = [ahead.u - feet.point.u, ahead.v - feet.point.v];
+        let [ax, ay] = match du.abs() > dv.abs() {
+            true => [du.signum() as i32, 0],
+            false => [0, dv.signum() as i32],
+        };
+        // Across, to the body's right, up being out of the ground.
+        let [sx, sy] = [ay, -ax];
+        let [bx, by] = [feet.point.u.floor() as i32, feet.point.v.floor() as i32];
+        let column = |a: i32, s: i32| [bx + a * ax + s * sx, by + a * ay + s * sy];
+        let floor = host.ground(feet.seat, feet.point).floor() as i32;
+        // Cells deep, along the facing from the body's column: the wall
+        // before it at 3, behind it at -4; across, its sides at -9 and 8.
+        let [front, back, left, right, tall] = [3, -4, -9, 8, 11];
+        for [a, s] in [[back, left], [back, right], [front, left], [front, right]] {
+            let [u, v] = column(a, s).map(f64::from);
+            let point = topology::SurfacePoint::new(feet.point.sector, u + 0.5, v + 0.5);
+            host.open(feet.seat, point).expect("a volume");
+        }
+        let wall = |a: [i32; 2], b: [i32; 2]| {
+            let ([x0, y0], [x1, y1]) = (column(a[0], a[1]), column(b[0], b[1]));
+            voxel::Gesture::Create {
+                span: voxel::Span::between([x0, y0, floor], [x1, y1, floor + tall]),
+                paint: 0,
+            }
+        };
+        let walls = [
+            wall([front, left], [front, right]),
+            wall([back, left], [back, right]),
+            wall([back, left], [front, left]),
+            wall([back, right], [front, right]),
+        ];
+        let walls = match room {
+            true => &walls[..],
+            false => &walls[..1],
+        };
+        assert_eq!(host.apply(feet.seat, walls), Ok(true));
+        let ground = host.ground(feet.seat, feet.point);
+        // The face of the wall before the body, between its cells and the
+        // room's, in the flat frame: across it from the body's column.
+        let face = |s: f64| {
+            let centre = |a: f64| {
+                [
+                    f64::from(bx) + 0.5 + a * f64::from(ax) + s * f64::from(sx),
+                    f64::from(by) + 0.5 + a * f64::from(ay) + s * f64::from(sy),
+                ]
+            };
+            centre(f64::from(front) - 0.5)
+        };
+        // A picture's front is its -y, turned to face the room.
+        let turn = f64::from(-ax).atan2(f64::from(ay)).to_degrees();
+        let hex = |byte: &str| byte.repeat(32);
+        let media = format!(
+            r#"{{"width":3000,"height":2000,"thumb":"asset://{}.webp","low":"asset://{}.webp","full":"asset://{}.jpg"}}"#,
+            hex("01"),
+            hex("02"),
+            hex("03")
+        );
+        let mut ids = Vec::new();
+        for &[across, up, wide, tall] in hung {
+            client.command_json(&format!(
+                r#"{{"type":"items.take","item":"picture","media":{media},"ahead":true}}"#
+            ));
+            update(&mut client, &mut input);
+            let deep = 0.02;
+            let [u, v] = face(across / topology::BLOCK_M);
+            // Its back on the wall, its bottom where its middle asks.
+            let [u, v] = [
+                u - f64::from(ax) * deep / 2.0,
+                v - f64::from(ay) * deep / 2.0,
+            ];
+            let h = ground + (up - tall / 2.0) / topology::BLOCK_M;
+            client.command_json(&format!(
+                r#"{{"type":"items.set","at":[{u},{v},{h}],"rotation":[0,0,{turn}],"scale":[{},{deep},{}]}}"#,
+                wide / topology::BLOCK_M,
+                tall / topology::BLOCK_M,
+            ));
+            update(&mut client, &mut input);
+            let newest = client.parts().all().map(|(id, ..)| id).max().unwrap();
+            ids.push(newest);
+        }
+        client.command_json(r#"{"type":"items.edit","on":false}"#);
+        update(&mut client, &mut input);
+        client.settled_frame();
+        let far_m = f64::from(front - back - 1) * topology::BLOCK_M;
+        (client, input, ids, far_m)
+    }
+
+    /// What the middle of the view meets first of what it draws: the part
+    /// and how far along, or `None` for a cell or the ground, and the point
+    /// met, if anything is.
+    fn met_in_the_middle(client: &mut Client) -> (Option<PartId>, Option<DVec3>) {
+        let camera = client.settled_frame().camera;
+        let toward = camera.rotation * DVec3::NEG_Z;
+        let from = camera.position + toward * f64::from(camera.near);
+        let host = client.host("items");
+        let part = host.seen(from, toward);
+        let reach_m = part.map_or(1e4, |(_, away_m)| away_m);
+        let clear_m = host.clear_m(from, toward, reach_m);
+        match part {
+            Some((id, away_m)) if clear_m >= away_m => (Some(id), Some(from + toward * away_m)),
+            _ if clear_m < reach_m => (None, Some(from + toward * clear_m)),
+            _ => (None, None),
+        }
+    }
+
+    #[test]
+    fn a_picture_wider_than_its_room_is_deep_is_seen_whole_from_beyond_its_far_wall() {
+        let (mut client, mut input, hung, far_m) = on_a_wall(&[[0.0, 2.5, 6.0, 4.0]], true);
+        let picture = hung[0];
+        let quad = quad_of(&mut client, picture);
+        let out = quad.matrix3.x_axis.cross(quad.matrix3.y_axis).normalize();
+        let off_plane = |at: DVec3| (at - quad.translation).dot(out);
+        client.command_json(&format!(r#"{{"type":"items.view","part":{}}}"#, picture.0));
+        // Every frame of the way back the eye never draws the far wall's
+        // back: what the middle meets first is no farther from the picture
+        // than the room is deep.
+        for _ in 0..40 {
+            update(&mut client, &mut input);
+            if let (_, Some(met)) = met_in_the_middle(&mut client) {
+                assert!(off_plane(met) < far_m - 0.01, "{}", off_plane(met));
+            }
+        }
+        let (eye, ahead) = eye_of(&mut client);
+        assert!(ahead.dot(-out) > 0.999_999, "square to it: {ahead}");
+        assert!(
+            off_plane(eye) > far_m + topology::BLOCK_M,
+            "it stands back past the far wall: {}",
+            off_plane(eye)
+        );
+        assert_eq!(met_in_the_middle(&mut client).0, Some(picture));
+    }
+
+    #[test]
+    fn from_beyond_the_far_wall_a_click_and_a_step_go_to_the_picture_beside() {
+        let (mut client, mut input, hung, far_m) =
+            on_a_wall(&[[-1.45, 2.5, 2.5, 4.0], [1.45, 2.5, 2.5, 4.0]], true);
+        let quad = quad_of(&mut client, hung[0]);
+        let out = quad.matrix3.x_axis.cross(quad.matrix3.y_axis).normalize();
+        let off_plane = |at: DVec3| (at - quad.translation).dot(out);
+        // Across and back, never the far wall's back in the middle.
+        let across = |client: &mut Client, input: &mut Input, to: PartId| {
+            for _ in 0..40 {
+                update(client, input);
+                if let (_, Some(met)) = met_in_the_middle(client) {
+                    assert!(off_plane(met) < far_m - 0.01, "{}", off_plane(met));
+                }
+            }
+            assert_eq!(met_in_the_middle(client).0, Some(to));
+            assert!(off_plane(eye_of(client).0) > far_m + topology::BLOCK_M);
+        };
+        client.command_json(&format!(r#"{{"type":"items.view","part":{}}}"#, hung[0].0));
+        across(&mut client, &mut input, hung[0]);
+        let (part, [_, top, right, bottom]) = viewed_at(&mut client);
+        assert_eq!(part, hung[0].0);
+        // The one beside, seen at the edge past the wall the eye stands
+        // behind: a click on it views it.
+        assert!(right < 0.98, "the next is in view: {right}");
+        input.click([(right + 1.0) / 2.0, (top + bottom) / 2.0].map(|n| n as f32));
+        update(&mut client, &mut input);
+        assert_eq!(viewing(&mut client).unwrap(), hung[1].0);
+        across(&mut client, &mut input, hung[1]);
+        // And the step back along the wall.
+        press(&mut client, &mut input, Pad::LEFT);
+        assert_eq!(viewing(&mut client).unwrap(), hung[0].0);
+        across(&mut client, &mut input, hung[0]);
+    }
+
+    /// The near plane of the eye as drawn, metres.
+    fn near_of(client: &mut Client) -> f64 {
+        f64::from(client.settled_frame().camera.near)
+    }
+
+    #[test]
+    fn with_nothing_between_the_eye_draws_as_a_body_does_on_its_way_and_at_rest() {
+        let (mut client, mut input, hung, _) = on_a_wall(&[[0.0, 2.5, 6.0, 4.0]], false);
+        let body = near_of(&mut client);
+        client.command_json(&format!(r#"{{"type":"items.view","part":{}}}"#, hung[0].0));
+        for _ in 0..40 {
+            update(&mut client, &mut input);
+            assert_eq!(near_of(&mut client), body);
+        }
+        assert_eq!(met_in_the_middle(&mut client).0, Some(hung[0]));
+    }
+
+    #[test]
+    fn a_part_before_the_picture_is_not_drawn_over_it_and_the_room_round_it_is() {
+        let (mut client, mut input, hung, far_m) = on_a_wall(&[[0.0, 2.5, 6.0, 4.0]], true);
+        let quad = quad_of(&mut client, hung[0]);
+        let out = quad.matrix3.x_axis.cross(quad.matrix3.y_axis).normalize();
+        let off_plane = |at: DVec3| (at - quad.translation).dot(out);
+        // A cube a metre and a half before the picture's middle.
+        client.command_json(r#"{"type":"items.take","item":"cube","ahead":true}"#);
+        update(&mut client, &mut input);
+        let flat = client.host("items").feet_at(quad.translation + out * 1.5);
+        let ground = client.host("items").ground(flat.seat, flat.point);
+        let h = ground + (2.5 - 0.5) / topology::BLOCK_M;
+        client.command_json(&format!(
+            r#"{{"type":"items.set","at":[{},{},{h}],"scale":[2,2,2]}}"#,
+            flat.point.u, flat.point.v
+        ));
+        client.command_json(r#"{"type":"items.edit","on":false}"#);
+        update(&mut client, &mut input);
+        client.command_json(&format!(r#"{{"type":"items.view","part":{}}}"#, hung[0].0));
+        for _ in 0..40 {
+            update(&mut client, &mut input);
+        }
+        assert_eq!(met_in_the_middle(&mut client).0, Some(hung[0]));
+        // Drawn from just past the cube's side toward the eye, 2 m off the
+        // picture, its other sides turned away: no nearer the picture, so
+        // the room between stands as built.
+        let drawn_m = off_plane(eye_of(&mut client).0) - near_of(&mut client);
+        assert!(
+            drawn_m > 2.0 - 2.0 * PAST_M && drawn_m < 2.0,
+            "drawn from {drawn_m} m off the picture"
+        );
+        assert!(drawn_m < far_m);
     }
 
     #[test]
