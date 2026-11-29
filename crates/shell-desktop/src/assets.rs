@@ -3,7 +3,7 @@
 
 use std::path::PathBuf;
 
-use client::{Client, Command, Form};
+use client::{AssetRequest, Client, Command, Form};
 
 /// `PLANET_ASSETS`, else `./assets`: run from the repo root, or point at a copy.
 fn root() -> PathBuf {
@@ -37,19 +37,24 @@ pub fn serve(client: &mut Client) -> bool {
     let requests = client.drain_asset_requests();
     let any = !requests.is_empty();
     for request in requests {
-        match request.form {
-            Form::Bytes => client.asset_loaded(request.id, read(&request.path)),
-            Form::Picture { max_side } => client.picture_loaded(
-                request.id,
-                read(&request.path).and_then(|bytes| decode(&bytes, max_side)),
-            ),
-            // A picture inside a file the client holds: nothing to read.
-            Form::Embedded { bytes, max_side } => {
-                client.picture_loaded(request.id, decode(&bytes, max_side))
-            }
-        }
+        answer(client, request);
     }
     any
+}
+
+/// Answers one request from disk.
+pub fn answer(client: &mut Client, request: AssetRequest) {
+    match request.form {
+        Form::Bytes => client.asset_loaded(request.id, read(&request.path)),
+        Form::Picture { max_side } => client.picture_loaded(
+            request.id,
+            read(&request.path).and_then(|bytes| decode(&bytes, max_side)),
+        ),
+        // A picture inside a file the client holds: nothing to read.
+        Form::Embedded { bytes, max_side } => {
+            client.picture_loaded(request.id, decode(&bytes, max_side))
+        }
+    }
 }
 
 /// The bytes of the file a reference names.
