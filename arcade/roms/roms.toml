@@ -10,5 +10,5 @@ licence = "MIT"
 
 [[rom]]
 name = "kings"
-sha256 = "d3d487c22568a3238345ba8dd1e6e9ac1a8a34e43e7d5c0884b83686a85f8c4b"
+sha256 = "f0b5fc3e69e552e685a54cad067a63a17db51981dc1624651d2cf6ff0f7f5980"
 rights = "reserved"
