@@ -1,11 +1,12 @@
 //! The items world half, handed a room of four: who holds a cabinet's
-//! stations, as everyone hears it, and who is linked to relay about it.
+//! stations, as everyone hears it, and who is linked to relay about it; and
+//! the world's settings, kept and said.
 
 use std::collections::BTreeMap;
 
 use items_world::{
-    Items, LOOK, REFUSED_PAYLOAD, REFUSED_STATION, REFUSED_TAKEN, RISE, SIT, STATIONS,
-    STATIONS_MOST, wire,
+    Items, LOOK, REFUSED_PAYLOAD, REFUSED_STATION, REFUSED_TAKEN, RISE, SETTINGS, SETTINGS_KEY,
+    SIT, STATIONS, STATIONS_MOST, TOGETHER, wire,
 };
 use prost::Message;
 use topology::QuadSphere;
@@ -19,6 +20,10 @@ struct Hall {
     here: Vec<Who>,
     /// Who heard which cabinet's stations, in order.
     heard: Vec<(u32, wire::Stations)>,
+    /// Who heard the settings, in order.
+    told: Vec<(u32, wire::Settings)>,
+    /// The plugin's store.
+    kept: BTreeMap<Vec<u8>, Vec<u8>>,
     linked: BTreeMap<u64, Vec<u32>>,
     refused: Option<String>,
 }
@@ -40,29 +45,38 @@ impl Room for Hall {
     }
 
     fn tell(&mut self, kind: &str, payload: Vec<u8>, to: &[u32]) {
-        assert_eq!(kind, STATIONS, "items says one event");
-        let said = wire::Stations::decode(payload.as_slice()).unwrap();
-        self.heard.extend(to.iter().map(|&who| (who, said.clone())));
+        match kind {
+            STATIONS => {
+                let said = wire::Stations::decode(payload.as_slice()).unwrap();
+                self.heard.extend(to.iter().map(|&who| (who, said.clone())));
+            }
+            SETTINGS => {
+                let said = wire::Settings::decode(payload.as_slice()).unwrap();
+                self.told.extend(to.iter().map(|&who| (who, said)));
+            }
+            _ => panic!("items says no {kind}"),
+        }
     }
 
     fn ground(&self) -> Option<&worldgen::Generator> {
         None
     }
 
-    fn get(&mut self, _key: &[u8]) -> Option<Vec<u8>> {
-        None
+    fn get(&mut self, key: &[u8]) -> Option<Vec<u8>> {
+        self.kept.get(key).cloned()
     }
 
     fn scan(&mut self, _prefix: &[u8]) -> Vec<(Vec<u8>, Vec<u8>)> {
         Vec::new()
     }
 
-    fn keep(&mut self, key: &[u8], _value: Vec<u8>) {
-        panic!("who sits where is kept by nobody: {key:?}");
+    fn keep(&mut self, key: &[u8], value: Vec<u8>) {
+        assert_eq!(key, SETTINGS_KEY, "who sits where is kept by nobody");
+        self.kept.insert(key.to_vec(), value);
     }
 
     fn forget(&mut self, key: &[u8]) {
-        panic!("who sits where is kept by nobody: {key:?}");
+        panic!("nothing is forgotten: {key:?}");
     }
 
     fn refuse(&mut self, code: &str) {
@@ -86,6 +100,25 @@ fn who(session: u32) -> Who {
         level: Level::Anonymous,
         stance: None,
     }
+}
+
+fn together(items: &mut Items, hall: &mut Hall, on: bool) {
+    hall.refused = None;
+    let admin = Who {
+        level: Level::Admin,
+        ..who(1)
+    };
+    let payload = wire::Together { on }.encode_to_vec();
+    items.op(TOGETHER, &payload, &admin, hall);
+}
+
+/// Whether `session` last heard the world plays together.
+fn told(hall: &Hall, session: u32) -> Option<bool> {
+    hall.told
+        .iter()
+        .rev()
+        .find(|(to, _)| *to == session)
+        .map(|(_, said)| said.together)
 }
 
 /// Four in the world, nobody seated.
@@ -207,6 +240,74 @@ fn a_look_tells_the_asker_every_station_held() {
 }
 
 #[test]
+fn a_world_that_never_chose_plays_each_their_own() {
+    let (mut items, mut hall) = hall();
+    items.op(LOOK, &[], &who(3), &mut hall);
+    assert_eq!(hall.told, [(3, wire::Settings { together: false })]);
+    assert!(
+        hall.kept.is_empty(),
+        "nothing is kept until an admin chooses"
+    );
+}
+
+#[test]
+fn an_admin_s_choice_is_kept_and_said_to_everyone() {
+    let (mut items, mut hall) = hall();
+    together(&mut items, &mut hall, true);
+    assert_eq!(hall.refused, None);
+    for session in 1..=4 {
+        assert_eq!(told(&hall, session), Some(true), "{session} hears it");
+    }
+    let kept = wire::Settings::decode(hall.kept[SETTINGS_KEY].as_slice()).unwrap();
+    assert!(kept.together, "the world keeps it");
+    // The setting in force asked again is dropped unheard.
+    let said = hall.told.len();
+    together(&mut items, &mut hall, true);
+    assert_eq!(hall.told.len(), said);
+    // The world's process starts again over the same store: one who looks
+    // hears what was kept.
+    let mut again = Items::default();
+    hall.told.clear();
+    again.op(LOOK, &[], &who(2), &mut hall);
+    assert_eq!(hall.told, [(2, wire::Settings { together: true })]);
+    together(&mut again, &mut hall, false);
+    assert_eq!(told(&hall, 4), Some(false));
+    let kept = wire::Settings::decode(hall.kept[SETTINGS_KEY].as_slice()).unwrap();
+    assert!(!kept.together);
+}
+
+#[test]
+fn a_choice_leaves_the_stations_as_they_are() {
+    let (mut items, mut hall) = hall();
+    together(&mut items, &mut hall, true);
+    sit(&mut items, &mut hall, 2, CABINET, 0);
+    sit(&mut items, &mut hall, 3, CABINET, 1);
+    let heard = hall.heard.len();
+    together(&mut items, &mut hall, false);
+    assert_eq!(hall.heard.len(), heard, "nothing said of the stations");
+    assert_eq!(hall.linked[&CABINET], [2, 3], "the two play on together");
+    // Their games go on until they rise.
+    rise(&mut items, &mut hall, 2, CABINET);
+    assert_eq!(last(&hall, 1, CABINET), Some(vec![0, 3]));
+}
+
+#[test]
+fn the_settings_are_an_admin_s_and_playing_anyone_s() {
+    let ops = Items::default().ops();
+    let levels: Vec<_> = ops.iter().map(|op| (op.kind, op.level)).collect();
+    assert_eq!(
+        levels,
+        [
+            (SIT, Level::Anonymous),
+            (RISE, Level::Anonymous),
+            (LOOK, Level::Anonymous),
+            (TOGETHER, Level::Admin),
+        ],
+        "the host refuses a lower level before the plugin sees the op"
+    );
+}
+
+#[test]
 fn a_payload_that_is_no_op_is_refused() {
     let (mut items, mut hall) = hall();
     sit(&mut items, &mut hall, 1, CABINET, 0);
@@ -216,4 +317,8 @@ fn a_payload_that_is_no_op_is_refused() {
     items.op(RISE, &[0x0a], &who(1), &mut hall);
     assert_eq!(hall.refused.as_deref(), Some(REFUSED_PAYLOAD));
     assert_eq!(last(&hall, 2, CABINET), Some(vec![1, 0]));
+    hall.refused = None;
+    items.op(TOGETHER, &[0xff], &who(1), &mut hall);
+    assert_eq!(hall.refused.as_deref(), Some(REFUSED_PAYLOAD));
+    assert!(hall.kept.is_empty());
 }

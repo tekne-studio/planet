@@ -1381,6 +1381,7 @@ dependencies = [
  "glam",
  "items-world",
  "libm",
+ "module",
  "part",
  "proptest",
  "prost",

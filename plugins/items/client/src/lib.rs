@@ -13,8 +13,8 @@
 //!
 //! The seam, under `items.`: the commands `edit`, `take`, `pick`, `mode`,
 //! `set`, `duplicate`, `remove`, `paint`, `finish`, `edge`, `state`,
-//! `list`, `chart`, `favour` and `home`; the events `hand`, `picked`, `refused`, `near`,
-//! `landmarks` and `crossed`. `take` with a model carries its file:
+//! `list`, `chart`, `favour`, `home` and `together`; the events `hand`,
+//! `picked`, `refused`, `near`, `landmarks`, `crossed` and `settings`. `take` with a model carries its file:
 //! `{"type":"items.take","item":"model","asset":"asset://<sha256>.vox"}`,
 //! or `"item":"glb"` with a `.glb`, and the file is asked for at once, so
 //! its size is known when it is placed. A cabinet carries its game and its
@@ -186,7 +186,8 @@ pub const PAINT: &str = "paint";
 pub const FINISH: &str = "finish";
 /// `items.edge`: the line around each side.
 pub const EDGE: &str = "edge";
-/// `items.state`: say what is in hand, for a layer that just mounted.
+/// `items.state`: say what is in hand and the world's settings, for a layer
+/// that just mounted.
 pub const STATE: &str = "state";
 /// `items.games`: the games this version ships, in the order offered, each
 /// by its name and its file:
@@ -208,6 +209,11 @@ pub const FAVOUR: &str = "favour";
 /// this person's home, in the place of the last, or clear it with `null`;
 /// the chart is said again. Kept as a favourite is.
 pub const HOME: &str = "home";
+/// `items.together`: the world's admin chooses whether a game of several
+/// pads is played together, a player a station, `"on":true`, or by each
+/// player on a copy of their own, the default. The world says it back to
+/// everyone with `settings`, and refuses it from any other level.
+pub const TOGETHER: &str = "together";
 /// `items.hand`: whether the menu is open, the item in hand, `null` when
 /// none, the mode, the paint in hand, and the model's asset when one is in
 /// hand, `null` otherwise.
@@ -217,6 +223,10 @@ pub const HAND: &str = "hand";
 pub const PICKED: &str = "picked";
 /// `items.refused`: why what was asked was not done.
 pub const REFUSED: &str = "refused";
+/// `items.settings`: the world's settings as this client last heard them,
+/// `together` whether a game of several pads is played together: false
+/// until the world says so. Said when one changes.
+pub const SETTINGS: &str = "settings";
 /// `items.near`: the parts within a plot's width of the body, the nearest
 /// first: each by its name, what kind of item it is, how far, its paint and
 /// whether it is solid.
@@ -455,6 +465,11 @@ struct Favoured {
 #[derive(Deserialize)]
 struct Homed {
     id: Option<u64>,
+}
+
+#[derive(Deserialize)]
+struct Together {
+    on: bool,
 }
 
 #[derive(Deserialize, Default)]
@@ -1459,6 +1474,7 @@ impl Plugin for Items {
             STATE => {
                 self.say_hand(host);
                 self.say_picked(host);
+                self.say_settings(host);
             }
             LIST => self.say_near(host),
             CHART => host.chart(),
@@ -1496,6 +1512,11 @@ impl Plugin for Items {
                 if let Some(Homed { id }) = read(body, host) {
                     host.home(id);
                     host.chart();
+                }
+            }
+            TOGETHER => {
+                if let Some(Together { on }) = read(body, host) {
+                    self.choose_together(on, host);
                 }
             }
             _ => host.reject(format!("`{kind}` is no command of items")),
@@ -1548,8 +1569,10 @@ impl Plugin for Items {
     }
 
     fn receive(&mut self, kind: &str, payload: &[u8], host: &mut Host<'_>) {
-        if kind == items_world::STATIONS {
-            self.stations_said(payload, host);
+        match kind {
+            items_world::STATIONS => self.stations_said(payload, host),
+            items_world::SETTINGS => self.settings_said(payload, host),
+            _ => {}
         }
     }
 

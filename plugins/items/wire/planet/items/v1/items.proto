@@ -3,8 +3,9 @@
 // `bun run proto` generates Rust into the world half's src/gen: the server
 // carries a payload and never reads it.
 //
-// Up, `sit` is a Sit, `rise` a Rise, `look` a Look; down, `stations` is a
-// Stations. A relay about a cabinet is a Versus.
+// Up, `sit` is a Sit, `rise` a Rise, `look` a Look, `together` a Together;
+// down, `stations` is a Stations, `settings` a Settings. A relay about a
+// cabinet is a Versus. The world half keeps a Settings in its store.
 syntax = "proto3";
 
 package planet.items.v1;
@@ -28,9 +29,25 @@ message Rise {
   uint64 cabinet = 1;
 }
 
-// Asks who holds the stations of every cabinet someone sits at: a Stations
-// each, to the asker alone.
+// Asks who holds the stations of every cabinet someone sits at, a Stations
+// each, and the world's settings, a Settings: to the asker alone.
 message Look {}
+
+// The world's settings of the plugin, its admin's: kept under `settings`,
+// said to everyone when one changes. A setting never chosen reads as its
+// default, so a world kept before it existed has it so.
+message Settings {
+  // Whether a game of several pads is played together, a player a station
+  // in lockstep. False: each player plays a copy of their own at player 1's
+  // pad, as a game of one pad is played.
+  bool together = 1;
+}
+
+// An admin's choice of Settings.together. The setting in force already is
+// dropped unheard.
+message Together {
+  bool on = 1;
+}
 
 // Who holds each station of a cabinet, said to everyone in the world when
 // it changes. A session that leaves the world lets go of its station.

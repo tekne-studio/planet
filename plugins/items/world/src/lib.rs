@@ -5,6 +5,11 @@
 //! world's, said to everyone, and the holders of one cabinet are linked so
 //! they relay their buttons to each other.
 //!
+//! What it keeps is the world's settings of the plugin, its admin's choice:
+//! whether a game of several pads is played together at its stations, or
+//! by each player on a copy of their own, the default. The clients choose
+//! by it; the stations hold whoever asks.
+//!
 //! What both halves say once lives here: the plugin's name and version, its
 //! ops and its events, its wire.
 
@@ -25,8 +30,9 @@ pub const NAME: &str = "items";
 /// The version of its wire and of its seam, and of what a game of several
 /// pads reads in the buttons its players agree: a client that reads them
 /// otherwise, a held Start that resets, speaks another version and pairs
-/// with no one of this one.
-pub const VERSION: u32 = 3;
+/// with no one of this one. A client that plays every such game together,
+/// with no setting to say otherwise, speaks another too.
+pub const VERSION: u32 = 4;
 
 /// The ops a session asks: to take a station, to let it go, and to hear who
 /// holds every station there is.
@@ -35,6 +41,14 @@ pub const RISE: &str = "rise";
 pub const LOOK: &str = "look";
 /// The event everyone hears when who holds a cabinet's stations changes.
 pub const STATIONS: &str = "stations";
+/// The op an admin asks to choose whether a game of several pads is played
+/// together, and the event that says the settings to everyone when one
+/// changes and to a session that looks.
+pub const TOGETHER: &str = "together";
+pub const SETTINGS: &str = "settings";
+
+/// Where the store keeps the settings: one row, a `wire::Settings`.
+pub const SETTINGS_KEY: &[u8] = b"settings";
 
 /// Why a sit is refused: past the pads a game reads, held by another.
 pub const REFUSED_STATION: &str = "station";
@@ -91,6 +105,14 @@ impl Items {
     }
 }
 
+/// The settings as the store keeps them, each at its default in a world
+/// that never chose it.
+fn settings(room: &mut dyn Room) -> wire::Settings {
+    room.get(SETTINGS_KEY)
+        .and_then(|kept| wire::Settings::decode(kept.as_slice()).ok())
+        .unwrap_or_default()
+}
+
 /// The event that says who holds `cabinet`'s stations.
 fn stations(cabinet: u64, holders: &[u32]) -> Vec<u8> {
     wire::Stations {
@@ -109,15 +131,18 @@ impl world::Plugin for Items {
         VERSION
     }
 
-    /// Anyone in the world may play, a visitor included.
+    /// Anyone in the world may play, a visitor included; the settings are
+    /// its admin's.
     fn ops(&self) -> Vec<Op> {
-        [SIT, RISE, LOOK]
-            .into_iter()
-            .map(|kind| Op {
-                kind,
-                level: Level::Anonymous,
-            })
-            .collect()
+        let play = [SIT, RISE, LOOK].map(|kind| Op {
+            kind,
+            level: Level::Anonymous,
+        });
+        let admin = Op {
+            kind: TOGETHER,
+            level: Level::Admin,
+        };
+        play.into_iter().chain([admin]).collect()
     }
 
     fn op(&mut self, kind: &str, payload: &[u8], who: &Who, room: &mut dyn Room) {
@@ -159,9 +184,26 @@ impl world::Plugin for Items {
                 }
             }
             LOOK => {
+                let settings = settings(room).encode_to_vec();
+                room.tell(SETTINGS, settings, &[who.session]);
                 for (&cabinet, holders) in &self.held {
                     room.tell(STATIONS, stations(cabinet, holders), &[who.session]);
                 }
+            }
+            // The stations stay as they are: a game played together goes on
+            // until its players rise, and the clients choose by it from then.
+            TOGETHER => {
+                let Ok(wire::Together { on }) = wire::Together::decode(payload) else {
+                    return room.refuse(REFUSED_PAYLOAD);
+                };
+                let mut settings = settings(room);
+                if settings.together == on {
+                    return;
+                }
+                settings.together = on;
+                room.keep(SETTINGS_KEY, settings.encode_to_vec());
+                let everyone: Vec<u32> = room.sessions().iter().map(|who| who.session).collect();
+                room.tell(SETTINGS, settings.encode_to_vec(), &everyone);
             }
             _ => {}
         }

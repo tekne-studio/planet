@@ -235,3 +235,74 @@ func TestOnlyAnAdminSwitchesAPlugin(t *testing.T) {
 		t.Fatalf("and chat stays as the config says: %v", about)
 	}
 }
+
+// together is the items plugin's Together, by hand: on or off.
+func together(on bool) *pb.ClientMessage {
+	payload := protowire.AppendTag(nil, 1, protowire.VarintType)
+	payload = protowire.AppendVarint(payload, protowire.EncodeBool(on))
+	return &pb.ClientMessage{Message: &pb.ClientMessage_Envelope{Envelope: &pb.Envelope{Plugin: "items", Kind: "together", Payload: payload, Id: 7}}}
+}
+
+// settings hears the items plugin's settings and reads whether a game of
+// several pads is played together, their first field.
+func (s *socket) settings() bool {
+	s.t.Helper()
+	heard := s.hear(func(m *pb.ServerMessage) bool {
+		return m.GetEnvelope().GetPlugin() == "items" && m.GetEnvelope().GetKind() == "settings"
+	}).GetEnvelope()
+	on := false
+	for payload := heard.Payload; len(payload) > 0; {
+		number, kind, n := protowire.ConsumeTag(payload)
+		if n < 0 {
+			s.t.Fatal("settings that are no message")
+		}
+		payload = payload[n:]
+		if number == 1 && kind == protowire.VarintType {
+			value, _ := protowire.ConsumeVarint(payload)
+			on = protowire.DecodeBool(value)
+		}
+		payload = payload[protowire.ConsumeFieldValue(number, kind, payload):]
+	}
+	return on
+}
+
+func (s *socket) answer() string {
+	s.t.Helper()
+	return s.hear(func(m *pb.ServerMessage) bool { return m.GetAnswer() != nil }).GetAnswer().Code
+}
+
+var look = &pb.ClientMessage{Message: &pb.ClientMessage_Envelope{Envelope: &pb.Envelope{Plugin: "items", Kind: "look"}}}
+
+func TestOnlyAnAdminSaysAGameIsPlayedTogetherAndTheWorldKeepsIt(t *testing.T) {
+	dir := t.TempDir()
+	admins := instance(t, dir, world.LevelAdmin)
+	if status, _ := call(t, "POST", admins.URL+"/api/world", recipe); status != http.StatusOK {
+		t.Fatalf("the world is founded: %d", status)
+	}
+	builder, _ := dial(t, instance(t, dir, world.LevelBuilder))
+	builder.say(look)
+	if builder.settings() {
+		t.Fatal("a world that never chose plays each their own")
+	}
+	builder.say(together(true))
+	if code := builder.answer(); code != "level" {
+		t.Fatalf("a builder chooses nothing: %q", code)
+	}
+
+	a, _ := dial(t, admins)
+	b, _ := dial(t, admins)
+	a.say(together(true))
+	if !a.settings() || !b.settings() {
+		t.Fatal("an admin's choice is heard by everyone")
+	}
+	if code := a.answer(); code != "" {
+		t.Fatalf("and lands: %q", code)
+	}
+
+	again := instance(t, dir, world.LevelAnonymous)
+	c, _ := dial(t, again)
+	c.say(look)
+	if !c.settings() {
+		t.Fatal("the folder keeps the admin's word")
+	}
+}

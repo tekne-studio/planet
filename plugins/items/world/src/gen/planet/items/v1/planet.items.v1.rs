@@ -22,10 +22,28 @@ pub struct Rise {
     #[prost(uint64, tag="1")]
     pub cabinet: u64,
 }
-/// Asks who holds the stations of every cabinet someone sits at: a Stations
-/// each, to the asker alone.
+/// Asks who holds the stations of every cabinet someone sits at, a Stations
+/// each, and the world's settings, a Settings: to the asker alone.
 #[derive(Clone, Copy, PartialEq, Eq, Hash, ::prost::Message)]
 pub struct Look {
+}
+/// The world's settings of the plugin, its admin's: kept under `settings`,
+/// said to everyone when one changes. A setting never chosen reads as its
+/// default, so a world kept before it existed has it so.
+#[derive(Clone, Copy, PartialEq, Eq, Hash, ::prost::Message)]
+pub struct Settings {
+    /// Whether a game of several pads is played together, a player a station
+    /// in lockstep. False: each player plays a copy of their own at player 1's
+    /// pad, as a game of one pad is played.
+    #[prost(bool, tag="1")]
+    pub together: bool,
+}
+/// An admin's choice of Settings.together. The setting in force already is
+/// dropped unheard.
+#[derive(Clone, Copy, PartialEq, Eq, Hash, ::prost::Message)]
+pub struct Together {
+    #[prost(bool, tag="1")]
+    pub on: bool,
 }
 /// Who holds each station of a cabinet, said to everyone in the world when
 /// it changes. A session that leaves the world lets go of its station.

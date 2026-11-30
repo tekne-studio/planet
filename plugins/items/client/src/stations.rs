@@ -5,7 +5,13 @@
 //! its station is [`crate::versus`]'s.
 //!
 //! A game of one pad has no stations: whoever plays it runs a copy of their
-//! own, as everyone near may.
+//! own, as everyone near may. So is a game of several pads while the world
+//! plays each their own, its setting's default, and with no world: a copy of
+//! one's own at player 1's station, asked of nobody.
+//!
+//! The setting holds from a Play on: a game goes on as it began, together or
+//! alone, while it waits for its player, and the next Play once it stopped
+//! follows the setting then.
 //!
 //! A player keeps their station while their game waits for them: left, the
 //! game runs on with their pad released, and they take it back by playing
@@ -20,8 +26,9 @@
 use std::collections::BTreeMap;
 
 use client::{Host, PADS, PartId, Relayed, Turn};
-use items_world::{LOOK, RISE, SIT, wire};
+use items_world::{LOOK, RISE, SIT, TOGETHER, wire};
 use prost::Message;
+use serde::Serialize;
 
 use crate::Items;
 use crate::versus::{BEHIND_AT_ONCE, Holders, Runs, START_WAITS_S, Versus};
@@ -43,6 +50,15 @@ pub(crate) struct Stations {
     /// The clock at the last turn, seconds: what is relayed between turns is
     /// heard then.
     now_s: f64,
+    /// Whether the world plays a game of several pads together, as it last
+    /// said: until it says so, each plays a copy of their own.
+    together: bool,
+}
+
+/// The world's settings, as `items.settings` says them.
+#[derive(Serialize)]
+struct Settings {
+    together: bool,
 }
 
 struct Asked {
@@ -56,6 +72,9 @@ struct Asked {
 struct Playing {
     cabinet: u64,
     versus: Versus,
+    /// A copy of its player's own, at no station of the world's: played with
+    /// no world, or in one that plays each their own.
+    alone: bool,
 }
 
 impl Stations {
@@ -76,6 +95,17 @@ impl Stations {
             .or(asked.map(|asked| asked.station))
     }
 
+    /// Whether this machine holds or asked for a station of `cabinet` the
+    /// world gives: not a copy of its own.
+    fn sits_with_world(&self, cabinet: u64) -> bool {
+        let asked = self
+            .asked
+            .as_ref()
+            .is_some_and(|asked| asked.cabinet == cabinet);
+        let playing = self.playing.as_ref();
+        asked || playing.is_some_and(|playing| playing.cabinet == cabinet && !playing.alone)
+    }
+
     /// The first station of `cabinet` free among the `plays` its game reads:
     /// held by nobody, or by this session, whose sit the world says again.
     fn free(&self, cabinet: u64, plays: usize) -> Option<usize> {
@@ -93,17 +123,17 @@ impl Stations {
         if let Some(playing) = self
             .playing
             .as_mut()
-            .filter(|playing| playing.cabinet == cabinet)
+            .filter(|playing| playing.cabinet == cabinet && !playing.alone)
         {
             playing.versus.stations(holders);
         }
     }
 }
 
-/// Who holds the station played with no world: a session past those a
-/// world gives, which count up from 1, and never 0, which is nobody. It
-/// holds while no session does: one that comes ends it.
-const NO_WORLD: u32 = u32::MAX;
+/// Who holds the station of a copy played alone: a session past those a
+/// world gives, which count up from 1, and never 0, which is nobody. Played
+/// with no world, it holds while no session does: one that comes ends it.
+const ALONE: u32 = u32::MAX;
 
 /// The pads `cabinet`'s game reads, when it reads more than one: a game of
 /// stations.
@@ -128,20 +158,24 @@ impl Items {
     }
 
     /// Whether `cabinet` may be played from here: a game of one pad always,
-    /// one of stations while this machine sits there or a station is free.
+    /// as one of several while the world plays each their own; one played
+    /// together while this machine sits there or a station is free.
     pub(crate) fn station_open(&self, host: &Host<'_>, cabinet: PartId) -> bool {
         let Some(plays) = stations_of(host, cabinet) else {
             return true;
         };
         host.parts().known_as(cabinet).is_some_and(|named| {
-            self.stations.sits_at(named) || self.stations.free(named, plays).is_some()
+            !self.stations.together
+                || self.stations.sits_at(named)
+                || self.stations.free(named, plays).is_some()
         })
     }
 
-    /// The station `cabinet` is played from, asked for when its game is one
-    /// of stations this machine does not sit at: the one it held before its
-    /// link dropped while free, else the first free; player 1's for a game
-    /// of one pad. `None` when none is free.
+    /// The station `cabinet` is played from, when its game is one of
+    /// stations this machine does not sit at: played together, asked for,
+    /// the one it held before its link dropped while free, else the first
+    /// free; alone, that one or player 1's, played at once. Player 1's for a
+    /// game of one pad. `None` when none is free.
     pub(crate) fn sit(&mut self, host: &mut Host<'_>, cabinet: PartId) -> Option<usize> {
         let Some(plays) = stations_of(host, cabinet) else {
             return Some(0);
@@ -155,30 +189,61 @@ impl Items {
             .dropped
             .take()
             .filter(|dropped| dropped.cabinet == cabinet);
-        let holders = self
-            .stations
-            .held
-            .get(&cabinet)
-            .copied()
-            .unwrap_or_default();
-        let station = dropped
-            .as_ref()
-            .map(|dropped| dropped.station)
-            .filter(|&station| holders[station] == 0)
-            .or(self.stations.free(cabinet, plays))?;
+        let kept = dropped.as_ref().map(|dropped| dropped.station);
+        let together = self.stations.together && host.session().is_some();
+        let station = match together {
+            true => {
+                let holders = self
+                    .stations
+                    .held
+                    .get(&cabinet)
+                    .copied()
+                    .unwrap_or_default();
+                kept.filter(|&station| holders[station] == 0)
+                    .or(self.stations.free(cabinet, plays))?
+            }
+            false => kept.unwrap_or(0),
+        };
         self.rise(host);
         let ran = dropped.map(|dropped| dropped.ran).unwrap_or_default();
-        match host.session() {
-            Some(_) => self.ask(host, cabinet, station, ran),
-            // No world holds stations: its player plays at once, alone.
-            None => {
+        match together {
+            true => self.ask(host, cabinet, station, ran),
+            false => {
                 let mut holders = Holders::default();
-                holders[station] = NO_WORLD;
-                let versus = Versus::new(NO_WORLD, station, plays, holders, ran);
-                self.stations.playing = Some(Playing { cabinet, versus });
+                holders[station] = ALONE;
+                let versus = Versus::new(ALONE, station, plays, holders, ran);
+                self.stations.playing = Some(Playing {
+                    cabinet,
+                    versus,
+                    alone: true,
+                });
             }
         }
         Some(station)
+    }
+
+    /// Asks the world to play a game of several pads together, or each
+    /// their own: an admin's op, refused by the world at any other level.
+    pub(crate) fn choose_together(&mut self, on: bool, host: &mut Host<'_>) {
+        if host.session().is_none() {
+            return host.reject("with no world there is no setting to choose".into());
+        }
+        host.send(TOGETHER, wire::Together { on }.encode_to_vec());
+    }
+
+    /// The world's settings, said when one changes and as a session begins.
+    pub(crate) fn settings_said(&mut self, payload: &[u8], host: &mut Host<'_>) {
+        let Ok(settings) = wire::Settings::decode(payload) else {
+            return;
+        };
+        self.stations.together = settings.together;
+        self.say_settings(host);
+    }
+
+    /// Says the world's settings as this machine last heard them.
+    pub(crate) fn say_settings(&self, host: &mut Host<'_>) {
+        let together = self.stations.together;
+        host.emit(crate::SETTINGS, &Settings { together });
     }
 
     /// The link dropped, or the plugin rests: the station is let go, and
@@ -197,6 +262,7 @@ impl Items {
         // refused, so its first turn back asks the world again.
         self.stations.session = None;
         self.stations.held.clear();
+        self.stations.together = false;
     }
 
     fn ask(&mut self, host: &mut Host<'_>, cabinet: u64, station: usize, ran: Runs) {
@@ -213,9 +279,13 @@ impl Items {
         });
     }
 
-    /// Lets the station held or asked for go.
+    /// Lets the station held or asked for go: the world's is said, a copy
+    /// of one's own only ends.
     pub(crate) fn rise(&mut self, host: &mut Host<'_>) {
-        let playing = self.stations.playing.take().map(|playing| playing.cabinet);
+        let playing = self.stations.playing.take();
+        let playing = playing
+            .filter(|playing| !playing.alone)
+            .map(|playing| playing.cabinet);
         let asked = self.stations.asked.take().map(|asked| asked.cabinet);
         if let Some(cabinet) = playing.or(asked) {
             host.send(RISE, wire::Rise { cabinet }.encode_to_vec());
@@ -239,6 +309,7 @@ impl Items {
             }
             self.stations.session = session;
             self.stations.held.clear();
+            self.stations.together = false;
             if session.is_some() {
                 host.send(LOOK, wire::Look {}.encode_to_vec());
             }
@@ -307,7 +378,7 @@ impl Items {
         // the wait, or a station held before the plugin was switched off and
         // on. Let go, or it is nobody's to play.
         let me = host.session();
-        if me.is_some_and(|me| holders.contains(&me)) && !self.stations.sits_at(cabinet) {
+        if me.is_some_and(|me| holders.contains(&me)) && !self.stations.sits_with_world(cabinet) {
             host.send(RISE, wire::Rise { cabinet }.encode_to_vec());
             return;
         }
@@ -325,7 +396,11 @@ impl Items {
         };
         if holders[asked.station] == me {
             let versus = Versus::new(me, asked.station, plays, holders, asked.ran);
-            self.stations.playing = Some(Playing { cabinet, versus });
+            self.stations.playing = Some(Playing {
+                cabinet,
+                versus,
+                alone: false,
+            });
             return;
         }
         if holders[asked.station] == 0 {

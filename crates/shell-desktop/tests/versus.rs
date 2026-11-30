@@ -1,9 +1,10 @@
 //! Two machines play a game of two pads at one cabinet through a world the
-//! Go server serves, each a whole client with every plugin, its game run by
-//! the console as the desktop shell runs it: the frames each draws agree,
-//! update by update. One whose window loses the keys keeps its station, one
-//! holds Start and the game starts over on both, one drops and comes back,
-//! and a third finds no station.
+//! Go server serves, whose admin says such a game is played together: each
+//! a whole client with every plugin, its game run by the console as the
+//! desktop shell runs it, the frames each draws agree, update by update.
+//! One whose window loses the keys keeps its station, one holds Start and
+//! the game starts over on both, one drops and comes back, and a third
+//! finds no station.
 //!
 //! It needs a world served, alone so every session is its admin, and a
 //! game of two pads built, so `cargo test` alone skips it: run it ignored,
@@ -45,6 +46,8 @@ fn two_machines_play_one_game_through_a_world_and_draw_the_same_frames() {
         .command_json(r#"{"type":"items.take","item":"cabinet","ahead":true}"#);
     turns(&mut [&mut a, &mut b], 60, |_| []);
     a.client.command_json(r#"{"type":"items.edit","on":false}"#);
+    a.client
+        .command_json(r#"{"type":"items.together","on":true}"#);
     turns(&mut [&mut a, &mut b], 2, |_| []);
     a.client.command_json(r#"{"type":"act"}"#);
     turns(&mut [&mut a, &mut b], 90, |_| []);

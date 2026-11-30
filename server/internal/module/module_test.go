@@ -121,17 +121,17 @@ func TestTheModuleSaysWhatItCarries(t *testing.T) {
 		t.Fatalf("building is on and offers no op: %s %d %v", build.Name(), build.Version(), build.Ops())
 	}
 	// Items places parts by a hand and the parts are the core's: what its
-	// world half holds is who stands at a cabinet's controls, for anyone.
+	// world half holds is who stands at a cabinet's controls, for anyone,
+	// and whether a game of several pads is played together, its admin's.
 	items := plugins[2].Plugin
-	var stations []string
-	for _, op := range items.Ops() {
-		if op.Level != world.LevelAnonymous {
-			t.Fatalf("anyone plays at a cabinet: %v", op)
-		}
-		stations = append(stations, op.Kind)
+	stations := []world.Op{
+		{Kind: "sit", Level: world.LevelAnonymous},
+		{Kind: "rise", Level: world.LevelAnonymous},
+		{Kind: "look", Level: world.LevelAnonymous},
+		{Kind: "together", Level: world.LevelAdmin},
 	}
-	if items.Name() != "items" || items.Version() != 3 || !plugins[2].On || strings.Join(stations, " ") != "sit rise look" {
-		t.Fatalf("items is on and offers a cabinet's stations: %s %d %v", items.Name(), items.Version(), items.Ops())
+	if items.Name() != "items" || items.Version() != 4 || !plugins[2].On || !slices.Equal(items.Ops(), stations) {
+		t.Fatalf("items is on and offers a cabinet's stations and its setting: %s %d %v", items.Name(), items.Version(), items.Ops())
 	}
 	// And ride: a body in a way moves in the client, and goes out in its
 	// stance.
