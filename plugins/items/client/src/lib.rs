@@ -223,9 +223,10 @@ pub const HAND: &str = "hand";
 pub const PICKED: &str = "picked";
 /// `items.refused`: why what was asked was not done.
 pub const REFUSED: &str = "refused";
-/// `items.settings`: the world's settings as this client last heard them,
-/// `together` whether a game of several pads is played together: false
-/// until the world says so. Said when one changes.
+/// `items.settings`: the world's settings as this session heard them,
+/// `together` whether a game of several pads is played together: `null`
+/// until the world says it, as a session begins and with no world. Said
+/// when one changes, and as a session begins.
 pub const SETTINGS: &str = "settings";
 /// `items.near`: the parts within a plot's width of the body, the nearest
 /// first: each by its name, what kind of item it is, how far, its paint and

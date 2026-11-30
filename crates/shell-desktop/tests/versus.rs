@@ -17,7 +17,7 @@ use std::net::TcpStream;
 use std::time::{Duration, Instant};
 
 use arcade_host::Emulator;
-use client::{Client, Input, Outbound, Recipe, Running};
+use client::{Client, Event, Input, Outbound, Recipe, Running};
 use scene::PictureId;
 
 /// Where the world is served, `host:port`.
@@ -48,7 +48,9 @@ fn two_machines_play_one_game_through_a_world_and_draw_the_same_frames() {
     a.client.command_json(r#"{"type":"items.edit","on":false}"#);
     a.client
         .command_json(r#"{"type":"items.together","on":true}"#);
-    turns(&mut [&mut a, &mut b], 2, |_| []);
+    until(&mut [&mut a, &mut b], 300, |machine| {
+        machine.together == Some(true)
+    });
     a.client.command_json(r#"{"type":"act"}"#);
     turns(&mut [&mut a, &mut b], 90, |_| []);
     b.client.command_json(r#"{"type":"act"}"#);
@@ -150,6 +152,18 @@ fn turns<const N: usize>(
     }
 }
 
+/// Runs turns of every machine, nothing pressed, until `done` holds for
+/// each, within `most` turns.
+fn until(machines: &mut [&mut Machine], most: u64, done: impl Fn(&Machine) -> bool) {
+    for _ in 0..most {
+        if machines.iter().all(|machine| done(machine)) {
+            return;
+        }
+        turns(machines, 1, |_| [&[], &[]]);
+    }
+    panic!("not within {most} turns");
+}
+
 /// The updates two machines both ran, each frame the same on both.
 fn agree(a: &Machine, b: &Machine) -> u64 {
     let mut agreed = 0;
@@ -180,6 +194,9 @@ struct Machine {
     closed: u32,
     turn: u64,
     pressed: &'static [&'static str],
+    /// Whether the world plays a game of several pads together, as its
+    /// client last said it.
+    together: Option<bool>,
 }
 
 impl Machine {
@@ -202,6 +219,7 @@ impl Machine {
             closed: 0,
             turn: 0,
             pressed: &[],
+            together: None,
         };
         machine.link(origin);
         machine
@@ -237,7 +255,13 @@ impl Machine {
             self.pressed = pressed;
         }
         self.client.update(TURN_S, &mut Input::default());
-        self.client.drain_events();
+        for event in self.client.drain_events() {
+            if let Event::Plugin(event) = event
+                && event["type"] == "items.settings"
+            {
+                self.together = event["together"].as_bool();
+            }
+        }
         for out in self.client.drain_outbound() {
             if let (Outbound::Frame(frame), Some(socket)) = (out, &mut self.socket) {
                 socket.send(&frame);

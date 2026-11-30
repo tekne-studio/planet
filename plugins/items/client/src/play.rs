@@ -150,8 +150,9 @@ impl Items {
         if !host.game_playable(cabinet) {
             return host.reject("its game does not play".into());
         }
-        let Some(station) = self.sit(host, cabinet) else {
-            return host.reject("every station of its game is held".into());
+        let station = match self.sit(host, cabinet) {
+            Ok(station) => station,
+            Err(why) => return host.reject(why.into()),
         };
         if !host.hold_controls(self.look(host, cabinet), Pad::ALL) {
             return host.reject(IN_PASSAGE.into());

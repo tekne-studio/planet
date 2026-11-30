@@ -11,7 +11,9 @@
 //!
 //! The setting holds from a Play on: a game goes on as it began, together or
 //! alone, while it waits for its player, and the next Play once it stopped
-//! follows the setting then.
+//! follows the setting then. In a world that has not said it yet, as a
+//! session begins, a game of several pads is not offered: neither way is
+//! known.
 //!
 //! A player keeps their station while their game waits for them: left, the
 //! game runs on with their pad released, and they take it back by playing
@@ -50,15 +52,16 @@ pub(crate) struct Stations {
     /// The clock at the last turn, seconds: what is relayed between turns is
     /// heard then.
     now_s: f64,
-    /// Whether the world plays a game of several pads together, as it last
-    /// said: until it says so, each plays a copy of their own.
-    together: bool,
+    /// Whether the world plays a game of several pads together, as it said
+    /// to this session: `None` until it says.
+    together: Option<bool>,
 }
 
-/// The world's settings, as `items.settings` says them.
+/// The world's settings, as `items.settings` says them: each `None`, said
+/// `null`, until the world says it.
 #[derive(Serialize)]
 struct Settings {
-    together: bool,
+    together: Option<bool>,
 }
 
 struct Asked {
@@ -78,6 +81,15 @@ struct Playing {
 }
 
 impl Stations {
+    /// Whether a game of several pads is played together here: never with
+    /// no world, and `None` in one that has not said it yet.
+    fn together(&self, online: bool) -> Option<bool> {
+        match online {
+            true => self.together,
+            false => Some(false),
+        }
+    }
+
     /// Whether this machine holds or asked for a station of `cabinet`.
     fn sits_at(&self, cabinet: u64) -> bool {
         self.station_at(cabinet).is_some()
@@ -135,6 +147,10 @@ impl Stations {
 /// with no world, it holds while no session does: one that comes ends it.
 const ALONE: u32 = u32::MAX;
 
+/// Why a game of several pads was not played.
+const HELD: &str = "every station of its game is held";
+const UNSAID: &str = "the world has not said yet how a game for several is played";
+
 /// The pads `cabinet`'s game reads, when it reads more than one: a game of
 /// stations.
 pub(crate) fn stations_of(host: &Host<'_>, cabinet: PartId) -> Option<usize> {
@@ -159,38 +175,52 @@ impl Items {
 
     /// Whether `cabinet` may be played from here: a game of one pad always,
     /// as one of several while the world plays each their own; one played
-    /// together while this machine sits there or a station is free.
+    /// together while this machine sits there or a station is free; none of
+    /// several while the world has not said how.
     pub(crate) fn station_open(&self, host: &Host<'_>, cabinet: PartId) -> bool {
         let Some(plays) = stations_of(host, cabinet) else {
             return true;
         };
-        host.parts().known_as(cabinet).is_some_and(|named| {
-            !self.stations.together
-                || self.stations.sits_at(named)
-                || self.stations.free(named, plays).is_some()
-        })
+        let together = self.stations.together(host.session().is_some());
+        host.parts()
+            .known_as(cabinet)
+            .is_some_and(|named| match together {
+                Some(true) => {
+                    self.stations.sits_at(named) || self.stations.free(named, plays).is_some()
+                }
+                Some(false) => true,
+                None => false,
+            })
     }
 
     /// The station `cabinet` is played from, when its game is one of
     /// stations this machine does not sit at: played together, asked for,
     /// the one it held before its link dropped while free, else the first
     /// free; alone, that one or player 1's, played at once. Player 1's for a
-    /// game of one pad. `None` when none is free.
-    pub(crate) fn sit(&mut self, host: &mut Host<'_>, cabinet: PartId) -> Option<usize> {
+    /// game of one pad. Why not, when none is free or the world has not said
+    /// how such a game is played.
+    pub(crate) fn sit(
+        &mut self,
+        host: &mut Host<'_>,
+        cabinet: PartId,
+    ) -> Result<usize, &'static str> {
         let Some(plays) = stations_of(host, cabinet) else {
-            return Some(0);
+            return Ok(0);
         };
-        let cabinet = host.parts().known_as(cabinet)?;
+        let cabinet = host.parts().known_as(cabinet).ok_or(HELD)?;
         if let Some(station) = self.stations.station_at(cabinet) {
-            return Some(station);
+            return Ok(station);
         }
+        let together = self
+            .stations
+            .together(host.session().is_some())
+            .ok_or(UNSAID)?;
         let dropped = self
             .stations
             .dropped
             .take()
             .filter(|dropped| dropped.cabinet == cabinet);
         let kept = dropped.as_ref().map(|dropped| dropped.station);
-        let together = self.stations.together && host.session().is_some();
         let station = match together {
             true => {
                 let holders = self
@@ -200,7 +230,8 @@ impl Items {
                     .copied()
                     .unwrap_or_default();
                 kept.filter(|&station| holders[station] == 0)
-                    .or(self.stations.free(cabinet, plays))?
+                    .or(self.stations.free(cabinet, plays))
+                    .ok_or(HELD)?
             }
             false => kept.unwrap_or(0),
         };
@@ -219,7 +250,7 @@ impl Items {
                 });
             }
         }
-        Some(station)
+        Ok(station)
     }
 
     /// Asks the world to play a game of several pads together, or each
@@ -236,11 +267,12 @@ impl Items {
         let Ok(settings) = wire::Settings::decode(payload) else {
             return;
         };
-        self.stations.together = settings.together;
+        self.stations.together = Some(settings.together);
         self.say_settings(host);
     }
 
-    /// Says the world's settings as this machine last heard them.
+    /// Says the world's settings as this session heard them: none yet as it
+    /// begins, or with no world.
     pub(crate) fn say_settings(&self, host: &mut Host<'_>) {
         let together = self.stations.together;
         host.emit(crate::SETTINGS, &Settings { together });
@@ -262,7 +294,7 @@ impl Items {
         // refused, so its first turn back asks the world again.
         self.stations.session = None;
         self.stations.held.clear();
-        self.stations.together = false;
+        self.stations.together = None;
     }
 
     fn ask(&mut self, host: &mut Host<'_>, cabinet: u64, station: usize, ran: Runs) {
@@ -309,7 +341,10 @@ impl Items {
             }
             self.stations.session = session;
             self.stations.held.clear();
-            self.stations.together = false;
+            // Until the world says its settings to this session, none is
+            // known: what an earlier one heard may have changed since.
+            self.stations.together = None;
+            self.say_settings(host);
             if session.is_some() {
                 host.send(LOOK, wire::Look {}.encode_to_vec());
             }
