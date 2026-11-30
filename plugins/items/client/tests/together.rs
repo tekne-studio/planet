@@ -42,14 +42,29 @@ fn a_game_of_two_pads_is_each_their_own_until_the_world_says_together() {
         assert_eq!((machine.sat(), machine.relays), (0, 0), "{at}");
     }
 
-    // A builder and a visitor ask for it together: the world refuses them
-    // at the level, and nothing changes.
+    // A builder and a visitor ask for it together: refused at the level,
+    // as the world would refuse them, nothing asked of it, and nothing
+    // changes.
     world.together(b, true);
     world.together(c, true);
     world.live(0.2);
+    for at in [b, c] {
+        let machine = world.at(at);
+        assert_eq!(machine.refused, ["level"], "{at}");
+        assert!(!machine.asked.iter().any(|kind| kind == "together"), "{at}");
+    }
     for at in [a, b, c] {
         assert_eq!(world.at(at).together, Some(false), "{at}");
     }
+
+    // The admin asks for the setting in force: said again at once, nothing
+    // asked of the world.
+    let said = world.at(a).said;
+    world.together(a, false);
+    world.live(0.1);
+    let machine = world.at(a);
+    assert_eq!(machine.said, said + 1, "said again");
+    assert!(!machine.asked.iter().any(|kind| kind == "together"));
 
     // The admin says together while A and B play: each game goes on as it
     // began, a copy of their own.

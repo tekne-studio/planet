@@ -5,20 +5,24 @@
 	import { t } from './words';
 
 	// Items' one setting, the world's: whether two players at a cabinet share
-	// one game. The box follows what the world says, never the click: asked
+	// one game. The box shows what the world says, never the click: asked
 	// as the panel opens, it waits from a click until the world says the
-	// setting again, as it says it to everyone when it changes.
+	// setting again, to everyone when it changes and to the asker when it
+	// did not, or until the click is refused.
 	let { seam, online }: LayerProps = $props();
 
-	/** What the world last said; null until it says. */
+	/** What the world said to this session; null until it says. */
 	let together = $state<boolean | null>(null);
 	let asked = $state(false);
 
 	onMount(() => {
 		const stop = seam.listen((kind, event) => {
-			if (kind !== 'settings') return;
-			together = event.together === true;
-			asked = false;
+			if (kind === 'settings') {
+				together = typeof event.together === 'boolean' ? event.together : null;
+				asked = false;
+			} else if (kind === 'refused') {
+				asked = false;
+			}
 		});
 		seam.command('state');
 		return stop;

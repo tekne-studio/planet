@@ -54,8 +54,12 @@ pub struct Machine {
     /// The ops of items it asked, by kind, and the relays it sent.
     pub asked: Vec<String>,
     pub relays: usize,
-    /// Whether the world plays together, as its client last said it.
+    /// Whether the world plays together, as its client last said it, and
+    /// how many times it said it.
     pub together: Option<bool>,
+    pub said: usize,
+    /// Why its client refused what it was asked, each time.
+    pub refused: Vec<String>,
 }
 
 /// A world of one module and the sessions in it: what the server's actor
@@ -134,6 +138,8 @@ impl World {
             asked: Vec::new(),
             relays: 0,
             together: None,
+            said: 0,
+            refused: Vec::new(),
         });
         self.here.len() - 1
     }
@@ -414,13 +420,22 @@ impl Machine {
         }
     }
 
-    /// Hears what its client says: the world's settings among it.
+    /// Hears what its client says: the world's settings and its refusals.
     fn heard(&mut self) {
         for event in self.client.drain_events() {
-            if let Event::Plugin(event) = event
-                && event["type"] == "items.settings"
-            {
-                self.together = event["together"].as_bool();
+            let Event::Plugin(event) = event else {
+                continue;
+            };
+            match event["type"].as_str() {
+                Some("items.settings") => {
+                    self.together = event["together"].as_bool();
+                    self.said += 1;
+                }
+                Some("items.refused") => {
+                    self.refused
+                        .push(event["reason"].as_str().unwrap_or("").to_owned());
+                }
+                _ => {}
             }
         }
     }

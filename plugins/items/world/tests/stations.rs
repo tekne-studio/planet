@@ -260,10 +260,11 @@ fn an_admin_s_choice_is_kept_and_said_to_everyone() {
     }
     let kept = wire::Settings::decode(hall.kept[SETTINGS_KEY].as_slice()).unwrap();
     assert!(kept.together, "the world keeps it");
-    // The setting in force asked again is dropped unheard.
+    // The setting in force asked again: nothing changes, and the asker
+    // alone hears it as it stands.
     let said = hall.told.len();
     together(&mut items, &mut hall, true);
-    assert_eq!(hall.told.len(), said);
+    assert_eq!(hall.told[said..], [(1, wire::Settings { together: true })]);
     // The world's process starts again over the same store: one who looks
     // hears what was kept.
     let mut again = Items::default();

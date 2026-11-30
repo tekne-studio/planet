@@ -27,13 +27,13 @@
 
 use std::collections::BTreeMap;
 
-use client::{Host, PADS, PartId, Relayed, Turn};
+use client::{Host, Level, PADS, PartId, Relayed, Turn};
 use items_world::{LOOK, RISE, SIT, TOGETHER, wire};
 use prost::Message;
 use serde::Serialize;
 
-use crate::Items;
 use crate::versus::{BEHIND_AT_ONCE, Holders, Runs, START_WAITS_S, Versus};
+use crate::{Items, Refusal};
 
 /// The stations this machine knows of, and the one it holds or asked for.
 #[derive(Default)]
@@ -265,10 +265,18 @@ impl Items {
     }
 
     /// Asks the world to play a game of several pads together, or each
-    /// their own: an admin's op, refused by the world at any other level.
+    /// their own: an admin's op, refused here at any other level as the
+    /// world would refuse it. The setting already in force is said again
+    /// at once, with nothing asked.
     pub(crate) fn choose_together(&mut self, on: bool, host: &mut Host<'_>) {
         if host.session().is_none() {
             return host.reject("with no world there is no setting to choose".into());
+        }
+        if host.level() != Some(Level::Admin) {
+            return crate::refuse(host, Refusal::Level);
+        }
+        if self.stations.together == Some(on) {
+            return self.say_settings(host);
         }
         host.send(TOGETHER, wire::Together { on }.encode_to_vec());
     }

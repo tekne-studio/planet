@@ -197,8 +197,10 @@ impl world::Plugin for Items {
                     return room.refuse(REFUSED_PAYLOAD);
                 };
                 let mut settings = settings(room);
+                // Nothing changes: the asker alone hears it as it stands,
+                // whatever it thought it was.
                 if settings.together == on {
-                    return;
+                    return room.tell(SETTINGS, settings.encode_to_vec(), &[who.session]);
                 }
                 settings.together = on;
                 room.keep(SETTINGS_KEY, settings.encode_to_vec());

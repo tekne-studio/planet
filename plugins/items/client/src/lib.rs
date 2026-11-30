@@ -102,8 +102,8 @@ pub enum Item {
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Refusal {
-    /// Placing is a builder's and an admin's, and the world named this
-    /// session a lower level.
+    /// What was asked is above the level the world named this session:
+    /// placing is a builder's and an admin's, a setting an admin's.
     Level,
     /// The pose asked for is no pose.
     Pose,
@@ -212,7 +212,8 @@ pub const HOME: &str = "home";
 /// `items.together`: the world's admin chooses whether a game of several
 /// pads is played together, a player a station, `"on":true`, or by each
 /// player on a copy of their own, the default. The world says it back to
-/// everyone with `settings`, and refuses it from any other level.
+/// everyone with `settings`, and to the asker alone when nothing changed;
+/// any other level is refused with `refused`, `level`.
 pub const TOGETHER: &str = "together";
 /// `items.hand`: whether the menu is open, the item in hand, `null` when
 /// none, the mode, the paint in hand, and the model's asset when one is in

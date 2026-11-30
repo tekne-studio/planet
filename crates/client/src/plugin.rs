@@ -1022,6 +1022,14 @@ impl Host<'_> {
         self.lent.level.is_some_and(|level| level >= Level::Builder)
     }
 
+    /// The level the last world to welcome this client named it, kept for
+    /// the session's life: `None` until one has. An op a plugin's world
+    /// half allows from a level above it is refused there; the plugin
+    /// refuses it first, and says why.
+    pub fn level(&self) -> Option<Level> {
+        self.lent.level
+    }
+
     fn permitted(&self) -> Result<(), Refusal> {
         match self.may_change() {
             true => Ok(()),

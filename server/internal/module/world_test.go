@@ -298,6 +298,14 @@ func TestOnlyAnAdminSaysAGameIsPlayedTogetherAndTheWorldKeepsIt(t *testing.T) {
 	if code := a.answer(); code != "" {
 		t.Fatalf("and lands: %q", code)
 	}
+	// Asked again, nothing changes: the asker hears it as it stands.
+	a.say(together(true))
+	if !a.settings() {
+		t.Fatal("the setting in force is said again to its asker")
+	}
+	if code := a.answer(); code != "" {
+		t.Fatalf("and lands: %q", code)
+	}
 
 	again := instance(t, dir, world.LevelAnonymous)
 	c, _ := dial(t, again)
