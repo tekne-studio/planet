@@ -121,8 +121,17 @@ export interface WebPlugin {
 	 * and hides the group while the controls are lent.
 	 */
 	Button?: Component<LayerProps>;
+	/**
+	 * Its settings, the world's: mounted in Settings > Plugins under its
+	 * switch while it is on, for one who may switch plugins. It asks and
+	 * hears through its seam, and shows what the world says is in force.
+	 */
+	Settings?: Component<LayerProps>;
 	/** The keys it asks for, for the help panel. */
 	hints?: readonly Hint[];
 	/** Reads a key of its own words: the thing and the verbs of what it offers to the prompt. */
 	words?: (key: string) => string;
 }
+
+/** A line of what a world's admin switches: a plugin, or a system of the core switched as one, with no settings of its own. */
+export type Switched = Pick<WebPlugin, 'name' | 'label' | 'Settings'>;

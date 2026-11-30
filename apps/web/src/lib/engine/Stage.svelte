@@ -28,7 +28,7 @@
 	import type { Control } from './controls';
 	import { padded, pressedBy } from './reads';
 	import Buttons from './Buttons.svelte';
-	import { layerProps, type LayerProps, type Reads } from '$lib/plugins/plugin';
+	import { layerProps, type LayerProps, type Reads, type Switched } from '$lib/plugins/plugin';
 	import {
 		checkCartridge,
 		readCover,
@@ -232,7 +232,7 @@
 	const pad = $derived(touch.current && lent);
 	// What a world's admin switches: the life of a world, a system of the
 	// core, then the plugins. The world says which are on, for both alike.
-	const switched: readonly { name: string; label: () => string }[] = [{ name: lifeLine, label: () => t('engine.life') }, ...plugins];
+	const switched: readonly Switched[] = [{ name: lifeLine, label: () => t('engine.life') }, ...plugins];
 
 	type Hear = (kind: string, event: Record<string, unknown>) => void;
 	const hearing = new Map<string, Set<Hear>>();
@@ -989,6 +989,7 @@
 				? {
 						list: switched,
 						on: isOn,
+						props: layerOf,
 						busy: session !== 'online' || switching !== null,
 						onturn: turn
 					}

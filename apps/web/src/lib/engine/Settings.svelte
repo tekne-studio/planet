@@ -1,6 +1,7 @@
 <script lang="ts">
 	import { Button, Checkbox, Knob, Knobs, LangSwitch, Panel, Segmented, Select, Slider, Tabs, panelId } from '$lib/ds';
 	import { t } from '$lib/i18n';
+	import type { LayerProps, Switched } from '$lib/plugins/plugin';
 	import { toneMaps, type Effects, type Loudness, type Presets, type ToneMap } from './index';
 	import type { DayRefused } from './protocol';
 	import { loudnessDefaults, markerKinds, matching, presetNames, shows, type Game, type Picture, type PresetName } from './settings';
@@ -13,13 +14,15 @@
 	// where this machine, its adapter and its road are. Sound is how loud each group of what
 	// is heard is, under everything and a mute. Game is what floats over the
 	// world: where I am, the markers, by kind, and the readout. Plugins, for
-	// who may switch them, with the length of the world's day; and the
-	// language. A front end only: it shows what the engine said is in force
+	// who may switch them, each one's settings under its switch while it is
+	// on, with the length of the world's day; and the language. A front end only: it shows what the engine said is in force
 	// and asks for changes, which the engine clamps and answers; the stage
 	// keeps the choices.
 	interface Switches {
-		list: readonly { name: string; label: () => string }[];
+		list: readonly Switched[];
 		on: (name: string) => boolean;
+		/** What a plugin's settings are mounted with: its seam and the core's readings. */
+		props: (name: string) => LayerProps;
 		/** Offline, or a switch on its way: none can be turned. */
 		busy: boolean;
 		onturn: (name: string, on: boolean) => void;
@@ -342,6 +345,11 @@
 							<Checkbox checked={plugins.on(plugin.name)} disabled={plugins.busy} onchange={(on) => plugins.onturn(plugin.name, on)}>
 								{plugin.label()}
 							</Checkbox>
+							{#if plugin.Settings && plugins.on(plugin.name)}
+								<div class="own">
+									<plugin.Settings {...plugins.props(plugin.name)} />
+								</div>
+							{/if}
 						{/each}
 					</div>
 				{/if}
@@ -440,6 +448,14 @@
 		display: flex;
 		flex-direction: column;
 		gap: var(--sp-1);
+	}
+	/* A plugin's settings, under its switch: in from the box's edge. */
+	.own {
+		display: flex;
+		flex-direction: column;
+		gap: var(--sp-1);
+		padding-left: var(--sp-6);
+		margin-bottom: var(--sp-2);
 	}
 	.day {
 		margin-top: var(--sp-6);

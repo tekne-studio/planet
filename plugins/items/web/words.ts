@@ -202,7 +202,9 @@ const en = {
 	'by.set': 'Changed last by {name}',
 	'by.nobody': 'a visitor',
 	'by.visitor': '{name}, a visitor',
-	'by.account': 'someone signed in'
+	'by.account': 'someone signed in',
+	'settings.together': 'Two players at a cabinet share one game',
+	'settings.together.note': 'Off, each player plays a copy of their own. On, a game for two is played together, at the pace of the slower link.'
 };
 
 const pt: typeof en = {
@@ -405,7 +407,9 @@ const pt: typeof en = {
 	'by.set': 'Alterado por último por {name}',
 	'by.nobody': 'um visitante',
 	'by.visitor': '{name}, um visitante',
-	'by.account': 'alguém com conta'
+	'by.account': 'alguém com conta',
+	'settings.together': 'Dois jogadores num fliperama dividem um jogo',
+	'settings.together.note': 'Desligado, cada um joga uma cópia sua. Ligado, um jogo para dois é jogado junto, no ritmo da conexão mais lenta.'
 };
 
 const zh: typeof en = {
@@ -608,7 +612,9 @@ const zh: typeof en = {
 	'by.set': '最后由 {name} 修改',
 	'by.nobody': '访客',
 	'by.visitor': '访客 {name}',
-	'by.account': '已登录的用户'
+	'by.account': '已登录的用户',
+	'settings.together': '同一台街机的两位玩家共玩一局',
+	'settings.together.note': '关闭时，每位玩家各玩自己的一份。开启时，双人游戏由两人一起玩，节奏取决于较慢的网络连接。'
 };
 
 export const t = words({ en, pt, zh });
