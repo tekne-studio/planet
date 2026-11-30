@@ -48,7 +48,7 @@ pub(crate) struct Stations {
     /// The station held, and the game played from it.
     playing: Option<Playing>,
     /// The station held when the link dropped, and how the game here ran.
-    dropped: Option<Asked>,
+    dropped: Option<Dropped>,
     /// The clock at the last turn, seconds: what is relayed between turns is
     /// heard then.
     now_s: f64,
@@ -70,6 +70,16 @@ struct Asked {
     since_s: f64,
     /// How the game here ran, kept from a station held before.
     ran: Runs,
+}
+
+/// A station held when the link dropped, kept to play again the way it was
+/// played: a station of the world's, or a copy of one's own.
+struct Dropped {
+    cabinet: u64,
+    station: usize,
+    /// How the game here ran.
+    ran: Runs,
+    alone: bool,
 }
 
 struct Playing {
@@ -195,10 +205,11 @@ impl Items {
 
     /// The station `cabinet` is played from, when its game is one of
     /// stations this machine does not sit at: played together, asked for,
-    /// the one it held before its link dropped while free, else the first
-    /// free; alone, that one or player 1's, played at once. Player 1's for a
-    /// game of one pad. Why not, when none is free or the world has not said
-    /// how such a game is played.
+    /// the one it held there before its link dropped while free, else the
+    /// first free; alone, player 1's, played at once. Player 1's for a game
+    /// of one pad. A game the link dropped is taken back only the way it
+    /// was played. Why not, when none is free or the world has not said how
+    /// such a game is played.
     pub(crate) fn sit(
         &mut self,
         host: &mut Host<'_>,
@@ -219,8 +230,7 @@ impl Items {
             .stations
             .dropped
             .take()
-            .filter(|dropped| dropped.cabinet == cabinet);
-        let kept = dropped.as_ref().map(|dropped| dropped.station);
+            .filter(|dropped| dropped.cabinet == cabinet && dropped.alone != together);
         let station = match together {
             true => {
                 let holders = self
@@ -229,11 +239,12 @@ impl Items {
                     .get(&cabinet)
                     .copied()
                     .unwrap_or_default();
+                let kept = dropped.as_ref().map(|dropped| dropped.station);
                 kept.filter(|&station| holders[station] == 0)
                     .or(self.stations.free(cabinet, plays))
                     .ok_or(HELD)?
             }
-            false => kept.unwrap_or(0),
+            false => 0,
         };
         self.rise(host);
         let ran = dropped.map(|dropped| dropped.ran).unwrap_or_default();
@@ -282,11 +293,11 @@ impl Items {
     /// kept in mind with how the game here ran, to play it again.
     pub(crate) fn rest_station(&mut self, host: &mut Host<'_>) {
         if let Some(playing) = &self.stations.playing {
-            self.stations.dropped = Some(Asked {
+            self.stations.dropped = Some(Dropped {
                 cabinet: playing.cabinet,
                 station: playing.versus.station(),
-                since_s: self.stations.now_s,
                 ran: playing.versus.history().clone(),
+                alone: playing.alone,
             });
         }
         self.rise(host);
