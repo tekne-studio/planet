@@ -9,8 +9,9 @@
 	// name dimmed above, what a tap does bright below. A hold's verb takes a
 	// third, smaller line, marked by the ring's glyph, which needs no words;
 	// while it is held the two swap weight, the hold coming forward as the
-	// ring fills. With no tap, the hold is the action. The whole card is the
-	// button.
+	// ring fills. With no tap, the hold is the action. A hint, what else the
+	// thing hears than the key, takes a last quiet line. The whole card is
+	// the button.
 	interface Props extends HTMLButtonAttributes {
 		/** The key to show; none on a touch screen, where a finger's mark stands in. */
 		key?: string;
@@ -19,6 +20,8 @@
 		action?: string;
 		/** What a hold does. */
 		hold?: string;
+		/** What else the thing hears than the key, quiet under the rest. */
+		hint?: string;
 		/** How far the hold's ring has closed, while it is held. */
 		closed: number | null;
 		/** Counts the taps that acted: each a fast sweep of the ring. */
@@ -27,7 +30,7 @@
 		pulse?: number;
 	}
 
-	let { key, title, action, hold, closed, taps = 0, pulse = 0, ...rest }: Props = $props();
+	let { key, title, action, hold, hint, closed, taps = 0, pulse = 0, ...rest }: Props = $props();
 
 	const holding = $derived(closed !== null && closed > 0);
 </script>
@@ -40,6 +43,7 @@
 		{#if hold}
 			<span class="hold" class:action={!action} class:forward={holding && action}><Ring {closed} />{hold}</span>
 		{/if}
+		{#if hint}<span class="hint">{hint}</span>{/if}
 	</span>
 </button>
 
@@ -72,8 +76,12 @@
 		white-space: nowrap;
 	}
 	.title,
-	.hold {
+	.hold,
+	.hint {
 		color: var(--on-world-quiet);
+	}
+	.hint {
+		margin-top: var(--sp-1);
 	}
 	.action,
 	.forward {

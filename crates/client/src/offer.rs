@@ -56,6 +56,10 @@ pub struct Offer {
     /// What a hold does, and how long its ring takes to close: for what is
     /// dear to undo. An offer has a tap, a hold or both.
     pub hold: Option<Hold>,
+    /// A line under the verbs, what else the thing hears than the key: a
+    /// picture viewed, the wheel and a click. A front end reads it in its
+    /// own way of being pressed.
+    pub hint: Option<&'static str>,
 }
 
 /// Where an offer stands, which says when it is offered.
@@ -105,6 +109,8 @@ pub struct Prompt {
     pub tap: Option<&'static str>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub hold: Option<Hold>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub hint: Option<&'static str>,
 }
 
 impl Prompt {
@@ -119,6 +125,7 @@ impl Prompt {
             thing: offer.thing,
             tap: offer.tap,
             hold: offer.hold,
+            hint: offer.hint,
         }
     }
 
@@ -371,6 +378,7 @@ mod tests {
             thing: "thing",
             tap: Some("use"),
             hold: None,
+            hint: None,
         }
     }
 

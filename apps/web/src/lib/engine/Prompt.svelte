@@ -21,7 +21,8 @@
 	// through the engine's own key path: the engine times it into a tap or
 	// a hold and says the ring closing. The press never takes the focus, so
 	// the keys stay the world's. A touch screen has no key: the card is it,
-	// and a long press holds.
+	// and a long press holds. A hint under the verbs is read in its touch
+	// form there, where the plugin has one: a tap, not a click.
 	interface Props {
 		prompt: Prompt | null;
 		at: PromptAt | null;
@@ -112,6 +113,13 @@
 
 	const EASE_MS = 120;
 
+	/** A hint in the plugin's words, its `.touch` form on a touch screen where it has one: a key it lacks comes back as it went. */
+	function hinted(hint: string, words: (key: string) => string): string {
+		const fingers = `${hint}.touch`;
+		const said = touch ? words(fingers) : fingers;
+		return said === fingers ? words(hint) : said;
+	}
+
 	const press = {
 		onpointerdown(event: PointerEvent) {
 			event.preventDefault();
@@ -130,6 +138,7 @@
 		title={words(prompt.thing)}
 		action={prompt.tap && words(prompt.tap)}
 		hold={prompt.hold && words(prompt.hold.verb)}
+		hint={prompt.hint && hinted(prompt.hint, words)}
 		closed={ring}
 		{taps}
 		{pulse}

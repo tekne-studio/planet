@@ -80,6 +80,7 @@ impl Items {
                     thing: word::CABINET,
                     tap: Some(word::LEAVE),
                     hold: None,
+                    hint: None,
                 }]
             }
             None if self.viewing.is_some() => Vec::new(),
@@ -101,6 +102,7 @@ impl Items {
                             thing: word::CABINET,
                             tap: Some(tap),
                             hold: None,
+                            hint: None,
                         })
                     })
                     .collect()

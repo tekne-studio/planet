@@ -74,6 +74,7 @@ impl Plugin for Thing {
             thing: "thing",
             tap: self.tap,
             hold: self.hold,
+            hint: None,
         }]);
     }
 
@@ -352,6 +353,7 @@ fn an_offer_with_no_tap_and_no_hold_is_refused_and_left_out() {
         thing: "pet",
         tap,
         hold,
+        hint: None,
     };
     let instant = Some(Hold {
         verb: "tame",

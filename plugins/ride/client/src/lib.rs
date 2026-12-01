@@ -404,6 +404,7 @@ impl Plugin for Ride {
                         word::LEAVE
                     }),
                     hold: (way == HORSE).then(|| held(host)).flatten(),
+                    hint: None,
                 }]
             }
             None => {
@@ -423,6 +424,7 @@ impl Plugin for Ride {
                             verb: word::RIDE,
                             ring_s: carry.mount_s as f32,
                         }),
+                        hint: None,
                     })
                     .collect()
             }

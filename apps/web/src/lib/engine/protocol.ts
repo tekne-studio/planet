@@ -221,6 +221,8 @@ export interface Prompt {
 	thing: string;
 	tap?: string;
 	hold?: Hold;
+	/** What else the thing hears than the key: a key of the plugin's words, read in its `.touch` form on a touch screen where it has one. */
+	hint?: string;
 }
 
 /** Where the prompt's point is on the screen, as fractions of it, and the body it keeps clear of. */

@@ -60,6 +60,11 @@ pub mod word {
     pub const PICTURE: &str = "picture";
     pub const VIDEO: &str = "video";
     pub const VIEW: &str = "view";
+    /// Under the card of a picture viewed whole: the wheel or a click
+    /// brings it closer.
+    pub const CLOSER: &str = "view.closer";
+    /// Under it seen close: a drag slides it, a click brings it whole.
+    pub const WHOLE: &str = "view.whole";
 }
 
 /// What a picture is called on its card: a video by its own word.
@@ -515,6 +520,7 @@ impl Items {
                     thing: word_of(host, id),
                     tap: Some(word::VIEW),
                     hold: None,
+                    hint: None,
                 })
                 .into_iter()
                 .collect();
@@ -610,6 +616,12 @@ impl Items {
         let thing = self
             .viewing
             .map_or(word::PICTURE, |viewing| word_of(host, viewing.picture));
+        // Under the card, what else it hears: where it is going, so a
+        // click that brings it whole says so at once.
+        let hint = self.viewing.map(|viewing| match viewing.detail.is_near() {
+            true => word::WHOLE,
+            false => word::CLOSER,
+        });
         vec![Offer {
             id: OFFER_LEAVE,
             on: On::Body,
@@ -617,6 +629,7 @@ impl Items {
             thing,
             tap: Some(play::word::LEAVE),
             hold: None,
+            hint,
         }]
     }
 
@@ -1979,6 +1992,22 @@ mod tests {
         assert!(!client.controls_lent());
     }
 
+    /// What the card of the picture viewed says under its verbs, as an
+    /// agent reads its offers.
+    fn hint_of(client: &mut Client) -> Option<&'static str> {
+        client.command_json(r#"{"type":"offers"}"#);
+        client
+            .drain_events()
+            .into_iter()
+            .find_map(|event| match event {
+                Event::Offers { offers } => offers
+                    .iter()
+                    .find(|offer| offer.prompt.id == OFFER_LEAVE)
+                    .and_then(|offer| offer.prompt.hint),
+                _ => None,
+            })
+    }
+
     /// How near the picture last said viewed is seen, its point on the
     /// clear part's middle, and where it lies on the view, in the events
     /// drained.
@@ -2011,6 +2040,8 @@ mod tests {
         let (_, [left, top, right, bottom]) = viewed_at(&mut client);
         let quad = quad_of(&mut client, row[0]);
         let whole_m = away_of(&mut client, &quad);
+        // Its card says the wheel or a click brings it closer.
+        assert_eq!(hint_of(&mut client), Some(word::CLOSER));
         // On it, a third of the way across and down: near about there.
         let at = [left + (right - left) / 3.0, top + (bottom - top) / 3.0];
         input.click(at.map(|n| n as f32));
@@ -2018,6 +2049,8 @@ mod tests {
         let (near, [l, t, r, b]) = detail_of(&mut client);
         assert!(near.near >= CLICK_NEAR, "{near:?}");
         assert!(client.controls_lent(), "still viewed");
+        // Near, that a drag slides it and a click brings it whole.
+        assert_eq!(hint_of(&mut client), Some(word::WHOLE));
         // What was clicked stays under the pointer.
         let under = [(at[0] - l) / (r - l), (at[1] - t) / (b - t)];
         assert!((under[0] - 1.0 / 3.0).abs() < 1e-3 && (under[1] - 1.0 / 3.0).abs() < 1e-3);
@@ -2029,10 +2062,11 @@ mod tests {
         );
         let out = quad.matrix3.x_axis.cross(quad.matrix3.y_axis).normalize();
         assert!(eye_of(&mut client).1.dot(-out) > 0.999_999);
-        // On it again: whole.
+        // On it again: whole, and the card says closer again.
         input.click([0.5, 0.5]);
         settle(&mut client, &mut input);
         assert_eq!(detail_of(&mut client).0, Detail::WHOLE);
+        assert_eq!(hint_of(&mut client), Some(word::CLOSER));
         assert!((away_of(&mut client, &quad) - whole_m).abs() < 1e-6);
         // Near, a click off it brings it whole; whole, one off it leaves.
         input.click(at.map(|n| n as f32));
