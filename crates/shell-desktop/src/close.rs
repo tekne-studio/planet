@@ -6,6 +6,10 @@
 //! middle, and as near as it comes slid to its top left corner, as an
 //! agent asks; the square one is also clicked near and back whole, neared
 //! by the wheel about a point and slid by a drag, as a shell hands them.
+//! Beside the room, the lone wall is hung as a gallery, two rows of three
+//! of mixed shapes: one is viewed whole with its neighbours in view and
+//! neared; a click on a neighbour brings it back whole, and, whole, goes
+//! to the neighbour; and from near, a step goes to the next one whole.
 //! Every frame is drawn in the desktop's shape and in an upright phone's,
 //! its clear part over where the pad stands, and between the two the view
 //! turns with a detail held. `close.html` lays them out, the clear part
@@ -16,41 +20,99 @@ use std::fmt::Write as _;
 use std::path::Path;
 
 use client::{Client, Event, Input, PartId};
+use glam::DVec3;
 use render::{Headless, write_png};
+use topology::BLOCK_M;
 
-use crate::gallery::{Room, ticked};
+use crate::gallery::{FEET_M, LONE, Room, quad_of, ticked};
 
 /// A picture hung: its name on the page, its pixels, the metres it hangs
-/// across and up, and its middle across from the body's column, metres.
+/// across and up, and where: its middle across from the body's column and
+/// its foot over the ground, metres.
 struct Painted {
     name: &'static str,
     px: [u32; 2],
     size_m: [f64; 2],
-    across_m: f64,
+    at_m: [f64; 2],
 }
 
-/// The pictures, the first the one the pointer handles.
+/// The pictures on the room's wall, the first the one the pointer handles.
 const PICTURES: [Painted; 3] = [
     Painted {
         name: "square",
         px: [1024, 1024],
         size_m: [2.0, 2.0],
-        across_m: -4.0,
+        at_m: [-4.0, FEET_M],
     },
     Painted {
         name: "wide",
         px: [2048, 1024],
         size_m: [3.0, 1.5],
-        across_m: 0.0,
+        at_m: [0.0, FEET_M],
     },
     Painted {
         name: "tall",
         px: [1024, 2048],
         size_m: [1.25, 2.5],
-        across_m: 4.0,
+        at_m: [4.0, FEET_M],
     },
 ];
-const SIZES: [[u32; 2]; 3] = [PICTURES[0].px, PICTURES[1].px, PICTURES[2].px];
+/// The lone wall's middle across from the body's column, metres.
+const LONE_M: f64 = LONE as f64 * BLOCK_M;
+/// The gallery on the lone wall: two rows 1.2 m tall, 0.4 m apart and
+/// each picture 0.4 m from the next, as the eye sees them from the left.
+/// The top row's middle one is the one viewed.
+const WALL: [Painted; 6] = [
+    Painted {
+        name: "top wide",
+        px: [1536, 1024],
+        size_m: [1.8, 1.2],
+        at_m: [LONE_M - 1.4, 2.1],
+    },
+    Painted {
+        name: "top tall",
+        px: [640, 960],
+        size_m: [0.8, 1.2],
+        at_m: [LONE_M + 0.3, 2.1],
+    },
+    Painted {
+        name: "top square",
+        px: [1024, 1024],
+        size_m: [1.2, 1.2],
+        at_m: [LONE_M + 1.7, 2.1],
+    },
+    Painted {
+        name: "bottom panorama",
+        px: [2048, 1024],
+        size_m: [2.4, 1.2],
+        at_m: [LONE_M - 1.45, FEET_M],
+    },
+    Painted {
+        name: "bottom square",
+        px: [1024, 1024],
+        size_m: [1.2, 1.2],
+        at_m: [LONE_M + 0.75, FEET_M],
+    },
+    Painted {
+        name: "bottom portrait",
+        px: [768, 1024],
+        size_m: [0.9, 1.2],
+        at_m: [LONE_M + 2.2, FEET_M],
+    },
+];
+/// Every picture's pixels, the room's wall first, by the index each is
+/// painted with.
+const SIZES: [[u32; 2]; 9] = [
+    PICTURES[0].px,
+    PICTURES[1].px,
+    PICTURES[2].px,
+    WALL[0].px,
+    WALL[1].px,
+    WALL[2].px,
+    WALL[3].px,
+    WALL[4].px,
+    WALL[5].px,
+];
 /// A shape of the view: its name, its pixels, and the part of it left
 /// clear, fractions from its top left, or `None` for the shell's margin
 /// round the middle.
@@ -84,6 +146,9 @@ const LINES: f32 = 6.0;
 const DRAG: [f32; 2] = [-0.12, 0.08];
 /// The detail held as the view turns: how near, and its middle.
 const TURNED: (f64, [f64; 2]) = (2.5, [0.3, 0.35]);
+/// How many lines the wheel nears a picture of the gallery by, about the
+/// clear part's middle.
+const WALL_LINES: f32 = 3.0;
 
 /// Writes the frames and `close.html` into `dir`; `boom_m` is how far
 /// behind the body its eye hangs.
@@ -92,11 +157,12 @@ pub fn run(client: &mut Client, boom_m: f64, dir: &Path) -> Result<(), String> {
     let mut input = Input::default();
     let room = Room::on_flattest(client, &mut input, boom_m, &SIZES)?;
     let mut hung = Vec::new();
-    for (index, picture) in PICTURES.iter().enumerate() {
+    for (index, picture) in PICTURES.iter().chain(&WALL).enumerate() {
         let at = (index, picture.px);
-        let id = room.hang(client, &mut input, at, picture.across_m, picture.size_m);
+        let id = room.hang(client, &mut input, at, picture.at_m, picture.size_m);
         hung.push(id.ok_or("--close: a picture was refused")?);
     }
+    let (hung, wall) = hung.split_at(PICTURES.len());
     client.command_json(r#"{"type":"items.edit","on":false}"#);
 
     let [wide, tall] = SHAPES[0].size;
@@ -107,6 +173,13 @@ pub fn run(client: &mut Client, boom_m: f64, dir: &Path) -> Result<(), String> {
         rows: Vec::new(),
         viewed: None,
         held: String::new(),
+        at: None,
+        names: PICTURES
+            .iter()
+            .chain(&WALL)
+            .zip(hung.iter().chain(wall))
+            .map(|(picture, id)| (*id, picture.name))
+            .collect(),
     };
     page.tick(client, 2);
     let (near, [x, y]) = TURNED;
@@ -116,11 +189,13 @@ pub fn run(client: &mut Client, boom_m: f64, dir: &Path) -> Result<(), String> {
             page.tick(client, 1);
             page.drawn(client, &stage, "after", "the view turned", None)?;
         }
-        for (index, (picture, id)) in PICTURES.iter().zip(&hung).enumerate() {
+        for (index, (picture, id)) in PICTURES.iter().zip(hung).enumerate() {
             let title = format!("{}: the {} picture", shape.name, picture.name);
             page.row(picture.name, title);
             page.viewed(client, &stage, *id, index == 0)?;
         }
+        page.row("wall", format!("{}: a gallery wall", shape.name));
+        page.walked(client, &stage, wall)?;
         if n + 1 < SHAPES.len() {
             let title = format!(
                 "{} turned {}, a detail held",
@@ -171,8 +246,9 @@ impl Stage {
     }
 }
 
-/// The frames drawn, a row at a time; the shell's input and renderer; and
-/// the picture the view last said it holds, and how.
+/// The frames drawn, a row at a time; the shell's input and renderer; the
+/// picture the view last said it holds, how, and where it lies on the
+/// view; and each picture's name on the page.
 struct Page<'a> {
     dir: &'a Path,
     input: Input,
@@ -180,6 +256,8 @@ struct Page<'a> {
     rows: Vec<Row>,
     viewed: Option<PartId>,
     held: String,
+    at: Option<[f64; 4]>,
+    names: Vec<(PartId, &'static str)>,
 }
 
 /// A row of frames: the name its files take, and its title on the page.
@@ -213,6 +291,9 @@ impl Page<'_> {
             match event {
                 Event::Plugin(event) if event["type"] == "items.viewing" => {
                     self.viewed = event["part"].as_u64().map(PartId);
+                    self.at = event["at"]
+                        .as_array()
+                        .map(|at| [0, 1, 2, 3].map(|i| at[i].as_f64().unwrap_or(f64::NAN)));
                     self.held = match (event["near"].as_f64(), event["middle"].as_array()) {
                         (Some(near), Some(middle)) => {
                             let [x, y] = [0, 1].map(|i| middle[i].as_f64().unwrap_or(f64::NAN));
@@ -274,6 +355,107 @@ impl Page<'_> {
         self.drawn(client, stage, "corner", said, None)
     }
 
+    /// The gallery `wall`, as a person walks it: its top row's middle one
+    /// viewed whole and neared by the wheel; a click on the one to its
+    /// right, near and then whole; that one neared and stepped left from;
+    /// and neared again and stepped down from.
+    fn walked(
+        &mut self,
+        client: &mut Client,
+        stage: &Stage,
+        wall: &[PartId],
+    ) -> Result<(), String> {
+        let middle = stage.on_clear([0.5, 0.5]);
+        self.ask(client, &format!(r#""part":{}"#, wall[1].0));
+        self.drawn(
+            client,
+            stage,
+            "whole",
+            "viewed, its neighbours in view",
+            None,
+        )?;
+        self.wheeled(client, middle);
+        let said = format!("the wheel, {WALL_LINES} lines about the middle");
+        self.drawn(client, stage, "near", &said, Some(middle))?;
+        let (at, said) = match self.beside(client, stage, wall[2]) {
+            Some(at) => (at, "near, clicked on the one beside: whole"),
+            None => (
+                stage.on_clear([0.97, 0.5]),
+                "near, nothing beside in view, clicked at the edge: whole",
+            ),
+        };
+        self.clicked(client, at);
+        self.drawn(client, stage, "beside-near", said, Some(at))?;
+        match self.beside(client, stage, wall[2]) {
+            Some(at) => {
+                self.clicked(client, at);
+                let said = "whole, clicked on the one beside: that one";
+                self.drawn(client, stage, "beside-whole", said, Some(at))?;
+            }
+            None => {
+                self.stepped(client, "ArrowRight");
+                let said = "whole, the one beside out of view, so right: that one";
+                self.drawn(client, stage, "beside-whole", said, None)?;
+            }
+        }
+        self.wheeled(client, middle);
+        self.stepped(client, "ArrowLeft");
+        let said = "neared by the wheel, then left: the one before, whole";
+        self.drawn(client, stage, "stepped", said, None)?;
+        self.wheeled(client, middle);
+        self.stepped(client, "ArrowDown");
+        let said = "neared by the wheel, then down: the one below, whole";
+        self.drawn(client, stage, "stepped-down", said, None)
+    }
+
+    /// The wheel turned [`WALL_LINES`] lines in at `at`, come to rest.
+    fn wheeled(&mut self, client: &mut Client, at: [f32; 2]) {
+        self.input.pointer = Some(at);
+        self.input.zoom = WALL_LINES;
+        self.tick(client, REST);
+        self.input.pointer = None;
+    }
+
+    /// A click at `at`, come to rest.
+    fn clicked(&mut self, client: &mut Client, at: [f32; 2]) {
+        self.input.pointer = Some(at);
+        self.input.click(at);
+        self.tick(client, REST);
+        self.input.pointer = None;
+    }
+
+    /// A key of the arrows pressed and let go, come to rest.
+    fn stepped(&mut self, client: &mut Client, code: &str) {
+        self.input.play(code, true);
+        self.tick(client, 1);
+        self.input.play(code, false);
+        self.tick(client, REST);
+    }
+
+    /// Where on the view a click meets `picture`, a neighbour to the right
+    /// of the one viewed: the middle of what of it shows past the one
+    /// viewed, across the whole view and down the clear part, or `None`
+    /// where none of it does.
+    fn beside(&mut self, client: &mut Client, stage: &Stage, picture: PartId) -> Option<[f32; 2]> {
+        let camera = client.settled_frame().camera;
+        let quad = quad_of(client, picture)?;
+        let edge = quad.matrix3.x_axis / 2.0;
+        let seen = |at: DVec3| on_view(&camera, stage.size, at);
+        let [[x0, _], [x1, _], [_, y]] = [
+            quad.translation - edge,
+            quad.translation + edge,
+            quad.translation,
+        ]
+        .map(seen);
+        let [_, top, _, bottom] = stage.clear;
+        let past = self.at.map_or(0.0, |[_, _, viewed_right, _]| viewed_right);
+        let shows = [x0.min(x1).max(past).max(0.0), x0.max(x1).min(1.0)];
+        (shows[1] - shows[0] > 0.01).then(|| {
+            let y = y.clamp(top + 0.01, bottom - 0.01);
+            [(shows[0] + shows[1]) / 2.0, y].map(|n| n as f32)
+        })
+    }
+
     /// Draws a frame from the body's eye into the last row, `ring` round
     /// the pointer.
     fn drawn(
@@ -293,8 +475,15 @@ impl Page<'_> {
         let file = format!("{}-{}-{name}.png", stage.shape, row.slug);
         let [wide, tall] = stage.size;
         write_png(&self.dir.join(&file), wide, tall, &pixels)?;
+        let name = self
+            .viewed
+            .and_then(|id| self.names.iter().find(|(named, _)| *named == id))
+            .map_or("nothing", |(_, name)| name);
         let caption = match measured {
-            Some(measured) => format!("{}: {said}; {}; {measured}", stage.shape, self.held),
+            Some(measured) => format!(
+                "{}: {said}; the {name} picture {}; {measured}",
+                stage.shape, self.held
+            ),
             None => format!("{}: {said}; {}", stage.shape, self.held),
         };
         log::info!("{file}: {caption}");
@@ -344,4 +533,14 @@ impl Page<'_> {
         }
         out
     }
+}
+
+/// Where `at` lies on a view of `[wide, tall]` pixels from `camera`,
+/// fractions from its top left.
+fn on_view(camera: &scene::Camera, [wide, tall]: [u32; 2], at: DVec3) -> [f64; 2] {
+    let seen = camera.rotation.inverse() * (at - camera.position);
+    let half = (f64::from(camera.fov_y) / 2.0).tan();
+    let aspect = f64::from(wide) / f64::from(tall);
+    let [x, y] = [seen.x / -seen.z, seen.y / -seen.z];
+    [0.5 + x / (2.0 * half * aspect), 0.5 - y / (2.0 * half)]
 }

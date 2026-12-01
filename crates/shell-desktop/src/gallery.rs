@@ -32,13 +32,13 @@ const SIDES: i32 = 13;
 const HIGH: i32 = 12;
 /// The lone wall: in line with the room's front, its middle `LONE` cells
 /// across from the body's column and `LONE_HALF` each way of it.
-const LONE: i32 = 40;
+pub(crate) const LONE: i32 = 40;
 const LONE_HALF: i32 = 8;
 /// The pictures: square, metres on a side, their middles across from the
 /// body's column, metres, and their feet over the ground.
 const SIDE_M: f64 = 5.0;
 const HUNG: [f64; 2] = [-2.75, 2.75];
-const FEET_M: f64 = 0.5;
+pub(crate) const FEET_M: f64 = 0.5;
 /// When the eye's way is drawn, frames at 60 a second after the tap, and
 /// when it is at rest.
 const WAY: [u32; 3] = [5, 10, 15];
@@ -60,8 +60,14 @@ pub fn run(client: &mut Client, size: [u32; 2], boom_m: f64, dir: &Path) -> Resu
     let room = Room::on_flattest(client, &mut input, boom_m, &SIZES)?;
     let refused = || "--gallery: a picture was refused".to_owned();
     let square = |client: &mut Client, input: &mut Input, index: usize, across_m: f64| {
-        room.hang(client, input, (index, SIZES[index]), across_m, [SIDE_M; 2])
-            .ok_or_else(refused)
+        room.hang(
+            client,
+            input,
+            (index, SIZES[index]),
+            [across_m, FEET_M],
+            [SIDE_M; 2],
+        )
+        .ok_or_else(refused)
     };
     let left = square(client, &mut input, 0, HUNG[0])?;
     let right = square(client, &mut input, 1, HUNG[1])?;
@@ -171,10 +177,19 @@ fn painted_name(index: usize) -> String {
 }
 
 /// The `index`th picture, `[width, height]` pixels: its colour lighter to
-/// the top, a white border and circle, and a dark grid of eight a side
-/// and its diagonals, so a cut or a stretch shows.
+/// the top, a yellow border and circle, and a dark grid of eight a side
+/// and its diagonals, so a cut or a stretch shows. The border is a colour
+/// no wall of the room is, so where the picture ends shows against one.
 fn painted(index: usize, [width, height]: [u32; 2]) -> scene::Image {
-    let hue = [[214, 96, 52], [46, 140, 168], [92, 150, 64]][index % 3];
+    let hues = [
+        [214, 96, 52],
+        [46, 140, 168],
+        [92, 150, 64],
+        [150, 84, 170],
+        [200, 110, 150],
+        [60, 96, 176],
+    ];
+    let hue = hues[index % hues.len()];
     let [w, h] = [width, height].map(f64::from);
     let thin = 3.0 / w.min(h);
     let aspect = w / h;
@@ -191,7 +206,7 @@ fn painted(index: usize, [width, height]: [u32; 2]) -> scene::Image {
             let diagonal = (fx - fy).abs() < thin || (fx + fy - 1.0).abs() < thin;
             let lit = 0.7 + 0.3 * (1.0 - fy);
             let [r, g, b] = if edge < 0.03 || ring {
-                [245, 245, 240]
+                [250, 204, 40]
             } else if grid(ax) || grid(ay) || diagonal {
                 [24, 24, 28]
             } else {
@@ -310,14 +325,14 @@ impl Room {
 
     /// Hangs the `index`th picture painted, of `px` pixels, on the face of
     /// the front wall, `size_m` metres across and up, its middle `across_m`
-    /// from the body's column, its back on the wall: its name, or `None`
-    /// refused.
+    /// from the body's column and its foot `feet_m` over the ground, its
+    /// back on the wall: its name, or `None` refused.
     pub(crate) fn hang(
         &self,
         client: &mut Client,
         input: &mut Input,
         (index, [width, height]): (usize, [u32; 2]),
-        across_m: f64,
+        [across_m, feet_m]: [f64; 2],
         [wide_m, tall_m]: [f64; 2],
     ) -> Option<PartId> {
         let before = client.parts().all().count();
@@ -337,7 +352,7 @@ impl Room {
                 + a * f64::from(self.ahead[i])
                 + s * f64::from(self.across[i])
         });
-        let h = self.ground + FEET_M / BLOCK_M;
+        let h = self.ground + feet_m / BLOCK_M;
         // A picture's front is its -y, turned to face the room.
         let turn = f64::from(-self.ahead[0])
             .atan2(f64::from(self.ahead[1]))
@@ -364,7 +379,7 @@ fn over(client: &mut Client, pictures: [PartId; 2]) -> Option<(DVec3, DQuat)> {
 
 /// Where a picture shows, `x` across it and `y` up, its middle the
 /// translation.
-fn quad_of(client: &mut Client, id: PartId) -> Option<DAffine3> {
+pub(crate) fn quad_of(client: &mut Client, id: PartId) -> Option<DAffine3> {
     Some(client.host("shot").part_transform(id)? * IMAGE_QUAD)
 }
 
