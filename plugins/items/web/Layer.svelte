@@ -110,7 +110,8 @@
 {#if resetting}
 	<Reset {resetting} />
 {/if}
-{#if viewing?.name}
+<!-- Seen close, the name gives way to the picture. -->
+{#if viewing?.name && viewing.near <= 1}
 	<Caption name={viewing.name} at={viewing.at} />
 {/if}
 {#if !(lent && touch)}

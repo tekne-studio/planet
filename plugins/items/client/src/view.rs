@@ -14,11 +14,22 @@
 //!
 //! The picture's wall is one set ([`Wall`]): left and right step it in
 //! reading order, up and down go to the nearest picture above or below,
-//! the controls reading only the ways it steps, read again as its pictures
-//! change. A click on another picture in view goes to it; a click anywhere
-//! else, E on "Picture [E] Leave", Escape, or a touch screen's leave
-//! button gives the controls back, and the eye eases home. So does the
-//! items menu opened; a body in a passage views nothing.
+//! each whole, the controls reading only the ways it steps, read again as
+//! its pictures change. A click on another picture in view goes to it;
+//! E on "Picture [E] Leave", Escape, or a touch screen's leave button gives
+//! the controls back, and the eye eases home. So does the items menu
+//! opened; a body in a passage views nothing.
+//!
+//! A picture viewed is seen close ([`Detail`]): the eye stands nearer it,
+//! square to it still, and slides along its plane. The wheel and two
+//! fingers near it about the pointer, and a drag slides it, at once, so
+//! what is under the pointer stays there. A click on the picture nears it
+//! about the point clicked, and on it again brings it back whole; a click
+//! off it brings it back whole, and, whole, leaves. Each of these eases,
+//! as the eye does to the view. The picture never leaves the clear part,
+//! and comes no nearer than where a texel of it covers two pixels
+//! ([`Whole`]). The view reads the pointer while it holds the controls, so
+//! a touch screen leaves the fingers on the clear part to it.
 //!
 //! The eye is a view, and passes where a body would not: it draws from
 //! just past what stands between it and the picture ([`cleared`]), so a
@@ -29,13 +40,14 @@
 //! the eye.
 //!
 //! An agent views by the same words: `act` on the offer, or `items.view`
-//! with a picture by its part, at any distance, or a step along its wall
-//! or up it; `leave` to come back.
+//! with a picture by its part, at any distance, how near and where, or a
+//! step along its wall or up it; `leave` to come back.
 
 use std::cmp::Ordering;
 
 use client::{
-    EYE_NEAR_M, Eye, Host, IMAGE_QUAD, Look, OFFER_REACH_M, Offer, On, Pad, PartId, Shape, Turn,
+    EASE_S, EYE_NEAR_M, Eye, Host, IMAGE_QUAD, Look, OFFER_REACH_M, Offer, On, Pad, PartId,
+    PictureLevel, Shape, Turn,
 };
 use glam::{DAffine3, DMat3, DVec3};
 use serde::Serialize;
@@ -70,8 +82,11 @@ pub const OFFER_VIEW: u64 = OFFER_LEAVE + 1;
 
 /// `items.viewing`: the picture viewed, by its name, what its builder
 /// calls it, and where it lies on the view once the eye is before it,
-/// fractions from its top left, `[left, top, right, bottom]`, said again
-/// as the view changes shape; `null`s when none is.
+/// fractions from its top left, `[left, top, right, bottom]`; how near it
+/// is seen, `near` times as large as whole, and the point of it on the
+/// clear part's middle, `middle`, fractions of it from its top left as the
+/// eye sees it ([`Detail`]). Said again as the view changes shape and as
+/// it is seen nearer or slid; `null`s when none is.
 pub const VIEWING: &str = "viewing";
 
 /// How much of the part of the view left clear a picture viewed fills,
@@ -102,6 +117,13 @@ const PAST_M: f64 = 0.01;
 /// as the cosine of the angle: the same wall, faced the same way.
 const SAME_FACING: f64 = 0.985;
 
+/// How many pixels of the view a texel of a picture covers, as near as it
+/// is seen: nearer shows no more of it.
+const TEXEL_PX: f64 = 2.0;
+
+/// How near a click brings a picture seen whole at least: twice as large.
+const CLICK_NEAR: f64 = 2.0;
+
 /// The picture viewed, while the controls are lent to the view.
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub(crate) struct Viewing {
@@ -120,6 +142,258 @@ pub(crate) struct Viewing {
     /// The count of the parts' changes its wall was read at
     /// ([`client::Parts::changed`]): read again once it moves.
     walled: u64,
+    /// How close it is asked to be seen, within the bounds.
+    detail: Detail,
+    /// What was shown as the detail was last asked, and the clock then:
+    /// what is shown eases from it, none once it is there.
+    ease: Option<(Detail, f64)>,
+    /// The clock at the last turn, seconds.
+    now_s: f64,
+}
+
+impl Viewing {
+    /// The detail shown now: eased from what was shown toward the one
+    /// asked.
+    fn shown(&self) -> Detail {
+        match self.ease {
+            Some((from, since_s)) => {
+                from.toward(self.detail, smooth((self.now_s - since_s) / EASE_S))
+            }
+            None => self.detail,
+        }
+    }
+
+    /// Shows `detail` at once: the pointer holds the picture.
+    fn go(&mut self, detail: Detail) {
+        self.detail = detail;
+        self.ease = None;
+    }
+
+    /// Eases to `detail` from what is shown.
+    fn ease_to(&mut self, detail: Detail) {
+        self.ease = Some((self.shown(), self.now_s));
+        self.detail = detail;
+    }
+
+    /// The clock moves on to `now_s`: an ease there ends.
+    fn tick(&mut self, now_s: f64) {
+        self.now_s = now_s;
+        if self
+            .ease
+            .is_some_and(|(_, since_s)| now_s - since_s >= EASE_S)
+        {
+            self.ease = None;
+        }
+    }
+}
+
+/// How close a picture viewed is seen: `near` times as large on the view
+/// as whole, never less than 1, with `middle` on the clear part's middle,
+/// the point of it as fractions from its top left as the eye sees it.
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub(crate) struct Detail {
+    pub(crate) near: f64,
+    pub(crate) middle: [f64; 2],
+}
+
+impl Detail {
+    /// The picture whole, its middle on the clear part's.
+    pub(crate) const WHOLE: Detail = Detail {
+        near: 1.0,
+        middle: [0.5, 0.5],
+    };
+
+    /// Whether it is seen nearer than whole.
+    fn is_near(&self) -> bool {
+        self.near > 1.0 + 1e-6
+    }
+
+    /// `t` of the way from it to `to`, 0 to 1. What of the picture the view
+    /// spans, `1 / near`, and the middle each move evenly, so a point the
+    /// eye nears about stays where it is on the view the whole way.
+    fn toward(self, to: Detail, t: f64) -> Detail {
+        let span = |detail: Detail| 1.0 / detail.near;
+        let between = |a: f64, b: f64| a + (b - a) * t;
+        Detail {
+            near: 1.0 / between(span(self), span(to)),
+            middle: [0, 1].map(|i| between(self.middle[i], to.middle[i])),
+        }
+    }
+
+    /// The piece of the picture framed as the whole one is, fractions of
+    /// it, `[left, top, right, bottom]`: `near` times smaller, about
+    /// `middle`.
+    fn framed(&self) -> [f64; 4] {
+        let half = 0.5 / self.near;
+        let [x, y] = self.middle;
+        [x - half, y - half, x + half, y + half]
+    }
+}
+
+/// A picture framed whole on a view, as it bounds a detail of it: where it
+/// lies on the view whole, fractions from its top left, `[left, top,
+/// right, bottom]`; the part of the view left clear; and how near it may
+/// be seen, as far as a texel of the most the picture is drawn at covers
+/// [`TEXEL_PX`] pixels, never less than whole.
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub(crate) struct Whole {
+    at: [f64; 4],
+    clear: [f64; 4],
+    most: f64,
+}
+
+impl Whole {
+    /// The picture lying at `at` on the view `eye` sees, `texels_tall`
+    /// texels tall as it is drawn at most.
+    pub(crate) fn of(at: [f64; 4], eye: &Eye, texels_tall: f64) -> Whole {
+        let tall_px = (at[3] - at[1]) * eye.height_px;
+        Whole {
+            at,
+            clear: eye.clear,
+            most: (texels_tall * TEXEL_PX / tall_px.max(f64::EPSILON)).max(1.0),
+        }
+    }
+
+    /// How large the picture lies on the view whole, fractions of it,
+    /// across and down.
+    fn size(&self) -> [f64; 2] {
+        let [left, top, right, bottom] = self.at;
+        [right - left, bottom - top].map(|n| n.max(f64::EPSILON))
+    }
+
+    /// The middle of the part of the view left clear, fractions of it.
+    fn middle(&self) -> [f64; 2] {
+        let [left, top, right, bottom] = self.clear;
+        [(left + right) / 2.0, (top + bottom) / 2.0]
+    }
+
+    /// How much of the picture the clear part spans at `near`, across and
+    /// down, fractions of it: past 1, the picture fits that way.
+    fn spans(&self, near: f64) -> [f64; 2] {
+        let [left, top, right, bottom] = self.clear;
+        let (clear, size) = ([right - left, bottom - top], self.size());
+        [0, 1].map(|i| clear[i].max(0.0) / (size[i] * near))
+    }
+
+    /// `detail` held within what may be seen: no nearer than the bound,
+    /// never farther than whole, and its middle where the picture's edges
+    /// stay at or past the clear part's, or on the picture's middle along a
+    /// way it fits.
+    pub(crate) fn hold(&self, detail: Detail) -> Detail {
+        let near = match detail.near.is_finite() {
+            true => detail.near.clamp(1.0, self.most),
+            false => 1.0,
+        };
+        let spans = self.spans(near);
+        let middle = [0, 1].map(|i| match spans[i] >= 1.0 || !detail.middle[i].is_finite() {
+            true => 0.5,
+            false => detail.middle[i].clamp(spans[i] / 2.0, 1.0 - spans[i] / 2.0),
+        });
+        Detail { near, middle }
+    }
+
+    /// The point of the picture at `point` of the view, seen at `detail`,
+    /// fractions of it from its top left.
+    fn under(&self, detail: Detail, point: [f64; 2]) -> [f64; 2] {
+        let (size, middle) = (self.size(), self.middle());
+        [0, 1].map(|i| detail.middle[i] + (point[i] - middle[i]) / (size[i] * detail.near))
+    }
+
+    /// `detail` brought to `near` about `point` of the view: what is under
+    /// it stays there, as far as the bounds let it.
+    pub(crate) fn about(&self, detail: Detail, point: [f64; 2], near: f64) -> Detail {
+        let under = self.under(detail, point);
+        let near = self.hold(Detail { near, ..detail }).near;
+        let (size, middle) = (self.size(), self.middle());
+        self.hold(Detail {
+            near,
+            middle: [0, 1].map(|i| under[i] - (point[i] - middle[i]) / (size[i] * near)),
+        })
+    }
+
+    /// `detail` slid by `drag`, fractions of the view, x right and y down:
+    /// what is under the pointer moves with it.
+    pub(crate) fn slid(&self, detail: Detail, drag: [f64; 2]) -> Detail {
+        let size = self.size();
+        self.hold(Detail {
+            middle: [0, 1].map(|i| detail.middle[i] - drag[i] / (size[i] * detail.near)),
+            ..detail
+        })
+    }
+
+    /// How near a click on the picture seen whole brings it: until it
+    /// fills the clear part both ways, [`CLICK_NEAR`] at least, as far as
+    /// the bound.
+    fn click_near(&self) -> f64 {
+        let [across, down] = self.spans(1.0);
+        across.max(down).max(CLICK_NEAR).min(self.most)
+    }
+
+    /// Where the picture lies on the view at `detail`, fractions from its
+    /// top left, `[left, top, right, bottom]`.
+    pub(crate) fn at(&self, detail: Detail) -> [f64; 4] {
+        let (size, middle) = (self.size(), self.middle());
+        let [x, y] = detail.middle;
+        let [wide, tall] = size.map(|n| n * detail.near);
+        [
+            middle[0] - x * wide,
+            middle[1] - y * tall,
+            middle[0] + (1.0 - x) * wide,
+            middle[1] + (1.0 - y) * tall,
+        ]
+    }
+
+    /// The piece of the picture the clear part shows at `detail`,
+    /// fractions of it, `[left, top, right, bottom]`.
+    fn shown(&self, detail: Detail) -> [f64; 4] {
+        let spans = self.spans(detail.near);
+        let [x, y] = detail.middle;
+        [
+            (x - spans[0] / 2.0).max(0.0),
+            (y - spans[1] / 2.0).max(0.0),
+            (x + spans[0] / 2.0).min(1.0),
+            (y + spans[1] / 2.0).min(1.0),
+        ]
+    }
+}
+
+/// Smoothly from 0 to 1 as `t` goes from 0 to 1.
+fn smooth(t: f64) -> f64 {
+    let t = t.clamp(0.0, 1.0);
+    t * t * (3.0 - 2.0 * t)
+}
+
+/// The piece of a quad, `x` across and `y` up, between fractions of it
+/// from its top left, `[left, top, right, bottom]`, as a quad.
+fn piece(quad: &DAffine3, [left, top, right, bottom]: [f64; 4]) -> DAffine3 {
+    DAffine3 {
+        matrix3: DMat3::from_cols(
+            quad.matrix3.x_axis * (right - left),
+            quad.matrix3.y_axis * (bottom - top),
+            quad.matrix3.z_axis,
+        ),
+        translation: quad.transform_point3(DVec3::new(
+            (left + right) / 2.0 - 0.5,
+            0.5 - (top + bottom) / 2.0,
+            0.0,
+        )),
+    }
+}
+
+/// How many texels tall the picture `picture` is drawn at most.
+fn texels_tall(host: &Host<'_>, picture: PartId) -> f64 {
+    match host.parts().get(picture).map(|(_, part)| part.shape) {
+        Some(Shape::Image(media)) => client::height_texels(&media, PictureLevel::Full),
+        _ => 1.0,
+    }
+}
+
+/// A picture framed for the view: the look before it whole, the side it
+/// is seen from, and how it lies on the view whole.
+struct Framed {
+    look: Look,
+    side: Side,
+    whole: Whole,
 }
 
 #[derive(Serialize)]
@@ -127,6 +401,8 @@ struct Viewed {
     part: Option<u64>,
     name: Option<String>,
     at: Option<[f32; 4]>,
+    near: Option<f32>,
+    middle: Option<[f32; 2]>,
 }
 
 /// A side of a picture: the one its front faces out of, or behind it. A
@@ -213,7 +489,8 @@ impl Hung {
 
 impl Items {
     /// The view's turn: while a picture is viewed, the eye follows it, the
-    /// pad steps along its wall and a click goes to another picture or
+    /// pad steps along its wall, the wheel, two fingers and a drag see it
+    /// close, and a click goes to another picture, nears or backs, or
     /// leaves; otherwise the picture pointed at or near is offered. Says
     /// the offers it makes.
     pub(crate) fn view_turn(&mut self, turn: &Turn<'_>, host: &mut Host<'_>) -> Vec<Offer> {
@@ -242,14 +519,15 @@ impl Items {
                 .into_iter()
                 .collect();
         };
-        // A click on another picture in view goes to it; anywhere else,
-        // the view is left.
+        // A click on another picture in view goes to it, whole. One on the
+        // picture viewed nears it or brings it back whole, and so does one
+        // off it while it is near; whole, one off it leaves.
+        let mut toggled = false;
         if turn.clicked {
-            let other = pointed(host, &turn.eye)
-                .map(|(id, _)| id)
-                .filter(|&id| id != viewing.picture);
-            match other {
-                Some(other) => self.view(other, host),
+            match pointed(host, &turn.eye).map(|(id, _)| id) {
+                Some(other) if other != viewing.picture => self.view(other, host),
+                Some(_) => toggled = true,
+                None if viewing.detail.is_near() => toggled = true,
                 None => {
                     self.leave_view(host);
                     return Vec::new();
@@ -277,7 +555,8 @@ impl Items {
         // The picture may move, and the view change shape: the eye goes
         // with them, and where it lies is said again.
         if let Some(mut viewing) = self.viewing
-            && let Some((look, at, side)) = self.framing(host, viewing.picture, viewing.side)
+            && let Some(Framed { look, side, whole }) =
+                self.framing(host, viewing.picture, viewing.side)
         {
             // A picture hung, moved or taken away, or the side it is seen
             // from closed: the wall is read again for the ways it steps.
@@ -288,7 +567,39 @@ impl Items {
                 viewing.reads =
                     wall_of(host, viewing.picture, side).map_or(Pad::NONE, |wall| wall.reads());
             }
+            viewing.tick(turn.now_s);
+            let pointer = turn.eye.pointer;
+            // The wheel, two fingers and a drag hold the picture under the
+            // pointer as it nears and slides: at once.
+            if turn.zoom != 0.0 {
+                let shown = viewing.shown();
+                viewing.go(whole.about(shown, pointer, shown.near * turn.nearer()));
+            }
+            if turn.drag != [0.0; 2] {
+                viewing.go(whole.slid(viewing.shown(), turn.drag));
+            }
+            if toggled {
+                viewing.ease_to(match viewing.detail.is_near() {
+                    true => Detail::WHOLE,
+                    false => whole.about(viewing.shown(), pointer, whole.click_near()),
+                });
+            }
+            // Held again as the view changes shape: what it shows kept as
+            // well as the bounds let.
+            viewing.detail = whole.hold(viewing.detail);
+            let shown = whole.hold(viewing.shown());
+            let look = match shown.is_near() {
+                true => Hung::of(host, viewing.picture)
+                    .and_then(|hung| close(host, &hung.seen(side), &whole, shown, &turn.eye))
+                    .map(|close| Look {
+                        shows: look.shows,
+                        ..close
+                    })
+                    .unwrap_or(look),
+                false => look,
+            };
             host.hold_controls(Some(look), viewing.reads);
+            let at = whole.at(viewing.detail);
             let moved = (0..4).any(|i| (at[i] - viewing.at[i]).abs() > 1e-4);
             viewing.at = at;
             self.viewing = Some(viewing);
@@ -337,24 +648,54 @@ impl Items {
         if self.played.is_some() {
             return host.reject("a cabinet is played".into());
         }
-        let Some((look, at, side)) = self.framing(host, picture, side) else {
+        let Some(Framed { look, side, whole }) = self.framing(host, picture, side) else {
             return host.reject(format!("part {} is no picture to view", picture.0));
         };
         let reads = wall_of(host, picture, side).map_or(Pad::NONE, |wall| wall.reads());
         if !host.hold_controls(Some(look), reads) {
             return host.reject(play::IN_PASSAGE.into());
         }
+        // The wheel, fingers on the clear part and a drag are the view's.
+        host.read_pointer(true);
         // Every way counts as held as a view starts: one held then, a stick
         // pushed as the other thumb taps, steps only pressed again.
         let held = self.viewing.map_or(Pad::ALL, |viewing| viewing.held);
         self.viewing = Some(Viewing {
             picture,
             held,
-            at,
+            at: whole.at(Detail::WHOLE),
             side,
             reads,
             walled: host.parts().changed(),
+            detail: Detail::WHOLE,
+            ease: None,
+            now_s: self.viewing.map_or(0.0, |viewing| viewing.now_s),
         });
+        self.say_viewing(host);
+    }
+
+    /// Sees the picture viewed `near` times as large as whole, with
+    /// `middle` on the clear part's middle, fractions of it from its top
+    /// left as the eye sees it, eased there: what is not said stays, and
+    /// what lies past the bounds is held within them.
+    pub(crate) fn view_detail(
+        &mut self,
+        near: Option<f64>,
+        middle: Option<[f64; 2]>,
+        host: &mut Host<'_>,
+    ) {
+        let Some(mut viewing) = self.viewing else {
+            return host.reject("no picture is viewed".into());
+        };
+        let Some(Framed { whole, .. }) = self.framing(host, viewing.picture, viewing.side) else {
+            return;
+        };
+        viewing.ease_to(whole.hold(Detail {
+            near: near.unwrap_or(viewing.detail.near),
+            middle: middle.unwrap_or(viewing.detail.middle),
+        }));
+        viewing.at = whole.at(viewing.detail);
+        self.viewing = Some(viewing);
         self.say_viewing(host);
     }
 
@@ -405,20 +746,19 @@ impl Items {
                 part: part.map(|id| id.0),
                 name,
                 at: self.viewing.map(|viewing| viewing.at.map(|n| n as f32)),
+                near: self.viewing.map(|viewing| viewing.detail.near as f32),
+                middle: self
+                    .viewing
+                    .map(|viewing| viewing.detail.middle.map(|n| n as f32)),
             },
         );
     }
 
-    /// The look before the picture `picture`, framed in the eye last seen,
-    /// where the picture lies on the view from there, and the side it is
-    /// framed from: `side`, or the other while what the look on `side`
-    /// draws hides the picture, a partition or a wall against its face.
-    fn framing(
-        &self,
-        host: &Host<'_>,
-        picture: PartId,
-        side: Side,
-    ) -> Option<(Look, [f64; 4], Side)> {
+    /// The look before the picture `picture` whole, framed in the eye last
+    /// seen, how it lies on the view from there, and the side it is framed
+    /// from: `side`, or the other while what the look on `side` draws
+    /// hides the picture, a partition or a wall against its face.
+    fn framing(&self, host: &Host<'_>, picture: PartId, side: Side) -> Option<Framed> {
         let hung = Hung::of(host, picture)?;
         let eye = self.eye?;
         let middle = hung.quad.translation;
@@ -444,11 +784,14 @@ impl Items {
             .or_else(|| look_from(side.other()).filter(sees_it))
             .or(first)?;
         let at = on_view(&hung.seen(side), &look, &eye);
-        let look = Look {
-            shows: Some(picture),
-            ..look
-        };
-        Some((look, at, side))
+        Some(Framed {
+            look: Look {
+                shows: Some(picture),
+                ..look
+            },
+            side,
+            whole: Whole::of(at, &eye, texels_tall(host, picture)),
+        })
     }
 }
 
@@ -467,19 +810,36 @@ pub(crate) fn framed(quad: DAffine3, eye: &Eye) -> Option<Look> {
     facing(grown, eye)
 }
 
+/// The look that shows the picture `seen` at `detail`, as `whole` frames
+/// it on the view `eye` sees: the eye nearer it, square to it still, and
+/// slid along its plane, drawing from past what stands before the piece of
+/// it the clear part shows.
+fn close(
+    host: &Host<'_>,
+    seen: &DAffine3,
+    whole: &Whole,
+    detail: Detail,
+    eye: &Eye,
+) -> Option<Look> {
+    let look = framed(piece(seen, detail.framed()), eye)?;
+    Some(cleared(host, look, &piece(seen, whole.shown(detail))))
+}
+
 /// `look`, square before the picture `quad`, drawing from just past the
 /// last thing built the lines from it to the picture meet: a wall the eye
 /// stands behind, a part before the picture. Never from nearer the picture
 /// than [`KEPT_M`] before its plane, so what hangs beside it and what is
 /// built round it stay; with nothing met, from as near as the body's eye,
 /// so a picture with nothing before it is seen as a body there would see
-/// it. The ground is drawn as it lies, never cut. The lines run to points
-/// a cell apart on the picture ([`LINES`] a way at most), so no cell
-/// between slips through.
+/// it, and never from past half the way to it, so one seen close is drawn
+/// whole. The ground is drawn as it lies, never cut. The lines run to
+/// points a cell apart on the picture ([`LINES`] a way at most), so no
+/// cell between slips through.
 fn cleared(host: &Host<'_>, look: Look, quad: &DAffine3) -> Look {
     let ahead = look.rotation * DVec3::NEG_Z;
     // Square to it, its plane is as far along the view as its middle.
-    let kept_m = (quad.translation - look.position).dot(ahead) - KEPT_M;
+    let plane_m = (quad.translation - look.position).dot(ahead);
+    let kept_m = plane_m - KEPT_M;
     let lines = |axis: DVec3| ((axis.length() / topology::BLOCK_M).ceil() as usize + 1).min(LINES);
     let [across, up] = [lines(quad.matrix3.x_axis), lines(quad.matrix3.y_axis)];
     let at = |n: usize, of: usize| n as f64 / (of - 1).max(1) as f64 - 0.5;
@@ -489,7 +849,7 @@ fn cleared(host: &Host<'_>, look: Look, quad: &DAffine3) -> Look {
         near_m = past(host, look.position, ahead, point, near_m, kept_m);
     }
     Look {
-        near_m: near_m.min(kept_m).max(EYE_NEAR_M),
+        near_m: near_m.min(kept_m).max(EYE_NEAR_M.min(plane_m / 2.0)),
         ..look
     }
 }
@@ -1394,6 +1754,150 @@ mod tests {
         assert!(left < right);
     }
 
+    /// A wide screen, an upright phone over its pad and one held sideways
+    /// between its thumbs' columns.
+    fn views() -> [Eye; 3] {
+        [
+            eye(16.0 / 9.0, [0.15, 0.09, 0.85, 0.79]),
+            Eye {
+                height_px: 2532.0,
+                ..eye(390.0 / 844.0, [0.0, 0.0, 1.0, 600.0 / 844.0])
+            },
+            Eye {
+                height_px: 1170.0,
+                ..eye(844.0 / 390.0, [0.12, 0.0, 0.88, 1.0])
+            },
+        ]
+    }
+
+    /// A picture framed whole on `eye`, drawn `texels_tall` texels tall.
+    fn whole(quad: DAffine3, eye: &Eye, texels_tall: f64) -> Whole {
+        let look = framed(quad, eye).unwrap();
+        Whole::of(on_view(&quad, &look, eye), eye, texels_tall)
+    }
+
+    #[test]
+    fn seen_close_a_picture_lies_where_its_detail_says_the_eye_nearer_and_square_to_it() {
+        let shapes = [(3.0, 2.0), (3.0, 0.6), (0.6, 1.8), (1.0, 1.0)];
+        for view in views() {
+            for (w, h) in shapes {
+                let quad = hung(0.0, 1.5, w, h);
+                let whole = whole(quad, &view, 1365.0);
+                let whole_m = -framed(quad, &view).unwrap().position.y;
+                let details = [
+                    Detail::WHOLE,
+                    whole.hold(Detail {
+                        near: 2.0,
+                        middle: [0.3, 0.4],
+                    }),
+                    whole.hold(Detail {
+                        near: f64::INFINITY,
+                        middle: [0.0, 1.0],
+                    }),
+                ];
+                for detail in details {
+                    let look = framed(piece(&quad, detail.framed()), &view).unwrap();
+                    let at = on_view(&quad, &look, &view);
+                    let said = whole.at(detail);
+                    assert!(
+                        (0..4).all(|i| (at[i] - said[i]).abs() < 1e-9),
+                        "{at:?} {said:?}"
+                    );
+                    let ahead = look.rotation * DVec3::NEG_Z;
+                    assert!(ahead.dot(DVec3::Y) > 0.999_999, "square to it");
+                    let away_m = -look.position.y;
+                    assert!((away_m - whole_m / detail.near).abs() < 1e-9);
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn a_detail_is_held_from_whole_to_a_texel_on_two_pixels_and_the_edges_to_the_clear_part() {
+        for view in views() {
+            let quad = hung(0.0, 1.5, 3.0, 2.0);
+            let whole = whole(quad, &view, 1365.0);
+            let [l, t, r, b] = view.clear;
+            // A texel covers two pixels as near as it may be seen.
+            let most = whole.hold(Detail {
+                near: 1e6,
+                ..Detail::WHOLE
+            });
+            let [_, top, _, bottom] = whole.at(most);
+            assert!(((bottom - top) * view.height_px - 2.0 * 1365.0).abs() < 1e-6);
+            // Never farther than whole, nor anything but the middle while
+            // it fits both ways.
+            let far = Detail {
+                near: 0.5,
+                middle: [0.1, 0.9],
+            };
+            assert_eq!(whole.hold(far), Detail::WHOLE);
+            let lost = Detail {
+                near: f64::NAN,
+                middle: [f64::NAN; 2],
+            };
+            assert_eq!(whole.hold(lost), Detail::WHOLE);
+            // Slid past a corner, its edges stop at the clear part's.
+            for (corner, edges) in [([0.0, 0.0], [0, 1]), ([1.0, 1.0], [2, 3])] {
+                let at = whole.at(whole.hold(Detail {
+                    middle: corner,
+                    ..most
+                }));
+                for edge in edges {
+                    assert!((at[edge] - [l, t, r, b][edge]).abs() < 1e-9, "{at:?}");
+                }
+            }
+        }
+        // A tall picture on a wide view, a little near: still too narrow
+        // to slide across.
+        let wide = &views()[0];
+        let tall = whole(hung(0.0, 1.5, 0.6, 1.8), wide, 2048.0);
+        let held = tall.hold(Detail {
+            near: 1.5,
+            middle: [0.1, 0.1],
+        });
+        assert_eq!(held.middle[0], 0.5);
+        assert!(held.middle[1] > 0.1 && held.middle[1] < 0.5, "{held:?}");
+        // A picture already larger on the view than its texels: never near.
+        let small = whole(hung(0.0, 1.5, 3.0, 2.0), wide, 200.0);
+        assert_eq!(
+            small.hold(Detail {
+                near: 4.0,
+                ..Detail::WHOLE
+            }),
+            Detail::WHOLE
+        );
+        assert_eq!(small.click_near(), 1.0);
+    }
+
+    #[test]
+    fn nearing_about_a_point_and_sliding_keep_it_under_the_pointer_the_whole_way() {
+        let wide = &views()[0];
+        let whole = whole(hung(0.0, 1.5, 3.0, 2.0), wide, 1365.0);
+        let pointer = [0.45, 0.55];
+        let under = whole.under(Detail::WHOLE, pointer);
+        let near = whole.about(Detail::WHOLE, pointer, 3.0);
+        assert!((near.near - 3.0).abs() < 1e-12);
+        let still = |detail: Detail, at: [f64; 2]| {
+            let now = whole.under(detail, at);
+            (0..2).all(|i| (now[i] - under[i]).abs() < 1e-12)
+        };
+        assert!(still(near, pointer));
+        // Eased there, and back, the point stays put.
+        for t in [0.1, 0.5, 0.9] {
+            assert!(still(Detail::WHOLE.toward(near, t), pointer));
+            assert!(still(near.toward(Detail::WHOLE, t), pointer));
+        }
+        // Dragged, it follows the pointer.
+        let drag = [0.03, -0.02];
+        let slid = whole.slid(near, drag);
+        assert!(still(slid, [pointer[0] + drag[0], pointer[1] + drag[1]]));
+        // A click nears it until it fills the clear part both ways, twice
+        // at least.
+        let [across, down] = whole.spans(1.0);
+        assert_eq!(whole.click_near(), across.max(down).max(CLICK_NEAR));
+    }
+
     /// The part last said viewed, and where it lies on the view, in the
     /// events drained.
     fn viewed_at(client: &mut Client) -> (Value, [f64; 4]) {
@@ -1449,7 +1953,7 @@ mod tests {
     }
 
     #[test]
-    fn a_click_views_what_it_is_on_goes_to_another_and_leaves_anywhere_else() {
+    fn a_click_views_what_it_is_on_goes_to_another_and_off_any_leaves() {
         let (mut client, mut input, row) = before_a_row();
         update(&mut client, &mut input);
         assert!(client.pointed(), "the picture before the eye is pointed at");
@@ -1465,13 +1969,171 @@ mod tests {
         assert_eq!(viewing(&mut client).unwrap(), row[1].0);
         // The wall read on from there.
         press(&mut client, &mut input, Pad::RIGHT);
-        assert_eq!(viewing(&mut client).unwrap(), row[2].0);
         settle(&mut client, &mut input);
-        // Anywhere else, the one viewed too: left.
-        input.click([0.5, 0.5]);
+        let (part, [_, top, ..]) = viewed_at(&mut client);
+        assert_eq!(part, row[2].0);
+        // Off any picture, the one viewed whole: left.
+        input.click([0.5, top as f32 / 2.0]);
         update(&mut client, &mut input);
         assert_eq!(viewing(&mut client).unwrap(), Value::Null);
         assert!(!client.controls_lent());
+    }
+
+    /// How near the picture last said viewed is seen, its point on the
+    /// clear part's middle, and where it lies on the view, in the events
+    /// drained.
+    fn detail_of(client: &mut Client) -> (Detail, [f64; 4]) {
+        let event = events(client)
+            .into_iter()
+            .rev()
+            .find(|event| event["type"] == "items.viewing")
+            .expect("a view said");
+        let number = |value: &Value| value.as_f64().unwrap();
+        let detail = Detail {
+            near: number(&event["near"]),
+            middle: [0, 1].map(|i| number(&event["middle"][i])),
+        };
+        (detail, [0, 1, 2, 3].map(|i| number(&event["at"][i])))
+    }
+
+    /// How far before the plane of `quad` the eye ends, metres.
+    fn away_of(client: &mut Client, quad: &DAffine3) -> f64 {
+        let out = quad.matrix3.x_axis.cross(quad.matrix3.y_axis).normalize();
+        (eye_of(client).0 - quad.translation).dot(out).abs()
+    }
+
+    #[test]
+    fn a_click_on_the_picture_nears_it_there_again_brings_it_whole_and_off_it_leaves() {
+        let (mut client, mut input, row) = before_a_row();
+        update(&mut client, &mut input);
+        input.click([0.5, 0.5]);
+        settle(&mut client, &mut input);
+        let (_, [left, top, right, bottom]) = viewed_at(&mut client);
+        let quad = quad_of(&mut client, row[0]);
+        let whole_m = away_of(&mut client, &quad);
+        // On it, a third of the way across and down: near about there.
+        let at = [left + (right - left) / 3.0, top + (bottom - top) / 3.0];
+        input.click(at.map(|n| n as f32));
+        settle(&mut client, &mut input);
+        let (near, [l, t, r, b]) = detail_of(&mut client);
+        assert!(near.near >= CLICK_NEAR, "{near:?}");
+        assert!(client.controls_lent(), "still viewed");
+        // What was clicked stays under the pointer.
+        let under = [(at[0] - l) / (r - l), (at[1] - t) / (b - t)];
+        assert!((under[0] - 1.0 / 3.0).abs() < 1e-3 && (under[1] - 1.0 / 3.0).abs() < 1e-3);
+        // The eye stood nearer, square to it still.
+        let close_m = away_of(&mut client, &quad);
+        assert!(
+            (close_m - whole_m / near.near).abs() < 1e-3,
+            "{close_m} {whole_m}"
+        );
+        let out = quad.matrix3.x_axis.cross(quad.matrix3.y_axis).normalize();
+        assert!(eye_of(&mut client).1.dot(-out) > 0.999_999);
+        // On it again: whole.
+        input.click([0.5, 0.5]);
+        settle(&mut client, &mut input);
+        assert_eq!(detail_of(&mut client).0, Detail::WHOLE);
+        assert!((away_of(&mut client, &quad) - whole_m).abs() < 1e-6);
+        // Near, a click off it brings it whole; whole, one off it leaves.
+        input.click(at.map(|n| n as f32));
+        settle(&mut client, &mut input);
+        assert!(detail_of(&mut client).0.near > 1.0);
+        let off = [0.5, top as f32 / 2.0];
+        input.click(off);
+        settle(&mut client, &mut input);
+        assert_eq!(detail_of(&mut client).0, Detail::WHOLE);
+        assert!(client.controls_lent());
+        input.click(off);
+        update(&mut client, &mut input);
+        assert_eq!(viewing(&mut client).unwrap(), Value::Null);
+        assert!(!client.controls_lent());
+    }
+
+    #[test]
+    fn the_wheel_nears_about_the_pointer_a_drag_slides_and_a_step_goes_on_whole() {
+        let (mut client, mut input, row) = before_a_row();
+        client.command_json(&format!(r#"{{"type":"items.view","part":{}}}"#, row[0].0));
+        settle(&mut client, &mut input);
+        let (_, [left, top, right, bottom]) = viewed_at(&mut client);
+        let quad = quad_of(&mut client, row[0]);
+        let whole_m = away_of(&mut client, &quad);
+        // Five lines toward a point of it: twice as large, at once, the
+        // point still under the pointer.
+        let pointer = [left + (right - left) * 0.4, top + (bottom - top) * 0.6];
+        input.pointer = Some(pointer.map(|n| n as f32));
+        input.zoom = 5.0;
+        update(&mut client, &mut input);
+        let (near, [l, t, r, b]) = detail_of(&mut client);
+        assert!((near.near - 2.0).abs() < 1e-4, "{near:?}");
+        let under = [(pointer[0] - l) / (r - l), (pointer[1] - t) / (b - t)];
+        assert!(
+            (under[0] - 0.4).abs() < 1e-4 && (under[1] - 0.6).abs() < 1e-4,
+            "{under:?}"
+        );
+        assert!((away_of(&mut client, &quad) - whole_m / 2.0).abs() < 1e-3);
+        // A drag a tenth of the view left: the picture with it, and still
+        // viewed.
+        input.drag = [-0.1, 0.0];
+        update(&mut client, &mut input);
+        let (_, [l2, ..]) = detail_of(&mut client);
+        assert!((l2 - (l - 0.1)).abs() < 1e-4, "{l2} {l}");
+        assert!(client.controls_lent());
+        // Backed past whole, it is whole.
+        input.zoom = -20.0;
+        update(&mut client, &mut input);
+        assert_eq!(detail_of(&mut client).0, Detail::WHOLE);
+        // Near again, a step goes to the next whole.
+        input.zoom = 5.0;
+        update(&mut client, &mut input);
+        assert!(detail_of(&mut client).0.near > 1.0);
+        press(&mut client, &mut input, Pad::RIGHT);
+        assert_eq!(viewing(&mut client).unwrap(), row[1].0);
+        settle(&mut client, &mut input);
+        let next = quad_of(&mut client, row[1]);
+        assert!(
+            (away_of(&mut client, &next) - whole_m).abs() < 1e-3,
+            "whole"
+        );
+    }
+
+    #[test]
+    fn an_agent_sees_a_picture_close_by_how_near_and_where_held_within_the_bounds() {
+        let (mut client, mut input, row) = before_a_row();
+        client.command_json(&format!(
+            r#"{{"type":"items.view","part":{},"near":3,"middle":[0.25,0.5]}}"#,
+            row[1].0
+        ));
+        settle(&mut client, &mut input);
+        let (said, _) = detail_of(&mut client);
+        assert!((said.near - 3.0).abs() < 1e-6, "{said:?}");
+        assert_eq!(said.middle, [0.25, 0.5]);
+        // Nearer than a texel on two pixels, and past its edge: held, and
+        // said so.
+        client.command_json(r#"{"type":"items.view","near":100,"middle":[0,0]}"#);
+        let (held, [left, top, ..]) = detail_of(&mut client);
+        assert!(held.near > 3.0 && held.near < 100.0, "{held:?}");
+        assert!(held.middle[0] > 0.0 && held.middle[1] > 0.0, "{held:?}");
+        // The picture's top left corner on the clear part's.
+        let [l, t, ..] = client.clear_part();
+        assert!(
+            (left - l).abs() < 1e-4 && (top - t).abs() < 1e-4,
+            "{left} {top}"
+        );
+        // Near alone keeps the middle, held again.
+        client.command_json(r#"{"type":"items.view","near":2}"#);
+        let (two, _) = detail_of(&mut client);
+        assert!((two.near - 2.0).abs() < 1e-6, "{two:?}");
+        // A step takes no detail; nothing viewed, neither does a detail.
+        client.command_json(r#"{"type":"items.view","step":1,"near":2}"#);
+        client.command_json(r#"{"type":"act"}"#);
+        settle(&mut client, &mut input);
+        client.command_json(r#"{"type":"items.view","near":2}"#);
+        let refused = client
+            .drain_events()
+            .into_iter()
+            .filter(|event| matches!(event, Event::Rejected { .. }))
+            .count();
+        assert_eq!(refused, 2);
     }
 
     #[test]

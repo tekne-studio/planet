@@ -243,8 +243,12 @@ pub const LANDMARKS: &str = "landmarks";
 /// before it, by its name, `{"type":"items.view","part":7}`, wherever it
 /// hangs; or, while one is viewed, another on its wall, `"step":1` the
 /// next in reading order, to the right as the eye sees it, `-1` the one
-/// before, or `"rise":1` the nearest above, `-1` below. `leave` comes
-/// back.
+/// before, or `"rise":1` the nearest above, `-1` below. With a part or
+/// alone, `"near":3` sees it three times as large as whole and
+/// `"middle":[0.25,0.5]` puts that point of it, fractions from its top
+/// left as the eye sees it, on the middle of the part of the view left
+/// clear, eased there, held within what may be seen and said back so
+/// (`items.viewing`). `leave` comes back.
 pub const VIEW: &str = "view";
 /// `items.crossed`: the body walked through a portal: which, the landmark
 /// it leads to, and the place the body now stands, `null` when the portal
@@ -440,6 +444,8 @@ struct Viewed {
     part: Option<u64>,
     step: Option<i32>,
     rise: Option<i32>,
+    near: Option<f64>,
+    middle: Option<[f64; 2]>,
 }
 
 #[derive(Deserialize)]
@@ -1482,25 +1488,44 @@ impl Plugin for Items {
             CHART => host.chart(),
             VIEW => match read(body, host) {
                 Some(Viewed {
-                    part: Some(part),
+                    part,
                     step: None,
                     rise: None,
-                }) => {
-                    self.view(PartId(part), host);
-                    self.close_while_lent(host);
+                    near,
+                    middle,
+                }) if part.is_some() || near.is_some() || middle.is_some() => {
+                    // A picture asked and not viewed takes no detail.
+                    let viewed = match part {
+                        Some(part) => {
+                            self.view(PartId(part), host);
+                            self.close_while_lent(host);
+                            self.viewing
+                                .is_some_and(|viewing| viewing.picture == PartId(part))
+                        }
+                        None => true,
+                    };
+                    if viewed && (near.is_some() || middle.is_some()) {
+                        self.view_detail(near, middle, host);
+                    }
                 }
                 Some(Viewed {
                     part: None,
                     step: Some(step),
                     rise: None,
+                    near: None,
+                    middle: None,
                 }) => self.view_step(step, 0, host),
                 Some(Viewed {
                     part: None,
                     step: None,
                     rise: Some(rise),
+                    near: None,
+                    middle: None,
                 }) => self.view_step(0, rise, host),
                 Some(_) => host.reject(
-                    "a picture by its `part`, a `step` along its wall or a `rise` up it".into(),
+                    "a picture by its `part`, how `near` and its `middle`, a `step` along its \
+                     wall or a `rise` up it"
+                        .into(),
                 ),
                 None => {}
             },

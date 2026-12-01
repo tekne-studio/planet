@@ -26,11 +26,12 @@ describe('a reset held', () => {
 });
 
 describe('a picture viewed', () => {
-	test('says its name and where it lies, and nothing once left', () => {
+	test('says its name, where it lies and how near, and nothing once left', () => {
 		const at = [0.2, 0.1, 0.8, 0.7];
-		expect(parseViewing({ type: 'items.viewing', part: 7, name: 'Bay', at })).toEqual({ name: 'Bay', at: [0.2, 0.1, 0.8, 0.7] });
-		expect(parseViewing({ type: 'items.viewing', part: 7, name: null, at })).toEqual({ name: null, at: [0.2, 0.1, 0.8, 0.7] });
-		expect(parseViewing({ type: 'items.viewing', part: null, name: null, at: null })).toBeNull();
-		expect(parseViewing({ type: 'items.viewing', part: 7, name: 'Bay', at: [0.2] })).toBeNull();
+		const middle = [0.5, 0.5];
+		expect(parseViewing({ type: 'items.viewing', part: 7, name: 'Bay', at, near: 1, middle })).toEqual({ name: 'Bay', at: [0.2, 0.1, 0.8, 0.7], near: 1 });
+		expect(parseViewing({ type: 'items.viewing', part: 7, name: null, at, near: 2.5, middle })).toEqual({ name: null, at: [0.2, 0.1, 0.8, 0.7], near: 2.5 });
+		expect(parseViewing({ type: 'items.viewing', part: null, name: null, at: null, near: null, middle: null })).toBeNull();
+		expect(parseViewing({ type: 'items.viewing', part: 7, name: 'Bay', at: [0.2], near: 1, middle })).toBeNull();
 	});
 });
