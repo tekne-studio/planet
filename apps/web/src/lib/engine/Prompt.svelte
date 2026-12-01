@@ -1,6 +1,6 @@
 <script lang="ts">
 	import { fade, scale } from 'svelte/transition';
-	import { WorldCard } from '$lib/ds';
+	import { WorldBadge, WorldCard, type IconName } from '$lib/ds';
 	import type { WebPlugin } from '$lib/plugins/plugin';
 	import type { Prompt, PromptAt } from './protocol';
 
@@ -15,7 +15,9 @@
 	// nothing in front, what the body is on is offered by the same card low
 	// in the middle, "Board [E] Leave"; on a touch screen under the left
 	// thumb, a row over the readings a plugin shows there, clear of the
-	// thumbs' buttons.
+	// thumbs' buttons. A thing seen whole that a card would cover, a
+	// picture, is offered by a small badge with an icon where its card would
+	// hang, its words the badge's label, when the engine says its face so.
 	//
 	// A press on the card is E going down, and letting go is E coming up,
 	// through the engine's own key path: the engine times it into a tap or
@@ -111,6 +113,17 @@
 	});
 	const bar = $derived(prompt?.on === 'body' && words ? { prompt, words } : null);
 
+	/** The icons a badge face names, each drawn by one of this set's: one the engine names and this set lacks draws the card. */
+	const BADGES: Readonly<Record<string, IconName>> = { eye: 'eye', play: 'play' };
+
+	/** The icon of a thing in front offered by a badge, or null for its card: what the body is on has no place to hang one. */
+	const badged = (prompt: Prompt): IconName | null =>
+		prompt.on === 'point' && typeof prompt.face === 'object' ? (BADGES[prompt.face.badge] ?? null) : null;
+
+	/** A prompt's words in one line, a badge's label: the thing and what a tap or a hold does. */
+	const said = (prompt: Prompt, words: (key: string) => string): string =>
+		[prompt.thing, prompt.tap, prompt.hold?.verb].flatMap((key) => (key ? [words(key)] : [])).join(': ');
+
 	const EASE_MS = 120;
 
 	/** A hint in the plugin's words, its `.touch` form on a touch screen where it has one: a key it lacks comes back as it went. */
@@ -133,17 +146,22 @@
 </script>
 
 {#snippet card(prompt: Prompt, words: (key: string) => string)}
-	<WorldCard
-		key={touch ? undefined : 'E'}
-		title={words(prompt.thing)}
-		action={prompt.tap && words(prompt.tap)}
-		hold={prompt.hold && words(prompt.hold.verb)}
-		hint={prompt.hint && hinted(prompt.hint, words)}
-		closed={ring}
-		{taps}
-		{pulse}
-		{...press}
-	/>
+	{@const icon = badged(prompt)}
+	{#if icon}
+		<WorldBadge {icon} label={said(prompt, words)} {...press} />
+	{:else}
+		<WorldCard
+			key={touch ? undefined : 'E'}
+			title={words(prompt.thing)}
+			action={prompt.tap && words(prompt.tap)}
+			hold={prompt.hold && words(prompt.hold.verb)}
+			hint={prompt.hint && hinted(prompt.hint, words)}
+			closed={ring}
+			{taps}
+			{pulse}
+			{...press}
+		/>
+	{/if}
 {/snippet}
 
 <div class="prompts" bind:clientWidth={width} bind:clientHeight={height}>

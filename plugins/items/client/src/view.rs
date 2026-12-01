@@ -46,8 +46,8 @@
 use std::cmp::Ordering;
 
 use client::{
-    EASE_S, EYE_NEAR_M, Eye, Host, IMAGE_QUAD, Look, OFFER_REACH_M, Offer, On, Pad, PartId,
-    PictureLevel, Shape, Turn,
+    EASE_S, EYE_NEAR_M, Eye, Face, Host, IMAGE_QUAD, Icon, Look, OFFER_REACH_M, Offer, On, Pad,
+    PartId, PictureLevel, Shape, Turn,
 };
 use glam::{DAffine3, DMat3, DVec3};
 use serde::Serialize;
@@ -67,15 +67,16 @@ pub mod word {
     pub const WHOLE: &str = "view.whole";
 }
 
-/// What a picture is called on its card: a video by its own word.
-fn word_of(host: &Host<'_>, id: PartId) -> &'static str {
+/// What a picture is called on its card, and the icon of the badge it is
+/// offered by: a video by its own.
+fn named(host: &Host<'_>, id: PartId) -> (&'static str, Icon) {
     match host
         .parts()
         .get(id)
         .map(|(_, part)| crate::item_of(part.shape))
     {
-        Some(crate::Item::Video) => word::VIDEO,
-        _ => word::PICTURE,
+        Some(crate::Item::Video) => (word::VIDEO, Icon::Play),
+        _ => (word::PICTURE, Icon::Eye),
     }
 }
 
@@ -512,16 +513,22 @@ impl Items {
         if self.played.is_some() {
             return Vec::new();
         }
+        // Offered, a picture shows a badge over itself, never a card of
+        // words: it is what is looked at. Viewed, its card says the way out.
         let Some(viewing) = self.viewing else {
             return offered(host, &turn.eye)
-                .map(|(id, on, card)| Offer {
-                    id: OFFER_VIEW,
-                    on,
-                    card: Some(card),
-                    thing: word_of(host, id),
-                    tap: Some(word::VIEW),
-                    hold: None,
-                    hint: None,
+                .map(|(id, on, card)| {
+                    let (thing, icon) = named(host, id);
+                    Offer {
+                        id: OFFER_VIEW,
+                        on,
+                        card: Some(card),
+                        thing,
+                        tap: Some(word::VIEW),
+                        hold: None,
+                        hint: None,
+                        face: Face::Badge(icon),
+                    }
                 })
                 .into_iter()
                 .collect();
@@ -619,7 +626,7 @@ impl Items {
         }
         let thing = self
             .viewing
-            .map_or(word::PICTURE, |viewing| word_of(host, viewing.picture));
+            .map_or(word::PICTURE, |viewing| named(host, viewing.picture).0);
         // Under the card, what else it hears: where it is going, so a
         // click that brings it whole says so at once.
         let hint = self.viewing.map(|viewing| match viewing.detail.is_near() {
@@ -634,6 +641,7 @@ impl Items {
             tap: Some(play::word::LEAVE),
             hold: None,
             hint,
+            face: Face::Card,
         }]
     }
 
@@ -2038,6 +2046,64 @@ mod tests {
         input.click([(right + 1.0) / 2.0, (top + bottom) / 2.0].map(|n| n as f32));
         settle(&mut client, &mut input);
         assert_eq!(viewing(&mut client).unwrap(), row[1].0);
+    }
+
+    /// The thing and the face of the offer `id` within reach, as an agent
+    /// reads its offers.
+    fn face_of(client: &mut Client, id: u64) -> Option<(&'static str, Face)> {
+        client.command_json(r#"{"type":"offers"}"#);
+        client
+            .drain_events()
+            .into_iter()
+            .find_map(|event| match event {
+                Event::Offers { offers } => offers
+                    .iter()
+                    .find(|offer| offer.prompt.id == id)
+                    .map(|offer| (offer.prompt.thing, offer.prompt.face)),
+                _ => None,
+            })
+    }
+
+    #[test]
+    fn a_picture_is_offered_by_a_badge_of_an_eye_a_video_of_play_and_viewed_by_its_card() {
+        let (mut client, mut input, _) = before_a_row();
+        update(&mut client, &mut input);
+        let badge = Face::Badge(Icon::Eye);
+        assert_eq!(
+            face_of(&mut client, OFFER_VIEW),
+            Some((word::PICTURE, badge))
+        );
+        client.command_json(r#"{"type":"act"}"#);
+        settle(&mut client, &mut input);
+        assert_eq!(face_of(&mut client, OFFER_VIEW), None);
+        let leave = Some((word::PICTURE, Face::Card));
+        assert_eq!(face_of(&mut client, OFFER_LEAVE), leave);
+        // A video, alone before the body: by play.
+        let mut client = crate::tests::client();
+        update(&mut client, &mut input);
+        let media = format!(
+            r#"{{"width":320,"height":240,"millis":1500,"thumb":"asset://{}.webp","low":"asset://{}.webp","full":"asset://{}.mp4"}}"#,
+            "0a".repeat(32),
+            "0b".repeat(32),
+            "0c".repeat(32)
+        );
+        client.command_json(&format!(
+            r#"{{"type":"items.take","item":"video","media":{media},"ahead":true}}"#
+        ));
+        update(&mut client, &mut input);
+        let at = client.parts().all().next().unwrap().2.pose.at;
+        let h = at[2] + 0.8 / topology::BLOCK_M;
+        client.command_json(&format!(
+            r#"{{"type":"items.set","at":[{},{},{h}]}}"#,
+            at[0], at[1]
+        ));
+        client.command_json(r#"{"type":"items.edit","on":false}"#);
+        update(&mut client, &mut input);
+        // The ground drawn, so a line of sight goes over it.
+        client.settled_frame();
+        update(&mut client, &mut input);
+        let badge = Face::Badge(Icon::Play);
+        assert_eq!(face_of(&mut client, OFFER_VIEW), Some((word::VIDEO, badge)));
     }
 
     /// What the card of the picture viewed says under its verbs, as an

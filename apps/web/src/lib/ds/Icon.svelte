@@ -48,7 +48,8 @@
 		| 'flashlight'
 		| 'wind'
 		| 'hoverboard'
-		| 'pause';
+		| 'pause'
+		| 'play';
 
 	interface Props {
 		name: IconName;
@@ -113,6 +114,8 @@
 		// Each bar a rect one unit wide, which the stroke fills solid: a
 		// hollow bar reads as a zero once the glyph is large.
 		pause: 'M8 5h1v14H8ZM15 5h1v14h-1Z',
+		// Lucide's play, its polygon spelled as a path.
+		play: 'M6 3l14 9-14 9Z',
 		eye: 'M2.062 12.348a1 1 0 0 1 0-.696 10.75 10.75 0 0 1 19.876 0 1 1 0 0 1 0 .696 10.75 10.75 0 0 1-19.876 0M9 12a3 3 0 1 0 6 0a3 3 0 1 0-6 0',
 		plane: 'M17.8 19.2 16 11l3.5-3.5C21 6 21.5 4 21 3c-1-.5-3 0-4.5 1.5L13 8 4.8 6.2c-.5-.1-.9.1-1.1.5l-.3.5c-.2.5-.1 1 .3 1.3L9 12l-2 3H4l-1 1 3 2 2 3 1-1v-3l3-2 3.5 5.3c.3.4.8.5 1.3.3l.5-.2c.4-.3.6-.7.5-1.2z',
 		'rotate-ccw': 'M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8M3 3v5h5',

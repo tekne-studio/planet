@@ -20,7 +20,7 @@
 
 use core::f64::consts::FRAC_1_SQRT_2;
 
-use client::{Act, Eye, Host, Look, Offer, On, Pad, PartId, Shape, Turn, cabinet};
+use client::{Act, Eye, Face, Host, Look, Offer, On, Pad, PartId, Shape, Turn, cabinet};
 use glam::{DAffine3, DMat3, DQuat, DVec3};
 
 use crate::Items;
@@ -81,6 +81,7 @@ impl Items {
                     tap: Some(word::LEAVE),
                     hold: None,
                     hint: None,
+                    face: Face::Card,
                 }]
             }
             None if self.viewing.is_some() => Vec::new(),
@@ -103,6 +104,7 @@ impl Items {
                             tap: Some(tap),
                             hold: None,
                             hint: None,
+                            face: Face::Card,
                         })
                     })
                     .collect()

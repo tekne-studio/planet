@@ -223,7 +223,14 @@ export interface Prompt {
 	hold?: Hold;
 	/** What else the thing hears than the key: a key of the plugin's words, read in its `.touch` form on a touch screen where it has one. */
 	hint?: string;
+	face: Face;
 }
+
+/**
+ * How a person sees the prompt: the card, or a round badge with an icon where the card would hang, for a thing seen
+ * whole that a card would cover. The icons are a closed set the engine names; one this front end lacks draws the card.
+ */
+export type Face = 'card' | { badge: 'eye' | 'play' };
 
 /** Where the prompt's point is on the screen, as fractions of it, and the body it keeps clear of. */
 export type PromptAt = Extract<EngineEvent, { type: 'prompt_at' }>;

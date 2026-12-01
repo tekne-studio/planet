@@ -7,7 +7,8 @@ use std::cell::Cell;
 use std::rc::Rc;
 
 use client::{
-    Act, Client, Event, Hold, Host, Input, Key, Level, Offer, On, Plugin, Prompt, Recipe, Turn,
+    Act, Client, Event, Face, Hold, Host, Input, Key, Level, Offer, On, Plugin, Prompt, Recipe,
+    Turn,
 };
 use serde_json::{Value, json};
 
@@ -75,6 +76,7 @@ impl Plugin for Thing {
             tap: self.tap,
             hold: self.hold,
             hint: None,
+            face: Face::Card,
         }]);
     }
 
@@ -354,6 +356,7 @@ fn an_offer_with_no_tap_and_no_hold_is_refused_and_left_out() {
         tap,
         hold,
         hint: None,
+        face: Face::Card,
     };
     let instant = Some(Hold {
         verb: "tame",

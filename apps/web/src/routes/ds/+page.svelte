@@ -13,6 +13,7 @@
 		IconButton,
 		Palette,
 		VectorInput,
+		WorldBadge,
 		WorldCard,
 		Input,
 		KeyBadge,
@@ -444,9 +445,11 @@
 			<p class="note">
 				Its own family: what floats on the picture of the world, dark, translucent and soft, where the panels are light and
 				square. A card always has a title and an action; a hold's verb takes a third line, marked by the ring's glyph, and
-				comes forward as the ring fills; a hint, what else the thing hears than the key, a last quiet one. At rest the ring draws nothing; a tap sweeps it round once, fast, with a pulse; a
-				hold fills it from zero once the key is held past a tap. A dial is the ring alone, a glyph sized to sit clear inside
-				its inner edge, on a round chip, and a line under it. Shown over sample grounds: grass in sun, snow, night.
+				comes forward as the ring fills; a hint, what else the thing hears than the key, a last quiet one. At rest the ring
+				draws nothing; a tap sweeps it round once, fast, with a pulse; a hold fills it from zero once the key is held past a
+				tap. A badge offers a thing seen whole, a picture: an icon on a circle twice as wide, the words its label, a finger
+				wide to press on a touch screen. A dial is the ring alone, a glyph sized to sit clear inside its inner edge, on a
+				round chip, and a line under it. Shown over sample grounds: grass in sun, snow, night.
 			</p>
 			<div class="ground ground--night">
 				<!-- The ring's four states: rest, a tap's sweep, a hold in progress, a hold full. -->
@@ -462,6 +465,8 @@
 					<WorldCard key="E" title="Chest" hold="Take" {closed} {pulse} />
 					<WorldCard title="Board" action="Leave" closed={null} {taps} />
 					<WorldCard key="E" title="Picture" action="Leave" hint="Wheel or click: closer" closed={null} />
+					<WorldBadge icon="eye" label="Picture: View" />
+					<WorldBadge icon="play" label="Video: View" />
 					{#if ground === 'night'}
 						<!-- The parts alone, which only ever float inside a card. -->
 						<KeyBadge label="E" />

@@ -33,7 +33,7 @@
 //! go, `{"type":"ride.release"}`, asked first.
 
 use client::{
-    Act, Backing, Flight, Gait, Held, Hold, Host, Hover, Keeping, KeyAsk, Marked, Marker,
+    Act, Backing, Face, Flight, Gait, Held, Hold, Host, Hover, Keeping, KeyAsk, Marked, Marker,
     MarkerChoice, Near, Offer, On, Pace, Paces, Pet, Play, Plugin, Profile, Steering, Turn, Way,
 };
 use gaia::fauna::horse::HORSE as HORSE_KIND;
@@ -405,6 +405,7 @@ impl Plugin for Ride {
                     }),
                     hold: (way == HORSE).then(|| held(host)).flatten(),
                     hint: None,
+                    face: Face::Card,
                 }]
             }
             None => {
@@ -425,6 +426,7 @@ impl Plugin for Ride {
                             ring_s: carry.mount_s as f32,
                         }),
                         hint: None,
+                        face: Face::Card,
                     })
                     .collect()
             }

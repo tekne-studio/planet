@@ -6,7 +6,8 @@
 //! all in the plugin's words. The core picks one for the prompt, [`choose`],
 //! times a press of the key into a tap or a hold, [`Press`], and hands the
 //! act to the plugin that offered it. With nothing offered and nothing
-//! pressed, nothing is picked and nothing is measured.
+//! pressed, nothing is picked and nothing is measured. How a person sees
+//! it is its [`Face`]; an agent reads the words whatever the face.
 //!
 //! A thing is offered by nearness, within [`REACH_M`] of the feet, or by
 //! the pointer, at any distance. What is within reach comes before what is
@@ -60,6 +61,32 @@ pub struct Offer {
     /// picture viewed, the wheel and a click. A front end reads it in its
     /// own way of being pressed.
     pub hint: Option<&'static str>,
+    pub face: Face,
+}
+
+/// How a person sees an offer. The words, the thing, its verbs and its
+/// hint, are what an agent reads and what names it to a screen reader,
+/// whatever its face.
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Face {
+    /// The card: the key, the thing, its verbs and its hint.
+    Card,
+    /// A round badge with an icon, centred where the card would hang: what
+    /// a thing seen whole, a picture, offers without covering it. A front
+    /// end that has no such icon draws the card.
+    Badge(Icon),
+}
+
+/// The icons a badge shows, a closed set each front end draws in its own
+/// set.
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Icon {
+    /// To look at: a picture.
+    Eye,
+    /// To play: a video.
+    Play,
 }
 
 /// Where an offer stands, which says when it is offered.
@@ -98,7 +125,7 @@ pub enum Act {
 }
 
 /// The prompt, as the seam says it: whose offer, where it stands, the
-/// thing, and its verbs.
+/// thing, its verbs, its hint and its face.
 #[derive(Clone, Copy, PartialEq, Debug, Serialize)]
 pub struct Prompt {
     pub plugin: &'static str,
@@ -111,6 +138,7 @@ pub struct Prompt {
     pub hold: Option<Hold>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub hint: Option<&'static str>,
+    pub face: Face,
 }
 
 impl Prompt {
@@ -126,6 +154,7 @@ impl Prompt {
             tap: offer.tap,
             hold: offer.hold,
             hint: offer.hint,
+            face: offer.face,
         }
     }
 
@@ -379,11 +408,32 @@ mod tests {
             tap: Some("use"),
             hold: None,
             hint: None,
+            face: Face::Card,
         }
     }
 
     fn chosen(offered: &Offered) -> Option<(&'static str, u64)> {
         choose(every(offered), &body()).map(|prompt| (prompt.plugin, prompt.id))
+    }
+
+    #[test]
+    fn the_seam_says_a_face_by_its_name_and_a_badge_by_its_icon() {
+        let said = |face| {
+            let offer = Offer {
+                face,
+                ..offer(1, On::Body)
+            };
+            serde_json::to_value(Prompt::of("p", &offer)).unwrap()["face"].clone()
+        };
+        assert_eq!(said(Face::Card), "card");
+        assert_eq!(
+            said(Face::Badge(Icon::Eye)),
+            serde_json::json!({"badge": "eye"})
+        );
+        assert_eq!(
+            said(Face::Badge(Icon::Play)),
+            serde_json::json!({"badge": "play"})
+        );
     }
 
     #[test]
@@ -510,7 +560,7 @@ mod tests {
         );
         assert_eq!(
             serde_json::to_string(&reached[1]).unwrap(),
-            r#"{"plugin":"p","id":3,"on":"body","thing":"thing","tap":"use","in_front":true}"#
+            r#"{"plugin":"p","id":3,"on":"body","thing":"thing","tap":"use","face":"card","in_front":true}"#
         );
     }
 

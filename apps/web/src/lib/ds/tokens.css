@@ -98,6 +98,10 @@
 	--radius-soft: 6px;
 	/* The badge of a key to press on a thing: a thumb's on a touch screen. */
 	--key-mark: 28px;
+	/* The icon a thing seen whole is offered by, on a circle twice as wide,
+	   half the icon of room all round it: small, so it covers little of
+	   the thing; pressed a key mark wide at least. */
+	--world-badge-icon: 20px;
 	--radius-round: 999px;
 	/* What eases in and out over the world: fast, never a bounce. */
 	--dur-fast: 120ms;

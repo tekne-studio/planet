@@ -44,6 +44,7 @@ export { default as Table } from './Table.svelte';
 export { default as Tabs, panelId } from './Tabs.svelte';
 export { default as ThemeToggle } from './ThemeToggle.svelte';
 export { default as VectorInput } from './VectorInput.svelte';
+export { default as WorldBadge } from './WorldBadge.svelte';
 export { default as WorldCard } from './WorldCard.svelte';
 export { default as Veil } from './Veil.svelte';
 export { default as Topbar } from './Topbar.svelte';

@@ -85,7 +85,9 @@ use live::Live;
 use marker::Markers;
 pub use marker::{At as MarkerAt, Choice as MarkerChoice, Marked, Marker, Said as MarkerSaid};
 pub use model3d::ModelRefusal;
-pub use offer::{Act, Hold, Offer, On, Prompt, REACH_M as OFFER_REACH_M, Reached, Stands, TAP_S};
+pub use offer::{
+    Act, Face, Hold, Icon, Offer, On, Prompt, REACH_M as OFFER_REACH_M, Reached, Stands, TAP_S,
+};
 use offer::{Offered, Press, Pressed};
 pub use paces::{Arc, Backing, Flight, Jump, Least, Pace, Paces, Spring};
 pub use part::{
