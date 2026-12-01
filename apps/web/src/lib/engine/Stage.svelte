@@ -796,6 +796,8 @@
 	{/if}
 	{#if readout}
 		<Readout {facts} held={() => view?.held()} />
+	{:else if flags.fingers}
+		<Readout {facts} held={() => view?.held()} fingers />
 	{/if}
 	{#if dialog && presets}
 		<Graphics

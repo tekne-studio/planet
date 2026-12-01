@@ -3,7 +3,7 @@ import { answered, readFlags, flagsIn } from './flags';
 
 describe('readFlags', () => {
 	test('an address without flags sets none', () => {
-		expect(readFlags('?lang=pt')).toEqual({ said: [], safe: false, readout: null });
+		expect(readFlags('?lang=pt')).toEqual({ said: [], safe: false, readout: null, fingers: false });
 	});
 
 	test('a flag is on bare or as on, and off as off', () => {
@@ -12,11 +12,12 @@ describe('readFlags', () => {
 		expect(readFlags('?safe=off').safe).toBe(false);
 		expect(readFlags('?readout=on').readout).toBe(true);
 		expect(readFlags('?readout=off').readout).toBe(false);
+		expect(readFlags('?fingers').fingers).toBe(true);
 	});
 
 	test('any other value is no flag, and is not listed', () => {
 		const flags = readFlags('?safe=false&readout=1');
-		expect(flags).toEqual({ said: [], safe: false, readout: null });
+		expect(flags).toEqual({ said: [], safe: false, readout: null, fingers: false });
 	});
 
 	test('each flag read is listed as the address wrote it', () => {

@@ -382,8 +382,11 @@ impl Engine {
 
     /// What the engine holds down right now, as JSON: the keys of the
     /// keyboard by the names the web gives them (`codes`), the core's keys
-    /// (`keys`), the stick (`[right, forward]`), and whether the person is
-    /// `away`. What a readout shows of a key that stays held.
+    /// (`keys`), the stick (`[right, forward]`), whether the person is
+    /// `away`, the fingers on the canvas (`fingers`) and what the last ones
+    /// came to (`heard`), and the part of the view a holder reads the
+    /// pointer on (`viewed`, fractions), null while none does. What a
+    /// readout shows of a key or a finger that stays held.
     pub fn held(&self) -> String {
         let state = self.state.borrow();
         let keys: Vec<String> = state
@@ -391,11 +394,15 @@ impl Engine {
             .keys_held()
             .map(|key| format!("{key:?}"))
             .collect();
+        let heard: Vec<&str> = state.fingers.heard().collect();
         serde_json::json!({
             "codes": state.input.codes_held(),
             "keys": keys,
             "stick": state.input.stick,
             "away": state.client.is_away(),
+            "fingers": state.fingers.held(),
+            "heard": heard,
+            "viewed": state.client.reads_pointer().then(|| state.client.clear_part()),
         })
         .to_string()
     }

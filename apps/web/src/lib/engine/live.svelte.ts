@@ -1,11 +1,13 @@
 import type { Now } from './facts';
 import type { Held } from './index';
+import { Touches } from './touches';
 
 /**
  * What changes as the world runs, read only while a list of facts is shown:
  * the frame's interval each frame, and a few times a second, never a frame,
- * what the engine holds and who has the keys. A key the engine still holds
- * after it came up shows here.
+ * what the engine holds and who has the keys, and the fingers the page
+ * heard. A key or a finger the engine still holds after it came up shows
+ * here.
  */
 export class Live {
 	now = $state<Now>();
@@ -24,13 +26,26 @@ export class Live {
 			}
 			request = requestAnimationFrame(tick);
 		});
+		// Heard first, before any element keeps a finger to itself.
+		const touches = new Touches();
+		const hear = (event: PointerEvent) => touches.hear(event);
+		const kinds = ['pointerdown', 'pointermove', 'pointerup', 'pointercancel'] as const;
+		for (const kind of kinds) window.addEventListener(kind, hear, { capture: true, passive: true });
 		const read = () =>
-			(this.now = { frame, held: held(), points: navigator.maxTouchPoints, hidden: document.hidden, focused: document.hasFocus() });
+			(this.now = {
+				frame,
+				held: held(),
+				touches: touches.lines(),
+				points: navigator.maxTouchPoints,
+				hidden: document.hidden,
+				focused: document.hasFocus()
+			});
 		read();
 		const every = setInterval(read, 250);
 		return () => {
 			cancelAnimationFrame(request);
 			clearInterval(every);
+			for (const kind of kinds) window.removeEventListener(kind, hear, { capture: true });
 		};
 	}
 }

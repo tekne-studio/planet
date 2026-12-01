@@ -2,26 +2,29 @@
 	import { onMount } from 'svelte';
 	import { Pairs } from '$lib/ds';
 	import { t } from '$lib/i18n';
-	import { rows, type Facts } from './facts';
+	import { fingerRows, rows, type Facts } from './facts';
 	import type { Held } from './index';
 	import { Live } from './live.svelte';
 
 	// While Settings or the address asks for it, what the machine says and
 	// how far its start went, written over the world so a photo of the screen
 	// tells where a start stopped: the list the graphics dialog shows, live,
-	// in two halves side by side.
+	// in two halves side by side. The address's `fingers` asks for where the
+	// fingers went alone, a few lines that leave a phone's view seen.
 	interface Props {
 		facts: Facts;
 		/** What the engine holds down now, once it runs. */
 		held: () => Held | undefined;
+		/** The fingers' rows alone. */
+		fingers?: boolean;
 	}
 
-	let { facts, held }: Props = $props();
+	let { facts, held, fingers = false }: Props = $props();
 
 	const live = new Live();
 	onMount(() => live.watch(held));
 
-	const list = $derived(rows({ ...facts, live: live.now }, t));
+	const list = $derived(fingers ? (live.now ? fingerRows(live.now, t) : []) : rows({ ...facts, live: live.now }, t));
 	const halves = $derived([list.slice(0, Math.ceil(list.length / 2)), list.slice(Math.ceil(list.length / 2))]);
 </script>
 

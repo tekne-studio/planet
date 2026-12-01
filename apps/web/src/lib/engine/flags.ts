@@ -6,8 +6,9 @@
  * | --------- | -------------------------------------------------------------------------------- |
  * | `safe`    | opens the graphics dialog before the engine starts; gone from the address once answered |
  * | `readout` | shows on the page what the machine says and how far the start went, or hides it, for the visit |
+ * | `fingers` | shows over the world where each finger went: the page's, the engine's, what each came to |
  */
-const names = ['safe', 'readout'] as const;
+const names = ['safe', 'readout', 'fingers'] as const;
 type Name = (typeof names)[number];
 
 export interface Flags {
@@ -16,10 +17,11 @@ export interface Flags {
 	safe: boolean;
 	/** Null where the address says nothing: the readout is then the choice kept in Settings. */
 	readout: boolean | null;
+	fingers: boolean;
 }
 
 export function readFlags(search: string): Flags {
-	const flags: Flags = { said: [], safe: false, readout: null };
+	const flags: Flags = { said: [], safe: false, readout: null, fingers: false };
 	for (const [name, value] of new URLSearchParams(search)) {
 		const on = onOff(value);
 		if (!isName(name) || on === null) continue;

@@ -10,6 +10,9 @@
 //! Plain logic over CSS pixels from the canvas's top left, so it is built
 //! and tested on every target; the listeners in `web` feed it.
 
+use std::collections::VecDeque;
+use std::fmt::Write;
+
 use client::Input;
 
 /// How far a stick reaches, in CSS pixels: pulled past it, its centre
@@ -22,6 +25,8 @@ const SLOP_PX: f32 = 8.0;
 /// How much faster a finger dragged looks than a mouse moved as far: a
 /// thumb across half a phone turns the eye about a right angle.
 const LOOK_GAIN: f32 = 3.0;
+/// How many fingers' downs and lifts a readout keeps.
+const HEARD: usize = 8;
 
 /// The fingers on the canvas, by pointer id.
 #[derive(Default, Debug)]
@@ -36,6 +41,69 @@ pub(crate) struct Fingers {
     view: Option<View>,
     /// The stick woke, moved or went since the page last heard of it.
     moved: bool,
+    /// What the last fingers came to, for a readout.
+    heard: Heard,
+}
+
+/// The last fingers that went down or lifted, each with what it came to,
+/// and what the moves since the last down gave the input: what a readout
+/// shows, so a photo of a phone's screen says where its fingers went.
+#[derive(Debug)]
+struct Heard {
+    /// The latest last.
+    said: VecDeque<String>,
+    moves: u32,
+    drag: [f32; 2],
+    /// How much nearer the pinches since the last down asked, as a ratio.
+    nearer: f32,
+}
+
+impl Default for Heard {
+    fn default() -> Self {
+        Self {
+            said: VecDeque::with_capacity(HEARD),
+            moves: 0,
+            drag: [0.0; 2],
+            nearer: 1.0,
+        }
+    }
+}
+
+impl Heard {
+    fn say(&mut self, line: String) {
+        if self.said.len() == HEARD {
+            self.said.pop_front();
+        }
+        self.said.push_back(line);
+    }
+
+    /// A finger went down as `role`: the moves count afresh.
+    fn down(&mut self, id: i32, at: [f32; 2], role: &str) {
+        self.say(format!("+{id} {role} {:.0},{:.0}", at[0], at[1]));
+        (self.moves, self.drag, self.nearer) = (0, [0.0; 2], 1.0);
+    }
+
+    /// A finger lifted, `how`, with what its moves gave.
+    fn up(&mut self, id: i32, how: &str) {
+        let mut line = format!("-{id} {how}");
+        if self.moves > 0 {
+            let [x, y] = self.drag;
+            let _ = write!(line, " {}m", self.moves);
+            if self.drag != [0.0; 2] {
+                let _ = write!(line, " drag {x:.2},{y:.2}");
+            }
+            if self.nearer != 1.0 {
+                let _ = write!(line, " x{:.2}", self.nearer);
+            }
+        }
+        self.say(line);
+    }
+
+    fn moved(&mut self, drag: [f32; 2], nearer: f32) {
+        self.moves += 1;
+        self.drag = [self.drag[0] + drag[0], self.drag[1] + drag[1]];
+        self.nearer *= nearer;
+    }
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -153,49 +221,53 @@ impl Fingers {
         let on_view = viewed.is_some_and(|[left, top, right, bottom]| {
             (left..=right).contains(&at[0]) && (top..=bottom).contains(&at[1])
         });
-        match self.view.as_mut() {
+        let role = match self.view.as_mut() {
             Some(view) if on_view && view.two.is_none() => {
                 view.one.still = None;
                 view.two = Some(Finger {
                     still: None,
                     ..finger
                 });
-                return true;
+                "view two"
             }
-            Some(_) if on_view => return false,
+            Some(_) if on_view => "none",
             None if on_view => {
                 self.view = Some(View {
                     size,
                     one: finger,
                     two: None,
                 });
-                return true;
+                "view"
             }
-            _ => {}
-        }
-        if self.stick.is_none() && at[0] < size[0] / 2.0 {
-            self.stick = Some(Stick {
-                id,
-                center: at,
-                at,
-                awake: false,
-                alone,
-            });
-        } else if self.look.is_none() {
-            self.look = Some(finger);
-        } else if self.pinch.is_none() {
-            // Two fingers pinch, and neither looks while they do.
-            self.pinch = Some(Finger {
-                still: None,
-                ..finger
-            });
-            if let Some(look) = self.look.as_mut() {
-                look.still = None;
+            _ if self.stick.is_none() && at[0] < size[0] / 2.0 => {
+                self.stick = Some(Stick {
+                    id,
+                    center: at,
+                    at,
+                    awake: false,
+                    alone,
+                });
+                "stick"
             }
-        } else {
-            return false;
-        }
-        true
+            _ if self.look.is_none() => {
+                self.look = Some(finger);
+                "look"
+            }
+            _ if self.pinch.is_none() => {
+                // Two fingers pinch, and neither looks while they do.
+                self.pinch = Some(Finger {
+                    still: None,
+                    ..finger
+                });
+                if let Some(look) = self.look.as_mut() {
+                    look.still = None;
+                }
+                "pinch"
+            }
+            _ => "none",
+        };
+        self.heard.down(id, at, role);
+        role != "none"
     }
 
     /// A finger moves to `at`. Says whether it is one of these.
@@ -217,14 +289,17 @@ impl Fingers {
                 Some(_) => view.one.at = at,
             }
             let to = view.at();
+            let mut nearer = 1.0;
             if let (Some(before), Some(after)) = (apart, view.apart())
                 && before > 0.0
             {
-                input.zoom_by(after / before);
+                nearer = after / before;
+                input.zoom_by(nearer);
             }
             let [dx, dy] = view.fraction(sub(to, from));
             input.drag = [input.drag[0] + dx, input.drag[1] + dy];
             input.pointer = Some(view.fraction(to));
+            self.heard.moved([dx, dy], nearer);
             return true;
         }
         if let Some(stick) = self.stick.as_mut().filter(|stick| stick.id == id) {
@@ -235,6 +310,7 @@ impl Fingers {
                 input.stick = stick.points();
                 self.moved = true;
             }
+            self.heard.moved([0.0; 2], 1.0);
             return true;
         }
         match (self.look.as_mut(), self.pinch.as_mut()) {
@@ -248,6 +324,7 @@ impl Fingers {
                 let after = len(sub(look.at, pinch.at));
                 if before > 0.0 {
                     input.zoom_by(after / before);
+                    self.heard.moved([0.0; 2], after / before);
                 }
                 true
             }
@@ -259,6 +336,7 @@ impl Fingers {
                     input.look[1] += dy * LOOK_GAIN;
                 }
                 look.at = at;
+                self.heard.moved([0.0; 2], 1.0);
                 true
             }
             _ => false,
@@ -269,9 +347,11 @@ impl Fingers {
     /// browser takes it back, `None`. Says whether it was one of these.
     /// Lifted where it went down, alone, it taps there.
     pub fn up(&mut self, id: i32, lifted: Option<[f32; 2]>, input: &mut Input) -> bool {
-        let tap = |at: [f32; 2], input: &mut Input| {
+        let mut tapped = false;
+        let mut tap = |at: [f32; 2], input: &mut Input| {
             if let Some([width, height]) = lifted {
                 input.click([at[0] / width.max(1.0), at[1] / height.max(1.0)]);
+                tapped = true;
             }
         };
         if let Some(mut view) = self.view.filter(|view| view.has(id)) {
@@ -304,8 +384,15 @@ impl Fingers {
         } else if self.pinch.is_some_and(|pinch| pinch.id == id) {
             self.pinch = None;
         } else {
+            self.heard.up(id, "not held");
             return false;
         }
+        let how = match (lifted, tapped) {
+            (None, _) => "cancelled",
+            (_, true) => "tap",
+            _ => "lift",
+        };
+        self.heard.up(id, how);
         true
     }
 
@@ -315,11 +402,44 @@ impl Fingers {
         if self.view.is_some() {
             input.pointer = None;
         }
+        let mut heard = std::mem::take(&mut self.heard);
+        heard.say("released".to_owned());
         *self = Fingers {
             moved: self.moved,
+            heard,
             ..Fingers::default()
         };
         input.stick = [0.0; 2];
+    }
+
+    /// The fingers held now, each by its pointer id, as a readout shows
+    /// them: `stick 3`, `look 4`, `pinch 5`, `view 6+7`.
+    pub fn held(&self) -> Vec<String> {
+        let mut held = Vec::new();
+        if let Some(stick) = self.stick {
+            held.push(format!("stick {}", stick.id));
+        }
+        if let Some(look) = self.look {
+            held.push(format!("look {}", look.id));
+        }
+        if let Some(pinch) = self.pinch {
+            held.push(format!("pinch {}", pinch.id));
+        }
+        if let Some(view) = self.view {
+            held.push(match view.two {
+                Some(two) => format!("view {}+{}", view.one.id, two.id),
+                None => format!("view {}", view.one.id),
+            });
+        }
+        held
+    }
+
+    /// The last fingers that went down (`+id`, what it became and where) or
+    /// lifted (`-id`, a tap, a lift, cancelled or one not held, with how
+    /// many moves, the drag as fractions of the view and how much nearer
+    /// they asked), the latest last.
+    pub fn heard(&self) -> impl Iterator<Item = &str> {
+        self.heard.said.iter().map(String::as_str)
     }
 
     /// The stick as the page draws it, `stick` in the shell's own words,

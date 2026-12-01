@@ -46,6 +46,8 @@ export interface Now {
 	/** The last frames' interval, its mean and its longest, ms. */
 	frame: { mean: number; longest: number } | null;
 	held?: Held;
+	/** The last fingers the page heard (`Touches`). */
+	touches: string[];
 	points: number;
 	hidden: boolean;
 	focused: boolean;
@@ -117,6 +119,7 @@ export function rows(facts: Facts, say: Say): Row[] {
 		row('engine.machine.frame', say('engine.machine.frameValue', { ms: live.frame.mean.toFixed(1), longest: live.frame.longest.toFixed(0) }));
 	}
 	if (live?.held) row('engine.machine.held', holding(live.held, say));
+	if (live?.touches.length) out.push(...fingerRows(live, say));
 	if (live) {
 		const page = live.hidden ? 'hidden' : live.focused ? 'focused' : 'unfocused';
 		row(
@@ -175,6 +178,29 @@ function holding(held: Held, say: Say): string {
 	const stick = right || forward ? [say('engine.machine.stick', { right: right.toFixed(2), forward: forward.toFixed(2) })] : [];
 	const all = [...held.codes, ...held.keys, ...stick];
 	return all.length ? all.join(' ') : say('engine.machine.nothing');
+}
+
+/**
+ * Where the fingers went, once one touched: those the page heard, those the
+ * engine holds and what the last ones came to. What a photo of a phone's
+ * screen needs, the whole list or alone (`fingers`).
+ */
+export function fingerRows(live: Now, say: Say): Row[] {
+	const out: Row[] = [{ label: say('engine.machine.touches'), value: live.touches.join(' · ') || say('engine.machine.nothing') }];
+	if (live.held) {
+		out.push({ label: say('engine.machine.fingers'), value: fingers(live.held, say) });
+		if (live.held.heard.length) out.push({ label: say('engine.machine.heard'), value: live.held.heard.join(' · ') });
+	}
+	return out;
+}
+
+/** The fingers the engine holds, and the part of the view a holder reads them on, in percent of it. */
+function fingers(held: Held, say: Say): string {
+	const viewed = held.viewed
+		? [say('engine.machine.viewed', { part: held.viewed.map((side) => Math.round(side * 100)).join(' ') })]
+		: [];
+	const all = [...held.fingers, ...viewed];
+	return all.length ? all.join(' · ') : say('engine.machine.nothing');
 }
 
 /** Screen pixels to a CSS pixel, as a person reads it: 2, 1.25, never 1.2499999. */

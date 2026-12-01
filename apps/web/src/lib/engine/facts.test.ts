@@ -81,7 +81,8 @@ describe('rows', () => {
 			...facts,
 			live: {
 				frame: { mean: 16.71, longest: 33.4 },
-				held: { codes: [], keys: ['Forward'], stick: [0, 0], away: false },
+				held: { codes: [], keys: ['Forward'], stick: [0, 0], away: false, fingers: [], heard: [], viewed: null },
+				touches: [],
 				points: 0,
 				hidden: false,
 				focused: true
@@ -90,6 +91,32 @@ describe('rows', () => {
 		expect(list.Frame).toBe('16.7 ms, longest 33 ms');
 		expect(list.Input).toBe('Forward');
 		expect(list.Away).toBe('no, page focused');
+		expect(list['Fingers on the page']).toBeUndefined();
+	});
+
+	test('a finger touched, the page and the engine say where it went', () => {
+		const list = said({
+			...facts,
+			live: {
+				frame: null,
+				held: {
+					codes: [],
+					keys: [],
+					stick: [0, 0],
+					away: false,
+					fingers: ['view 6+7'],
+					heard: ['+6 view 120,300', '+7 view two 200,300'],
+					viewed: [0, 0.031, 1, 0.66]
+				},
+				touches: ['6* canvas 3m …', '7 canvas 12m up canvas'],
+				points: 5,
+				hidden: false,
+				focused: true
+			}
+		});
+		expect(list['Fingers on the page']).toBe('6* canvas 3m … · 7 canvas 12m up canvas');
+		expect(list['Fingers in the engine']).toBe('view 6+7 · read on 0 3 100 66 %');
+		expect(list['Fingers came to']).toBe('+6 view 120,300 · +7 view two 200,300');
 	});
 
 	test('what a browser does not say is said unknown, never left out', () => {

@@ -44,6 +44,12 @@ export interface Held {
 	stick: [number, number];
 	/** Whether the engine was last told the person is away. */
 	away: boolean;
+	/** The fingers on the canvas, by pointer id: `stick 3`, `view 6+7`. */
+	fingers: string[];
+	/** What the last fingers came to, the latest last: `+6 view 120,300`, `-6 tap`. */
+	heard: string[];
+	/** The part of the view a holder reads the pointer on, `[left, top, right, bottom]` fractions; null while none does. */
+	viewed: [number, number, number, number] | null;
 }
 
 /** A part of the canvas, CSS pixels from its top left: `[left, top, right, bottom]`. */
