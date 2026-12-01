@@ -123,6 +123,7 @@ fn eye_at(position: DVec3, target: DVec3) -> Eye {
         rotation: DQuat::from_mat3(&DMat3::from_cols(right, up, back)),
         fov_y: 1.0,
         aspect: 1.5,
+        height_px: 1080.0,
         clear: [0.0, 0.0, 1.0, 1.0],
         pointer: [0.5, 0.5],
         near_m: client::EYE_NEAR_M,
@@ -149,6 +150,8 @@ fn update(build: &mut Build, client: &mut Client, eye: &Eye, using: bool, turnin
         interrupted: false,
         inspected: false,
         clicked: false,
+        zoom: 0.0,
+        drag: [0.0; 2],
         chord: Chord::default(),
         now_s: 0.0,
     };
@@ -817,6 +820,8 @@ fn escape_drops_a_stroke_half_drawn_and_so_does_a_shell_that_lets_go() {
         interrupted: true,
         inspected: false,
         clicked: false,
+        zoom: 0.0,
+        drag: [0.0; 2],
         chord: Chord::default(),
         now_s: 0.0,
     };

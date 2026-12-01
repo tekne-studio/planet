@@ -154,6 +154,8 @@ pub struct Eye {
     pub fov_y: f64,
     /// Width over height.
     pub aspect: f64,
+    /// The view's height in pixels: how many a quad's height on it covers.
+    pub height_px: f64,
     /// The part of the view the shell leaves clear of what it lays over
     /// it, fractions of the view from the top left, `[left, top, right,
     /// bottom]`: a look at a screen frames it here.
@@ -193,6 +195,17 @@ impl Eye {
     }
 }
 
+/// What came once since the last turn, handed to each plugin's: the shell
+/// letting go, the secondary button tapped, a click, the wheel and a drag.
+#[derive(Clone, Copy, Default, Debug)]
+pub(crate) struct Once {
+    pub interrupted: bool,
+    pub inspected: bool,
+    pub clicked: bool,
+    pub zoom: f64,
+    pub drag: [f64; 2],
+}
+
 /// A plugin's turn in a frame: where the eye and the pointer are, and what
 /// of the plugin's is held down.
 pub struct Turn<'a> {
@@ -223,7 +236,18 @@ pub struct Turn<'a> {
     /// it, since the last turn, where the eye's pointer is: the holder's
     /// to read while the controls are lent, false for every other. Unlent,
     /// a click acts on what the pointer is on ([`crate::On::Pointed`]).
+    /// Lent, a press that moves is a drag, never a click.
     pub clicked: bool,
+    /// How far the wheel turned, or two fingers spread, since the last
+    /// turn, about where the eye's pointer is: lines, positive nearer, as
+    /// the camera's boom reads them, a line a tenth nearer. The holder's
+    /// while the controls are lent, none for every other.
+    pub zoom: f64,
+    /// How far the pointer moved held down on the view since the last
+    /// turn, a button, one finger or two fingers' middle, fractions of the
+    /// view, x right and y down: the holder's while the controls are lent,
+    /// none for every other.
+    pub drag: [f64; 2],
     /// The clock, seconds: what a plugin moves by itself moves by it, so a
     /// shot at a fixed clock draws it the same every time.
     pub now_s: f64,
@@ -916,6 +940,17 @@ impl Host<'_> {
         self.lent.controls.holder() == Some(self.plugin)
     }
 
+    /// Reads the pointer on the view, while this plugin holds the controls,
+    /// or stops: a shell leaves the fingers that land on the part of the
+    /// view left clear to the holder, one dragging and two pinching
+    /// ([`Turn::drag`], [`Turn::zoom`]), never the stick. Cleared as the
+    /// controls go back.
+    pub fn read_pointer(&mut self, on: bool) {
+        if self.holds_controls() {
+            self.lent.controls.read_pointer(on);
+        }
+    }
+
     fn game_of(&self, id: PartId) -> Option<crate::carts::GameId> {
         crate::carts::game_of(self.lent.parts, id)
     }
@@ -1509,13 +1544,13 @@ impl Plugins {
     }
 
     /// Gives every plugin that is on its turn in the frame, and to the one
-    /// the controls are lent to, what they press.
+    /// the controls are lent to, what they press and what the pointer did.
     pub(crate) fn turn(
         &mut self,
         eye: &Eye,
         input: &Input,
         pad: Option<Pad>,
-        (interrupted, inspected, clicked): (bool, bool, bool),
+        once: Once,
         mut lent: Lent<'_>,
     ) {
         let before = *lent.pointer;
@@ -1527,15 +1562,18 @@ impl Plugins {
                 .filter(|ask| ask.held && input.code_held(ask.code))
                 .map(|ask| ask.name)
                 .collect();
+            let holds = lent.controls.holder() == Some(name);
             let turn = Turn {
                 eye: *eye,
                 using: input.held(Key::Use) && *lent.pointer == Some(name),
-                controls: pad.filter(|_| lent.controls.holder() == Some(name)),
+                controls: pad.filter(|_| holds),
                 chord: input.chord,
                 keys: &keys,
-                interrupted,
-                inspected,
-                clicked: clicked && lent.controls.holder() == Some(name),
+                interrupted: once.interrupted,
+                inspected: once.inspected,
+                clicked: once.clicked && holds,
+                zoom: if holds { once.zoom } else { 0.0 },
+                drag: if holds { once.drag } else { [0.0; 2] },
                 now_s: lent.clock_s,
             };
             held.plugin.turn(&turn, &mut lent.again().host(name));

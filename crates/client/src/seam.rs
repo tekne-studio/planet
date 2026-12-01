@@ -380,10 +380,13 @@ pub enum Event {
     /// asking, the console's keys pressing nothing until a key or a button
     /// that is not one: a front end says the game stopped, and the key
     /// that leaves. A holder that played no game, a picture viewed, gives
-    /// the keys back with them.
+    /// the keys back with them. `pointer` while the holder reads the
+    /// pointer on the view: a front end leaves the part of the view clear
+    /// to the fingers, which drag and pinch there.
     ControlsChanged {
         plugin: Option<String>,
         controls: Vec<&'static str>,
+        pointer: bool,
         stopped: bool,
     },
     /// Where the body is born: the place of this person's home, as the

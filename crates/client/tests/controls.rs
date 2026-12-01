@@ -9,8 +9,9 @@ use protocol::server_message;
 use serde_json::{Value, json};
 
 /// A plugin that takes the controls when told to, and says each turn what
-/// they press while it holds them. On foot it asks for B, a key of the
-/// console's, and says when it hears it.
+/// they press while it holds them, and what the wheel and a drag did. Told
+/// to, it reads the pointer on the view. On foot it asks for B, a key of
+/// the console's, and says when it hears it.
 struct Player(&'static str);
 
 impl Plugin for Player {
@@ -32,6 +33,7 @@ impl Plugin for Player {
         match kind {
             "play" if host.hold_controls(Some(look), Pad::ALL) => {}
             "play" => host.reject("no controls to hold".into()),
+            "read" => host.read_pointer(true),
             _ => host.reject(format!("`{kind}` is no command of {}", self.0)),
         }
     }
@@ -39,6 +41,9 @@ impl Plugin for Player {
     fn turn(&mut self, turn: &Turn<'_>, host: &mut Host<'_>) {
         if let Some(pad) = turn.controls {
             host.emit("pressed", &json!({ "pad": pad.bits() }));
+        }
+        if turn.zoom != 0.0 || turn.drag != [0.0; 2] {
+            host.emit("moved", &json!({ "zoom": turn.zoom, "drag": turn.drag }));
         }
     }
 
@@ -348,4 +353,76 @@ fn the_bodys_keys_wait_while_they_are_lent() {
     input.key(Key::NextAvatar, true);
     run(&mut client, &mut input, 1);
     assert!(changed(&mut client), "back, it wears the next");
+}
+
+/// What each player heard the wheel and a drag do, in the events drained.
+fn moved(client: &mut Client) -> Vec<Value> {
+    client
+        .drain_events()
+        .into_iter()
+        .filter_map(|event| match event {
+            Event::Plugin(event) => Some(event),
+            _ => None,
+        })
+        .filter(|event| {
+            event["type"]
+                .as_str()
+                .is_some_and(|t| t.ends_with(".moved"))
+        })
+        .collect()
+}
+
+/// Whether the holder was last said to read the pointer, in `events`.
+fn reads_pointer(events: &[Event]) -> Option<bool> {
+    events.iter().rev().find_map(|event| match event {
+        Event::ControlsChanged { pointer, .. } => Some(*pointer),
+        _ => None,
+    })
+}
+
+#[test]
+fn the_wheel_and_a_drag_are_the_holders_alone_and_the_bodys_on_foot() {
+    let mut client = client();
+    let mut input = Input::default();
+    // On foot, the wheel is the camera's: no plugin hears it.
+    input.zoom = 2.0;
+    input.drag = [0.1, 0.0];
+    run(&mut client, &mut input, 1);
+    assert!(moved(&mut client).is_empty());
+    play(&mut client, "one");
+    input.zoom = 2.0;
+    input.drag = [0.25, -0.5];
+    run(&mut client, &mut input, 1);
+    let heard = moved(&mut client);
+    assert_eq!(heard.len(), 1, "{heard:?}");
+    assert_eq!(heard[0]["type"], "one.moved");
+    assert_eq!(heard[0]["zoom"], 2.0);
+    assert_eq!(heard[0]["drag"], json!([0.25, -0.5]));
+    // Taken once: the next turn hears nothing.
+    run(&mut client, &mut input, 1);
+    assert!(moved(&mut client).is_empty());
+}
+
+#[test]
+fn the_pointer_read_is_said_and_goes_back_with_the_controls() {
+    let mut client = client();
+    // Nobody holds them: nothing to read.
+    client.command_json(r#"{"type":"one.read"}"#);
+    run(&mut client, &mut Input::default(), 1);
+    assert!(!client.reads_pointer());
+    play(&mut client, "one");
+    client.command_json(r#"{"type":"one.read"}"#);
+    run(&mut client, &mut Input::default(), 1);
+    assert!(client.reads_pointer());
+    assert_eq!(reads_pointer(&client.drain_events()), Some(true));
+    // Another holder reads none of it until it asks.
+    play(&mut client, "two");
+    assert!(!client.reads_pointer());
+    client.command_json(r#"{"type":"two.read"}"#);
+    run(&mut client, &mut Input::default(), 1);
+    assert!(client.reads_pointer());
+    client.command_json(r#"{"type":"leave"}"#);
+    run(&mut client, &mut Input::default(), 1);
+    assert!(!client.reads_pointer());
+    assert_eq!(reads_pointer(&client.drain_events()), Some(false));
 }

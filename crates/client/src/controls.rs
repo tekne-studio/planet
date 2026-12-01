@@ -7,7 +7,9 @@
 //! as it takes them, and back to the body's camera once they come home.
 //!
 //! The holder says which controls it reads, so a front end shows those
-//! alone, and a look held on another part eases the eye across to it.
+//! alone, and whether it reads the pointer on the view, so a shell leaves
+//! the fingers there to it; a look held on another part eases the eye
+//! across to it.
 //!
 //! A key always leaves (`Key::Leave`), and so do a passage taking the body
 //! and the holder switched off: nothing holds a person. The person away,
@@ -195,6 +197,9 @@ pub(crate) struct Controls {
     holder: Option<&'static str>,
     /// What the holder reads of the pad: a front end shows these alone.
     reads: Pad,
+    /// Whether the holder reads the pointer on the view: a finger that
+    /// lands on the part left clear is its, never the stick's.
+    pointer: bool,
     /// The last look a holder gave, kept while the eye eases back from it.
     look: Option<Look>,
     /// Whether the holder gave a look: the eye eases to it while it does,
@@ -245,6 +250,7 @@ impl Controls {
         if !held {
             self.commanded = Pad::NONE;
             self.game = false;
+            self.pointer = false;
         }
         let Some(look) = look else {
             self.look_away();
@@ -313,7 +319,19 @@ impl Controls {
         self.look_away();
         self.holder = None;
         self.reads = Pad::NONE;
+        self.pointer = false;
         self.commanded = Pad::NONE;
+    }
+
+    /// The holder reads the pointer on the view, or stops: until the
+    /// controls go back or another holder takes them.
+    pub(crate) fn read_pointer(&mut self, on: bool) {
+        self.pointer = on && self.holder.is_some();
+    }
+
+    /// Whether the holder reads the pointer on the view.
+    pub(crate) fn reads_pointer(&self) -> bool {
+        self.pointer
     }
 
     /// Takes the controls home with the eye at once: the body arrived
@@ -458,6 +476,7 @@ impl Controls {
         let now = Told {
             holder: self.holder,
             reads: self.holder.map_or(Pad::NONE, |_| self.reads),
+            pointer: self.pointer,
             stopped: self.holder.is_none() && self.game && playing,
         };
         (self.told != now).then(|| {
@@ -474,6 +493,8 @@ pub(crate) struct Told {
     pub holder: Option<&'static str>,
     /// What of the pad the holder reads: none while nobody holds them.
     pub reads: Pad,
+    /// Whether the holder reads the pointer on the view.
+    pub pointer: bool,
     /// Whether a game's holder gave them back without the person asking
     /// while they played: the console's keys still the game's, pressing
     /// nothing.
@@ -828,6 +849,7 @@ mod tests {
             Some(Told {
                 holder,
                 reads,
+                pointer: false,
                 stopped,
             })
         };

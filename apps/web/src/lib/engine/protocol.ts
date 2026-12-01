@@ -465,7 +465,7 @@ export type EngineEvent =
 	/** Which plugin has the pointer, a tool in hand, or none. */
 	| { type: 'pointer_changed'; plugin: string | null }
 	/** Which plugin the controls are lent to, or none: while one holds them the keys are its. What of them it reads, by their names: `left`, `right`, `up`, `down`, `jump`, `sprint`, `start`. `stopped` while they came back unasked under a game played. */
-	| { type: 'controls_changed'; plugin: string | null; controls: string[]; stopped: boolean }
+	| { type: 'controls_changed'; plugin: string | null; controls: string[]; pointer: boolean; stopped: boolean }
 	| {
 			type: 'stats';
 			fps: number;

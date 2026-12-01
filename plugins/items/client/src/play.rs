@@ -286,6 +286,7 @@ mod tests {
             rotation: DQuat::IDENTITY,
             fov_y: 1.0,
             aspect,
+            height_px: 1080.0,
             clear,
             pointer: [0.5, 0.5],
             near_m: client::EYE_NEAR_M,

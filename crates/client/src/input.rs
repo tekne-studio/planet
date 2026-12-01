@@ -169,6 +169,11 @@ pub struct Input {
     /// Wheel motion in lines, positive zooms in: a line brings the camera a
     /// tenth nearer, and a line past the nearest takes it to the eye.
     pub zoom: f32,
+    /// How far the pointer moved held down on the view, a button or a
+    /// finger, as fractions of the view, x right and y down: a shell adds
+    /// it while the controls are lent, for their holder
+    /// ([`crate::Turn::drag`]).
+    pub drag: [f32; 2],
     /// Where a stick points, `[right, forward]`, no longer than one: how
     /// far of its reach it is pushed. The shell that has one, drawn on a
     /// screen or on a pad, keeps it here while it is held and clears it as
@@ -348,12 +353,14 @@ impl Input {
             played: core::mem::take(&mut self.played),
             look: self.look,
             zoom: self.zoom,
+            drag: self.drag,
             interrupted: self.interrupted,
             inspected: self.inspected,
             clicked: self.clicked.take(),
         };
         self.look = [0.0; 2];
         self.zoom = 0.0;
+        self.drag = [0.0; 2];
         self.interrupted = false;
         self.inspected = false;
         taken
@@ -370,6 +377,7 @@ pub(crate) struct Taken {
     pub played: Vec<String>,
     pub look: [f32; 2],
     pub zoom: f32,
+    pub drag: [f32; 2],
     /// Whether the shell let everything go.
     pub interrupted: bool,
     /// Whether the pointer's secondary button was tapped.

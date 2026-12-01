@@ -101,7 +101,7 @@ use pictures::Pictures;
 pub use pictures::{FULL_SIDE, LOW_SIDE, Moving, Screen, THUMB_SIDE};
 pub use place::Pose;
 pub use plugin::{Eye, Feet, Host, InWay, PartHit, Plugin, RELAY_BYTES, Relayed, Standing, Turn};
-use plugin::{Lent, Plugins};
+use plugin::{Lent, Once, Plugins};
 pub use scene::{Effects, Frame, ToneMap};
 pub use seam::{
     Anchor, Animal, Command, DayRefused, Event, Label, Level, Mode, PeerInfo, PetOf, PluginOn,
@@ -1213,6 +1213,13 @@ impl Client {
         self.controls.holder().is_some()
     }
 
+    /// Whether the holder of the controls reads the pointer on the view: a
+    /// finger that lands on the part left clear ([`Client::clear_part`]) is
+    /// its, one dragging and two pinching, never the stick's.
+    pub fn reads_pointer(&self) -> bool {
+        self.controls.reads_pointer()
+    }
+
     /// Whether a plugin that is on in this world asks for a key of the
     /// keyboard, by the name the web gives it, with what is held with it. A
     /// shell hands such a key to [`Input::code`] and keeps it from whatever
@@ -1631,6 +1638,7 @@ impl Client {
             self.events.push(Event::ControlsChanged {
                 plugin: told.holder.map(str::to_owned),
                 controls: told.reads.names().collect(),
+                pointer: told.pointer,
                 stopped: told.stopped,
             });
         }
@@ -2466,7 +2474,8 @@ impl Client {
             rotation: camera.rotation,
             fov_y: f64::from(camera.fov_y),
             aspect: f64::from(self.aspect),
-            clear: self.clear(),
+            height_px: f64::from(self.view_px[1]),
+            clear: self.clear_part(),
             // A click aims where it fell, a captured pointer through the
             // middle of the view.
             pointer: taken
@@ -2483,13 +2492,14 @@ impl Client {
         let pad = (held && !self.away).then(|| self.controls.pad(input, tapped));
         let (plugins, lent) = self.lend();
         let clicked = taken.clicked.is_some();
-        plugins.turn(
-            &eye,
-            input,
-            pad,
-            (taken.interrupted, taken.inspected, clicked),
-            lent,
-        );
+        let once = Once {
+            interrupted: taken.interrupted,
+            inspected: taken.inspected,
+            clicked,
+            zoom: f64::from(zoom),
+            drag: taken.drag.map(f64::from),
+        };
+        plugins.turn(&eye, input, pad, once, lent);
         self.tell_mode();
         self.tell_controls(input);
         self.tell_prompt();
@@ -3484,8 +3494,9 @@ impl Client {
     }
 
     /// The part of the view left clear, as fractions of it from its top
-    /// left: what a plugin frames a look in.
-    fn clear(&self) -> [f64; 4] {
+    /// left: what a plugin frames a look in, and where a shell hands the
+    /// fingers to a holder that reads the pointer.
+    pub fn clear_part(&self) -> [f64; 4] {
         let [wide, tall] = self.view_px.map(f64::from);
         let [left, top, right, bottom] = overlay::clear(self.view_px, self.clear_px);
         [left / wide, top / tall, right / wide, bottom / tall]
