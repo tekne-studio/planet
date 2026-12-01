@@ -398,15 +398,41 @@ impl Fingers {
 
     /// Lets every finger go, for when the page loses focus.
     pub fn release(&mut self, input: &mut Input) {
+        self.heard.say("released".to_owned());
+        self.let_go(input);
+    }
+
+    /// Every finger is off the screen, as the browser says of the first
+    /// finger of a touch: one still held lifted where the page never heard
+    /// it, as a phone's browser may when what the finger pressed leaves
+    /// under it, and goes, tapping nothing. Left held, it would pair with
+    /// the next finger: a pinch about where it was lost.
+    pub fn all_lifted(&mut self, input: &mut Input) {
+        let held = [
+            self.stick.map(|stick| stick.id),
+            self.look.map(|look| look.id),
+            self.pinch.map(|pinch| pinch.id),
+            self.view.map(|view| view.one.id),
+            self.view.and_then(|view| view.two).map(|two| two.id),
+        ];
+        if held.iter().all(Option::is_none) {
+            return;
+        }
+        for id in held.into_iter().flatten() {
+            self.heard.up(id, "unheard");
+        }
+        self.let_go(input);
+    }
+
+    /// Drops every finger and what they press, the record of them kept.
+    fn let_go(&mut self, input: &mut Input) {
         self.moved |= self.stick.is_some_and(|stick| stick.awake);
         if self.view.is_some() {
             input.pointer = None;
         }
-        let mut heard = std::mem::take(&mut self.heard);
-        heard.say("released".to_owned());
         *self = Fingers {
             moved: self.moved,
-            heard,
+            heard: std::mem::take(&mut self.heard),
             ..Fingers::default()
         };
         input.stick = [0.0; 2];
@@ -665,6 +691,40 @@ mod tests {
         fingers.moved(1, [100.0, 300.0 - REACH_PX], &mut input);
         assert_eq!(input.stick, [0.0, 1.0]);
         assert_eq!(input.drag, [0.0; 2]);
+    }
+
+    #[test]
+    fn a_finger_whose_lift_went_unheard_goes_with_the_first_of_the_next_touch() {
+        let (mut fingers, mut input) = (Fingers::default(), Input::default());
+        // A finger on the view whose lift the page never hears.
+        fingers.down(1, [100.0, 200.0], SIZE, VIEWED);
+        fingers.moved(1, [140.0, 200.0], &mut input);
+        input.drag = [0.0; 2];
+        // The next touch's first finger: none other is on the screen, so
+        // it drags alone, and nears nothing as it goes up.
+        fingers.all_lifted(&mut input);
+        assert_eq!(input.pointer, None, "the unheard one gave the pointer back");
+        fingers.down(2, [200.0, 400.0], SIZE, VIEWED);
+        fingers.moved(2, [200.0, 300.0], &mut input);
+        assert_eq!(input.zoom, 0.0);
+        assert!(
+            near(input.drag, [0.0, -100.0 / SIZE[1]]),
+            "{:?}",
+            input.drag
+        );
+        assert_eq!(fingers.held(), ["view 2"]);
+        // The stick and the look go the same way, and none taps.
+        fingers.up(2, Some(SIZE), &mut input);
+        fingers.down(3, [100.0, 700.0], SIZE, VIEWED);
+        fingers.down(4, [300.0, 700.0], SIZE, VIEWED);
+        fingers.moved(3, [100.0, 700.0 - REACH_PX], &mut input);
+        fingers.all_lifted(&mut input);
+        assert_eq!(input.stick, [0.0; 2]);
+        assert!(fingers.held().is_empty());
+        assert_eq!(input.clicked(), None);
+        for id in ["-3 unheard", "-4 unheard"] {
+            assert!(fingers.heard().any(|line| line.starts_with(id)), "{id}");
+        }
     }
 
     #[test]

@@ -1093,6 +1093,12 @@ fn listen(canvas: &HtmlCanvasElement, state: &Rc<RefCell<State>>) -> Vec<Listene
             state.audio.unlock();
             if finger(&event) && !state.client.pointing() {
                 event.prevent_default();
+                // The first finger of a touch: the browser says none other is
+                // on the screen, whatever lift it let go unheard.
+                if event.is_primary() {
+                    let state = &mut *state;
+                    state.fingers.all_lifted(&mut state.input);
+                }
                 let size = [canvas.client_width() as f32, canvas.client_height() as f32];
                 let viewed = state.client.reads_pointer().then(|| {
                     let [left, top, right, bottom] = state.client.clear_part().map(|n| n as f32);
