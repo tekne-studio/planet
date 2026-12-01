@@ -3,7 +3,7 @@ use std::rc::Rc;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 
-use client::{Chord, Client, Form, Input, Key, Outbound, keys};
+use client::{Chord, Client, Form, Input, Key, Outbound, TAP_PX, Tap, keys};
 use render::{Gpu, Renderer, View, surface_configuration, wgpu};
 
 use crate::start::{Backend, Power, Start, Step};
@@ -167,6 +167,9 @@ pub(crate) struct State {
     /// Where the secondary button went down, in client pixels, while it is
     /// down: let go within a few pixels of it, it was a tap.
     secondary_down: Option<(f64, f64)>,
+    /// The primary button pressed on the view while the controls are lent,
+    /// while it is down: let go still, it clicks; moved, it drags.
+    primary_down: Option<Tap>,
     /// The fingers on the canvas: the stick, the one that looks, the pinch.
     fingers: touch::Fingers,
     /// The part of the canvas the page leaves clear of what it lays over
@@ -199,10 +202,6 @@ struct Steps {
 const NOT_DRAWN: u64 = 0;
 /// The first frame drawn was said to the page: nothing is left to say.
 const DRAWN_SAID: u64 = u64::MAX;
-
-/// Pixels the pointer may move between the secondary button going down and
-/// up for it to be a tap and not a drag.
-const TAP_PX: f64 = 4.0;
 
 /// Where the web app serves the asset root.
 const ASSET_ROOT: &str = "/assets/";
@@ -281,6 +280,7 @@ impl Engine {
             looking: false,
             files: FILES.to_owned(),
             secondary_down: None,
+            primary_down: None,
             fingers: touch::Fingers::default(),
             clear: None,
             playing: moving::Playing::default(),
@@ -1068,10 +1068,10 @@ fn listen(canvas: &HtmlCanvasElement, state: &Rc<RefCell<State>>) -> Vec<Listene
     // the secondary one looks while it is held, so the pointer stays free to
     // aim. Otherwise a press on what is offered under the pointer clicks it,
     // and anywhere else captures the pointer, the camera's until Escape;
-    // captured, a press clicks through the middle of the view, and while
-    // the controls are lent the press clicks, for their holder. A finger on
-    // a world no tool aims at walks and looks instead, captures nothing,
-    // and a tap clicks.
+    // captured, a press clicks through the middle of the view. While the
+    // controls are lent a press let go where it went down clicks, for
+    // their holder, and one that moves drags. A finger on a world no tool
+    // aims at walks and looks instead, captures nothing, and a tap clicks.
     let down = {
         let (state, canvas) = (state.clone(), canvas.clone());
         move |event: web_sys::Event| {
@@ -1111,7 +1111,12 @@ fn listen(canvas: &HtmlCanvasElement, state: &Rc<RefCell<State>>) -> Vec<Listene
                 // that is only near.
                 match locked(&canvas) {
                     true => state.input.click([0.5, 0.5]),
-                    false if state.client.controls_lent() || state.client.pointed() => {
+                    false if state.client.controls_lent() => {
+                        let _ = canvas.set_pointer_capture(event.pointer_id());
+                        state.input.pointer = Some(at);
+                        state.primary_down = Some(Tap::new(client(&event)));
+                    }
+                    false if state.client.pointed() => {
                         state.input.pointer = Some(at);
                         state.input.click(at);
                     }
@@ -1140,7 +1145,20 @@ fn listen(canvas: &HtmlCanvasElement, state: &Rc<RefCell<State>>) -> Vec<Listene
                 return;
             }
             match event.button() {
-                PRIMARY => state.input.key(Key::Use, false),
+                PRIMARY => {
+                    state.input.key(Key::Use, false);
+                    // Let go still, while the controls are lent, it clicks
+                    // where it is.
+                    let press = state.primary_down.take();
+                    if !cancel
+                        && press.is_some_and(|press| !press.dragging())
+                        && state.client.controls_lent()
+                    {
+                        let at = fraction(&canvas, &event);
+                        state.input.pointer = Some(at);
+                        state.input.click(at);
+                    }
+                }
                 SECONDARY => {
                     state.looking = false;
                     // Let go where it went down, it was a tap: what is under
@@ -1174,6 +1192,12 @@ fn listen(canvas: &HtmlCanvasElement, state: &Rc<RefCell<State>>) -> Vec<Listene
             let turning = locked(&canvas) || state.looking;
             if !locked(&canvas) {
                 state.input.pointer = Some(fraction(&canvas, &event));
+            }
+            if let Some(press) = state.primary_down.as_mut() {
+                let [x, y] = press.to(client(&event));
+                let size = [canvas.client_width(), canvas.client_height()].map(|n| n.max(1) as f64);
+                state.input.drag[0] += (x / size[0]) as f32;
+                state.input.drag[1] += (y / size[1]) as f32;
             }
             // With a tool in hand, the keys are the tool's while the pointer
             // is over the world: a button of the panel that was clicked last
@@ -1227,6 +1251,7 @@ fn listen(canvas: &HtmlCanvasElement, state: &Rc<RefCell<State>>) -> Vec<Listene
             state.input.release_all();
             state.looking = false;
             state.secondary_down = None;
+            state.primary_down = None;
             if page {
                 state.fingers.release(&mut state.input);
                 state.client.away(true);
@@ -1301,6 +1326,11 @@ fn away() -> bool {
 /// Whether a pointer is a finger on the glass.
 fn finger(event: &PointerEvent) -> bool {
     event.pointer_type() == "touch"
+}
+
+/// Where a pointer is on the page, in client pixels.
+fn client(event: &PointerEvent) -> [f64; 2] {
+    [event.client_x().into(), event.client_y().into()]
 }
 
 /// Where a pointer is over the canvas, in CSS pixels from its top left.

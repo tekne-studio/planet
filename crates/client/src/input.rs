@@ -371,6 +371,53 @@ impl Input {
     }
 }
 
+/// Pixels a pointer may move between a button going down and up for it to
+/// be a tap and not a drag.
+pub const TAP_PX: f64 = 4.0;
+
+/// A mouse button gone down on the view, as a shell tells a click from a
+/// drag while the controls are lent: where it went down and where it is,
+/// pixels, and whether it has left [`TAP_PX`] of where it went down.
+/// Still, it is a tap, and clicks as it is let go ([`Input::click`]); once
+/// it leaves, it drags ([`Input::drag`]), from where it went down, so what
+/// it holds stays under it, and never clicks.
+#[derive(Clone, Copy, Debug)]
+pub struct Tap {
+    from: [f64; 2],
+    at: [f64; 2],
+    dragging: bool,
+}
+
+impl Tap {
+    pub fn new(at: [f64; 2]) -> Tap {
+        Tap {
+            from: at,
+            at,
+            dragging: false,
+        }
+    }
+
+    /// The button moves to `to`: how far it drags, pixels, none while it is
+    /// still within [`TAP_PX`].
+    pub fn to(&mut self, to: [f64; 2]) -> [f64; 2] {
+        let gone = |a: [f64; 2], b: [f64; 2]| [b[0] - a[0], b[1] - a[1]];
+        let [x, y] = gone(self.from, to);
+        self.dragging |= x.abs() > TAP_PX || y.abs() > TAP_PX;
+        if !self.dragging {
+            return [0.0; 2];
+        }
+        let moved = gone(self.at, to);
+        self.at = to;
+        moved
+    }
+
+    /// Whether it left [`TAP_PX`] of where it went down: a drag, never a
+    /// click.
+    pub fn dragging(&self) -> bool {
+        self.dragging
+    }
+}
+
 /// The one shot input of a frame.
 pub(crate) struct Taken {
     pub pressed: Vec<Key>,
@@ -518,6 +565,19 @@ mod tests {
         assert_eq!(band(0.66, edges(4), 0), 2);
         assert_eq!(band(1.0, edges(4), 0), 3);
         assert_eq!(band(0.0, edges(4), 3), 0);
+    }
+
+    #[test]
+    fn a_button_that_trembles_taps_and_one_that_leaves_drags_from_where_it_went_down() {
+        let mut press = Tap::new([100.0, 100.0]);
+        assert_eq!(press.to([103.0, 98.0]), [0.0; 2]);
+        assert!(!press.dragging(), "within the slop, still a tap");
+        // Past it, the whole way from where it went down, then step by step.
+        assert_eq!(press.to([110.0, 100.0]), [10.0, 0.0]);
+        assert_eq!(press.to([112.0, 105.0]), [2.0, 5.0]);
+        // Back where it went down, it dragged all the same: no tap.
+        assert_eq!(press.to([100.0, 100.0]), [-12.0, -5.0]);
+        assert!(press.dragging());
     }
 
     #[test]

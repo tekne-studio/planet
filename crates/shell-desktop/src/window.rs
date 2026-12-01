@@ -3,7 +3,7 @@
 use std::sync::Arc;
 use std::time::Instant;
 
-use client::{Client, Event, Field, Input, Key, keys};
+use client::{Client, Event, Field, Input, Key, Tap, keys};
 
 use crate::assets;
 use render::{Gpu, Renderer, View, surface_configuration, wgpu};
@@ -77,6 +77,9 @@ struct Stage {
     /// Where the pointer was when the right button went down, while it is
     /// down: let go there, it was a tap.
     right_down: Option<Option<[f32; 2]>>,
+    /// The left button gone down on the view while the controls are lent,
+    /// while it is down: let go still, it clicks; moved, it drags.
+    left_down: Option<Tap>,
 }
 
 impl Stage {
@@ -112,6 +115,7 @@ impl Stage {
             last_frame: Instant::now(),
             looking: false,
             right_down: None,
+            left_down: None,
         })
     }
 
@@ -139,6 +143,16 @@ impl Stage {
         if looking {
             self.panel.pointer_gone();
         }
+    }
+
+    /// Where a point of the view is, as fractions of it from its top left,
+    /// in the window's pixels.
+    fn px(&self, [x, y]: [f32; 2]) -> [f64; 2] {
+        let size = self.window.inner_size();
+        [
+            f64::from(x) * f64::from(size.width),
+            f64::from(y) * f64::from(size.height),
+        ]
     }
 
     /// Lets a captured pointer go where it aimed, the middle of the view,
@@ -337,6 +351,7 @@ impl ApplicationHandler for App {
             // they come back.
             WindowEvent::Focused(false) => {
                 self.input.release_all();
+                stage.left_down = None;
                 stage.set_looking(false);
                 self.client.away(true);
             }
@@ -345,8 +360,9 @@ impl ApplicationHandler for App {
             // and the right one looks while it is held. Otherwise a click on
             // what is offered under the pointer clicks it, and anywhere else
             // captures the pointer, the camera's until Escape; captured, a
-            // click goes through the middle of the view, and while the
-            // controls are lent a click is their holder's.
+            // click goes through the middle of the view. While the controls
+            // are lent, the button let go where it went down clicks, for
+            // their holder, and one that moves drags.
             WindowEvent::MouseInput { state, button, .. } => {
                 let down = state == ElementState::Pressed;
                 if down {
@@ -374,16 +390,24 @@ impl ApplicationHandler for App {
                         let lent = self.client.controls_lent();
                         match (stage.looking, self.input.pointer) {
                             (true, _) => self.input.click([0.5, 0.5]),
-                            (false, Some(at)) if lent || self.client.pointed() => {
-                                self.input.click(at);
-                            }
                             // Let go where the platform could not place it,
                             // it is where the eye aimed.
-                            (false, None) if lent => self.input.click([0.5, 0.5]),
+                            (false, at) if lent => {
+                                let at = at.unwrap_or([0.5, 0.5]);
+                                self.input.pointer = Some(at);
+                                stage.left_down = Some(Tap::new(stage.px(at)));
+                            }
+                            (false, Some(at)) if self.client.pointed() => self.input.click(at),
                             (false, _) => {
                                 stage.set_looking(true);
                                 self.input.pointer = None;
                             }
+                        }
+                    }
+                    (false, MouseButton::Left) => {
+                        let tap = stage.left_down.take();
+                        if tap.is_some_and(|tap| !tap.dragging()) && self.client.controls_lent() {
+                            self.input.click(self.input.pointer.unwrap_or([0.5, 0.5]));
                         }
                     }
                     _ => {}
@@ -391,10 +415,13 @@ impl ApplicationHandler for App {
             }
             WindowEvent::CursorMoved { position, .. } if !stage.looking => {
                 let size = stage.window.inner_size();
-                self.input.pointer = Some([
-                    position.x as f32 / size.width.max(1) as f32,
-                    position.y as f32 / size.height.max(1) as f32,
-                ]);
+                let [wide, tall] = [size.width, size.height].map(|n| f64::from(n.max(1)));
+                self.input.pointer = Some([(position.x / wide) as f32, (position.y / tall) as f32]);
+                if let Some(tap) = stage.left_down.as_mut() {
+                    let [x, y] = tap.to([position.x, position.y]);
+                    self.input.drag[0] += (x / wide) as f32;
+                    self.input.drag[1] += (y / tall) as f32;
+                }
             }
             WindowEvent::MouseWheel { delta, .. } => {
                 self.input.zoom += match delta {
