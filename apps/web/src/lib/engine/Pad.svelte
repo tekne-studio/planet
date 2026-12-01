@@ -26,13 +26,17 @@
 	// sides held sideways, and what it leaves clear between is the game's:
 	// the page hands that part to the engine, which lays the game in it as
 	// large as it fits. With the cross, the whole glass is the pad's, so a
-	// finger off it opens no stick. No finger on the pad is the phone's
+	// finger off it opens no stick, but for the part left clear while the
+	// holder reads the pointer: a finger there drags and pinches what it
+	// shows, the shell's. No finger on the pad is the phone's
 	// (`Fingers.listen`).
 	interface Props {
 		/** What the holder is pressed by, each drawn once. */
 		controls: readonly Control[];
 		/** Whether a finger holds the stick, drawn where it is. */
 		sticking: boolean;
+		/** Whether the holder reads the pointer: the part left clear is the fingers' on the world. */
+		reading?: boolean;
 		/** Reads a key of the holder's words; a key it lacks comes back as it went. */
 		words?: (key: string) => string;
 		/** Presses a key or lets it go, by the name the web gives it. */
@@ -41,7 +45,7 @@
 		onclear: (clear: Clear | null) => void;
 	}
 
-	let { controls, sticking, words, onkey, onclear }: Props = $props();
+	let { controls, sticking, reading = false, words, onkey, onclear }: Props = $props();
 
 	const fingers = new Fingers((code, down) => onkey(code, down));
 
@@ -63,17 +67,24 @@
 		{ way: 'down', cell: [1, 2], arrow: 'M1.5 2.7 1.75 2.35H1.25Z' }
 	];
 
+	/** The pad's glass with the part left clear cut out of it, as a clip, which a finger meets as it is drawn. */
+	function holed([l, t, r, b]: Clear): string {
+		return `polygon(evenodd, 0 0, 100% 0, 100% 100%, 0 100%, 0 0, ${l}px ${t}px, ${l}px ${b}px, ${r}px ${b}px, ${r}px ${t}px, ${l}px ${t}px)`;
+	}
+
 	// What the pad leaves clear, said each time it lays out again: turned,
 	// resized, or the switch showing the other control.
 	let pad = $state<HTMLElement>();
 	let clear = $state<HTMLElement>();
+	let cleared = $state<Clear | null>(null);
 	$effect(() => {
 		if (!pad || !clear) return;
 		const [outer, inner] = [pad, clear];
 		const observer = new ResizeObserver(() => {
 			const stage = outer.getBoundingClientRect();
 			const part = inner.getBoundingClientRect();
-			onclear([part.left - stage.left, part.top - stage.top, part.right - stage.left, part.bottom - stage.top]);
+			cleared = [part.left - stage.left, part.top - stage.top, part.right - stage.left, part.bottom - stage.top];
+			onclear(cleared);
 		});
 		observer.observe(outer);
 		observer.observe(inner);
@@ -87,6 +98,7 @@
 <div
 	class="pad"
 	class:glass={steers && ways === 'cross'}
+	style:clip-path={reading && cleared ? holed(cleared) : undefined}
 	role="group"
 	aria-label={t('engine.controls')}
 	bind:this={pad}
@@ -141,7 +153,8 @@
 	   between, the screen's height. The clear part goes to the edges the
 	   phone leaves safe; the controls keep a margin in. The pad takes no
 	   finger but on its controls, so the stick's are the canvas's; with
-	   the cross it takes them all. */
+	   the cross it takes them all, but on the clear part while the holder
+	   reads the pointer, cut out of its glass. */
 	.pad {
 		position: absolute;
 		inset: 0;

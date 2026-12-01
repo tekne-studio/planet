@@ -1071,7 +1071,9 @@ fn listen(canvas: &HtmlCanvasElement, state: &Rc<RefCell<State>>) -> Vec<Listene
     // captured, a press clicks through the middle of the view. While the
     // controls are lent a press let go where it went down clicks, for
     // their holder, and one that moves drags. A finger on a world no tool
-    // aims at walks and looks instead, captures nothing, and a tap clicks.
+    // aims at walks and looks instead, captures nothing, and a tap clicks;
+    // on the part of the view a holder reads the pointer on, it drags and
+    // pinches.
     let down = {
         let (state, canvas) = (state.clone(), canvas.clone());
         move |event: web_sys::Event| {
@@ -1083,10 +1085,19 @@ fn listen(canvas: &HtmlCanvasElement, state: &Rc<RefCell<State>>) -> Vec<Listene
             state.audio.unlock();
             if finger(&event) && !state.client.pointing() {
                 event.prevent_default();
-                let width = canvas.client_width() as f32;
+                let size = [canvas.client_width() as f32, canvas.client_height() as f32];
+                let viewed = state.client.reads_pointer().then(|| {
+                    let [left, top, right, bottom] = state.client.clear_part().map(|n| n as f32);
+                    [
+                        left * size[0],
+                        top * size[1],
+                        right * size[0],
+                        bottom * size[1],
+                    ]
+                });
                 state
                     .fingers
-                    .down(event.pointer_id(), offset(&event), width);
+                    .down(event.pointer_id(), offset(&event), size, viewed);
                 return;
             }
             if event.button() == SECONDARY {

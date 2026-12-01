@@ -187,6 +187,8 @@
 	let taps = $state(0);
 	/** The plugin the controls are lent to: the keys are its, and the bar says them. */
 	let holder = $state<string | null>(null);
+	/** Whether it reads the pointer: a finger on the part the pad leaves clear is then the world's. */
+	let readsPointer = $state(false);
 	/** Whether they came back unasked while the person played: the console's keys press nothing until Esc. */
 	let stopped = $state(false);
 	/** Whether the page is the game's: lent, or a game stopped under the person's keys. */
@@ -633,6 +635,7 @@
 		if (event.type === 'pointer_changed' && event.plugin) opened = null;
 		if (event.type === 'controls_changed') {
 			holder = event.plugin;
+			readsPointer = event.pointer;
 			stopped = event.stopped;
 			holding = pressedBy(event.controls);
 			if (holder) opened = null;
@@ -858,6 +861,7 @@
 			<Pad
 				controls={padded(holding)}
 				sticking={stick !== null}
+				reading={readsPointer}
 				words={holderWords}
 				onkey={(code, down) => view?.key(code, down)}
 				onclear={(part) => (clear = part)}
