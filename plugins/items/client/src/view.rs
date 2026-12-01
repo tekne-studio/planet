@@ -864,9 +864,11 @@ fn close(
 /// built round it stay; with nothing met, from as near as the body's eye,
 /// so a picture with nothing before it is seen as a body there would see
 /// it, and never from past half the way to it, so one seen close is drawn
-/// whole. The ground is drawn as it lies, never cut. The lines run to
-/// points a cell apart on the picture ([`LINES`] a way at most), so no
-/// cell between slips through.
+/// whole. The lines step past what is built alone, never the ground: a
+/// hill between stays. The cut is the view's near plane, so it takes all
+/// that is nearer, a floor or the ground under the view among it. The
+/// lines run to points a cell apart on the picture ([`LINES`] a way at
+/// most), so no cell between slips through.
 fn cleared(host: &Host<'_>, look: Look, quad: &DAffine3) -> Look {
     let ahead = look.rotation * DVec3::NEG_Z;
     // Square to it, its plane is as far along the view as its middle.
