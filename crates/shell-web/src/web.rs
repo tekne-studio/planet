@@ -991,8 +991,9 @@ fn locked(canvas: &HtmlCanvasElement) -> bool {
     locked.is_some_and(|element| &element == own)
 }
 
-/// Where a pointer event is over the canvas, as fractions from the top left.
-fn fraction(canvas: &HtmlCanvasElement, event: &PointerEvent) -> [f32; 2] {
+/// Where a pointer or the wheel is over the canvas, as fractions from the
+/// top left.
+fn fraction(canvas: &HtmlCanvasElement, event: &web_sys::MouseEvent) -> [f32; 2] {
     [
         event.offset_x() as f32 / canvas.client_width().max(1) as f32,
         event.offset_y() as f32 / canvas.client_height().max(1) as f32,
@@ -1241,12 +1242,19 @@ fn listen(canvas: &HtmlCanvasElement, state: &Rc<RefCell<State>>) -> Vec<Listene
             event.prevent_default();
         }
     };
+    // The wheel says where it turns: a holder nears what is under it, and
+    // a pointer that has not moved since the view was lent is heard first
+    // here.
     let wheel = {
-        let state = state.clone();
+        let (state, canvas) = (state.clone(), canvas.clone());
         move |event: web_sys::Event| {
             event.prevent_default();
             let event: WheelEvent = event.unchecked_into();
-            state.borrow_mut().input.zoom -= (event.delta_y() / 100.0) as f32;
+            let mut state = state.borrow_mut();
+            if !locked(&canvas) {
+                state.input.pointer = Some(fraction(&canvas, &event));
+            }
+            state.input.zoom -= (event.delta_y() / 100.0) as f32;
         }
     };
     // The canvas or the page losing focus lets every key go: what was held
