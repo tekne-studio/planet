@@ -309,10 +309,14 @@ impl Input {
     }
 
     /// Brings the eye nearer by a ratio, as two fingers spreading apart do:
-    /// at two the eye is half as far, at a half twice as far.
+    /// at two the eye is half as far, at a half twice as far. Ratios within
+    /// one frame compound, as the fingers' spread does: one finger moved,
+    /// then the other, comes as near as both together.
     pub fn zoom_by(&mut self, ratio: f32) {
         if ratio > 0.0 && ratio.is_finite() {
-            self.zoom += (1.0 - 1.0 / ratio) / ZOOM_PER_LINE as f32;
+            let per_line = ZOOM_PER_LINE as f32;
+            let kept = 1.0 - self.zoom * per_line;
+            self.zoom = (1.0 - kept / ratio) / per_line;
         }
     }
 
@@ -528,6 +532,11 @@ mod tests {
         input.zoom_by(0.0);
         input.zoom_by(f32::INFINITY);
         assert_eq!(input.take_frame().zoom, 0.0);
+        // A half again, then twice again: back where it was.
+        input.zoom_by(1.5);
+        input.zoom_by(4.0 / 3.0);
+        let lines = input.take_frame().zoom;
+        assert!((1.0 - lines * ZOOM_PER_LINE as f32 - 0.5).abs() < 1e-6);
     }
 
     #[test]
