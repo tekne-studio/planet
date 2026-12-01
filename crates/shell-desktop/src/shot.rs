@@ -212,6 +212,9 @@ pub fn run(shot: Shot) -> Result<(), String> {
     if let Some(dir) = &shot.gallery {
         return crate::gallery::run(&mut client, shot.size, shot.boom_m, dir);
     }
+    if let Some(dir) = &shot.close {
+        return crate::close::run(&mut client, shot.boom_m, dir);
+    }
     let mut headless = Headless::new(width, height)?;
     if let Some(dir) = &shot.flora {
         return crate::flora::run(&mut client, &mut headless, dir);

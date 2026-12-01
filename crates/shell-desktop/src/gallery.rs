@@ -15,7 +15,7 @@
 use std::fmt::Write as _;
 use std::path::Path;
 
-use client::{AssetRequest, Client, Event, Form, IMAGE_QUAD, Input, PartId, Seat};
+use client::{Client, Event, Form, IMAGE_QUAD, Input, PartId, Seat};
 use glam::{DAffine3, DMat3, DQuat, DVec3};
 use render::{Headless, write_png};
 use topology::{BLOCK_M, SurfacePoint};
@@ -49,34 +49,23 @@ const OVER_BACK_M: f64 = 9.0;
 const OVER_HIGH_M: f64 = 9.0;
 /// How many pixels a picture is painted on a side, at most.
 const PAINTED: u32 = 1024;
+/// The pictures, as their media say: square.
+const SIZES: [[u32; 2]; 3] = [[PAINTED; 2]; 3];
 
 /// Writes the frames and `gallery.html` into `dir`; `boom_m` is how far
 /// behind the body its eye hangs.
 pub fn run(client: &mut Client, size: [u32; 2], boom_m: f64, dir: &Path) -> Result<(), String> {
     std::fs::create_dir_all(dir).map_err(|e| format!("{}: {e}", dir.display()))?;
     let mut input = Input::default();
-    let generator = client.generator().clone();
-    let grid = generator.sphere().blocks();
-    let here = client.host("shot").body().position;
-    let flat = flattest(&Land(&generator), here).point;
-    let mut pose = client.here();
-    pose.column = grid.column_of(grid.surface_point(flat.to_array()));
-    pose.h = None;
-    client.go_to(&pose.text(grid))?;
-    client.pose(0.0, 0.0, boom_m);
-    tick(client, &mut input, 2);
-    let room = Room::round(client)?;
+    let room = Room::on_flattest(client, &mut input, boom_m, &SIZES)?;
     let refused = || "--gallery: a picture was refused".to_owned();
-    let left = room
-        .hang(client, &mut input, 0, HUNG[0])
-        .ok_or_else(refused)?;
-    let right = room
-        .hang(client, &mut input, 1, HUNG[1])
-        .ok_or_else(refused)?;
-    let lone_m = f64::from(LONE) * BLOCK_M;
-    let lone = room
-        .hang(client, &mut input, 2, lone_m)
-        .ok_or_else(refused)?;
+    let square = |client: &mut Client, input: &mut Input, index: usize, across_m: f64| {
+        room.hang(client, input, (index, SIZES[index]), across_m, [SIDE_M; 2])
+            .ok_or_else(refused)
+    };
+    let left = square(client, &mut input, 0, HUNG[0])?;
+    let right = square(client, &mut input, 1, HUNG[1])?;
+    let lone = square(client, &mut input, 2, f64::from(LONE) * BLOCK_M)?;
     client.command_json(r#"{"type":"items.edit","on":false}"#);
     tick(client, &mut input, 2);
 
@@ -117,6 +106,8 @@ pub fn run(client: &mut Client, size: [u32; 2], boom_m: f64, dir: &Path) -> Resu
     page.way("The lone wall: nothing behind the eye");
     client.command_json(r#"{"type":"leave"}"#);
     tick(client, &mut input, REST);
+    let generator = client.generator().clone();
+    let grid = generator.sphere().blocks();
     let mut pose = client.here();
     pose.column = grid.column_of(room.column(0, LONE));
     client.go_to(&pose.text(grid))?;
@@ -144,20 +135,29 @@ pub fn run(client: &mut Client, size: [u32; 2], boom_m: f64, dir: &Path) -> Resu
 /// Ticks the world `frames` frames at 60 a second, the pictures it asks
 /// for answered.
 fn tick(client: &mut Client, input: &mut Input, frames: u32) {
+    ticked(client, input, frames, &SIZES);
+}
+
+/// The same for pictures of `sizes`, the `index`th of `sizes[index]`
+/// pixels, painted no larger than that on its longest side.
+pub(crate) fn ticked(client: &mut Client, input: &mut Input, frames: u32, sizes: &[[u32; 2]]) {
     for _ in 0..frames {
         client.update(1.0 / 60.0, input);
-        serve(client);
+        serve(client, sizes);
     }
 }
 
-/// Answers what the world asks for: a picture of this scene painted, any
-/// other read from disk.
-fn serve(client: &mut Client) {
+/// Answers what the world asks for: a picture of this scene painted, as
+/// large as asked and its size allows, any other read from disk.
+fn serve(client: &mut Client, sizes: &[[u32; 2]]) {
     for request in client.drain_asset_requests() {
-        match (painted_of(&request), &request.form) {
+        let index = (0..sizes.len()).find(|&index| request.path.contains(&painted_name(index)));
+        match (index, &request.form) {
             (Some(index), Form::Picture { max_side }) => {
-                let image = painted(index, (*max_side).min(PAINTED));
-                client.picture_loaded(request.id, Ok(image));
+                let [width, height] = sizes[index];
+                let scale = (f64::from(*max_side) / f64::from(width.max(height))).min(1.0);
+                let size = [width, height].map(|n| ((f64::from(n) * scale) as u32).max(1));
+                client.picture_loaded(request.id, Ok(painted(index, size)));
             }
             _ => crate::assets::answer(client, request),
         }
@@ -170,30 +170,29 @@ fn painted_name(index: usize) -> String {
     format!("{:02x}", 0xa0 + index).repeat(32)
 }
 
-/// Which picture painted a request asks for.
-fn painted_of(request: &AssetRequest) -> Option<usize> {
-    (0..3).find(|&index| request.path.contains(&painted_name(index)))
-}
-
-/// The `index`th picture, `side` pixels square: its colour lighter to the
-/// top, a white border and circle, and a dark grid of eight and its
-/// diagonals.
-fn painted(index: usize, side: u32) -> scene::Image {
+/// The `index`th picture, `[width, height]` pixels: its colour lighter to
+/// the top, a white border and circle, and a dark grid of eight a side
+/// and its diagonals, so a cut or a stretch shows.
+fn painted(index: usize, [width, height]: [u32; 2]) -> scene::Image {
     let hue = [[214, 96, 52], [46, 140, 168], [92, 150, 64]][index % 3];
-    let n = f64::from(side);
-    let thin = 3.0 / n;
-    let mut rgba = Vec::with_capacity((side * side * 4) as usize);
-    for y in 0..side {
-        for x in 0..side {
-            let [fx, fy] = [f64::from(x), f64::from(y)].map(|p| (p + 0.5) / n);
-            let edge = fx.min(fy).min(1.0 - fx).min(1.0 - fy);
+    let [w, h] = [width, height].map(f64::from);
+    let thin = 3.0 / w.min(h);
+    let aspect = w / h;
+    let mut rgba = Vec::with_capacity((width * height * 4) as usize);
+    for y in 0..height {
+        for x in 0..width {
+            let [fx, fy] = [(f64::from(x) + 0.5) / w, (f64::from(y) + 0.5) / h];
+            // Across in heights, so the circle is round and the lines even.
+            let [ax, ay] = [fx * aspect.max(1.0), fy / aspect.min(1.0)];
+            let edge = (fx.min(1.0 - fx) * w).min(fy.min(1.0 - fy) * h) / w.min(h);
             let grid = |f: f64| ((f * 8.0).round() - f * 8.0).abs() < thin * 4.0;
-            let ring = (((fx - 0.5).powi(2) + (fy - 0.5).powi(2)).sqrt() - 0.4).abs() < thin;
+            let [cx, cy] = [aspect.max(1.0) / 2.0, 0.5 / aspect.min(1.0)];
+            let ring = (((ax - cx).powi(2) + (ay - cy).powi(2)).sqrt() - 0.4).abs() < thin;
             let diagonal = (fx - fy).abs() < thin || (fx + fy - 1.0).abs() < thin;
             let lit = 0.7 + 0.3 * (1.0 - fy);
             let [r, g, b] = if edge < 0.03 || ring {
                 [245, 245, 240]
-            } else if grid(fx) || grid(fy) || diagonal {
+            } else if grid(ax) || grid(ay) || diagonal {
                 [24, 24, 28]
             } else {
                 hue.map(|c: u8| (f64::from(c) * lit) as u8)
@@ -202,14 +201,14 @@ fn painted(index: usize, side: u32) -> scene::Image {
         }
     }
     scene::Image {
-        width: side,
-        height: side,
+        width,
+        height,
         rgba,
     }
 }
 
 /// The room round the body: its cells' axes and where its wall stands.
-struct Room {
+pub(crate) struct Room {
     seat: Seat,
     sector: topology::Sector,
     /// The body's column, and the ways ahead and across to its right, in
@@ -222,6 +221,28 @@ struct Room {
 }
 
 impl Room {
+    /// Stands the body on the flattest ground near, its eye `boom_m` behind
+    /// it, and builds the room round it, the pictures of `sizes` answered
+    /// as the world settles.
+    pub(crate) fn on_flattest(
+        client: &mut Client,
+        input: &mut Input,
+        boom_m: f64,
+        sizes: &[[u32; 2]],
+    ) -> Result<Room, String> {
+        let generator = client.generator().clone();
+        let grid = generator.sphere().blocks();
+        let here = client.host("shot").body().position;
+        let flat = flattest(&Land(&generator), here).point;
+        let mut pose = client.here();
+        pose.column = grid.column_of(grid.surface_point(flat.to_array()));
+        pose.h = None;
+        client.go_to(&pose.text(grid))?;
+        client.pose(0.0, 0.0, boom_m);
+        ticked(client, input, 2, sizes);
+        Room::round(client)
+    }
+
     /// Builds the room round the body and the lone wall beside it, open
     /// to the sky.
     fn round(client: &mut Client) -> Result<Room, String> {
@@ -287,25 +308,27 @@ impl Room {
         SurfacePoint::new(self.sector, u, v)
     }
 
-    /// Hangs the `index`th picture painted on the face of the front wall,
-    /// its middle `across_m` from the body's column, its back on the wall:
-    /// its name, or `None` refused.
-    fn hang(
+    /// Hangs the `index`th picture painted, of `px` pixels, on the face of
+    /// the front wall, `size_m` metres across and up, its middle `across_m`
+    /// from the body's column, its back on the wall: its name, or `None`
+    /// refused.
+    pub(crate) fn hang(
         &self,
         client: &mut Client,
         input: &mut Input,
-        index: usize,
+        (index, [width, height]): (usize, [u32; 2]),
         across_m: f64,
+        [wide_m, tall_m]: [f64; 2],
     ) -> Option<PartId> {
         let before = client.parts().all().count();
         let name = painted_name(index);
         let media = format!(
-            r#"{{"width":{PAINTED},"height":{PAINTED},"thumb":"asset://{name}.png","low":"asset://{name}.png","full":"asset://{name}.png"}}"#
+            r#"{{"width":{width},"height":{height},"thumb":"asset://{name}.png","low":"asset://{name}.png","full":"asset://{name}.png"}}"#
         );
         client.command_json(&format!(
             r#"{{"type":"items.take","item":"picture","media":{media},"ahead":true}}"#
         ));
-        tick(client, input, 1);
+        client.update(1.0 / 60.0, input);
         let deep = 0.02;
         let [a, s] = [f64::from(FRONT) - 0.5 - deep / 2.0, across_m / BLOCK_M];
         let [u, v] = [0, 1].map(|i| {
@@ -319,11 +342,11 @@ impl Room {
         let turn = f64::from(-self.ahead[0])
             .atan2(f64::from(self.ahead[1]))
             .to_degrees();
-        let side = SIDE_M / BLOCK_M;
+        let [wide, tall] = [wide_m, tall_m].map(|n| n / BLOCK_M);
         client.command_json(&format!(
-            r#"{{"type":"items.set","at":[{u},{v},{h}],"rotation":[0,0,{turn}],"scale":[{side},{deep},{side}]}}"#
+            r#"{{"type":"items.set","at":[{u},{v},{h}],"rotation":[0,0,{turn}],"scale":[{wide},{deep},{tall}]}}"#
         ));
-        tick(client, input, 1);
+        client.update(1.0 / 60.0, input);
         let newest = client.parts().all().map(|(id, ..)| id).max()?;
         (client.parts().all().count() > before).then_some(newest)
     }
@@ -521,7 +544,7 @@ impl Page<'_> {
 
 /// How far back from the picture's plane the eye stands, how near it
 /// draws, and what the middle of its view meets first of what it draws.
-fn measured(client: &mut Client, camera: &scene::Camera, picture: PartId) -> String {
+pub(crate) fn measured(client: &mut Client, camera: &scene::Camera, picture: PartId) -> String {
     let Some(quad) = quad_of(client, picture) else {
         return "the picture is gone".into();
     };
