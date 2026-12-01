@@ -91,7 +91,7 @@ fn side(level: Level) -> u32 {
 
 /// How many texels tall a level of a picture is, as the file holds it:
 /// drawn down to its side, never grown.
-fn height_texels(media: &Media, level: Level) -> f64 {
+pub fn height_texels(media: &Media, level: Level) -> f64 {
     let longest = f64::from(media.width.max(media.height).max(1));
     let height = f64::from(media.height.max(1));
     height * (f64::from(side(level)) / longest).min(1.0)

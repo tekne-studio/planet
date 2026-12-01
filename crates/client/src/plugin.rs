@@ -258,6 +258,13 @@ impl Turn<'_> {
     pub fn held(&self, name: &str) -> bool {
         self.keys.contains(&name)
     }
+
+    /// How many times as near the wheel and two fingers bring what the
+    /// holder shows this turn, as the boom reads [`Turn::zoom`]: 2 for an
+    /// eye to stand half as far, a half for twice as far, 1 for none.
+    pub fn nearer(&self) -> f64 {
+        1.0 / (1.0 - self.zoom * crate::boom::ZOOM_PER_LINE).max(f64::EPSILON)
+    }
 }
 
 /// This client's own body in the world, as a hand that places something in
