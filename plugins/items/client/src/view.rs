@@ -283,11 +283,12 @@ impl Whole {
     /// `detail` held within what may be seen: no nearer than the bound,
     /// never farther than whole, and its middle where the picture's edges
     /// stay at or past the clear part's, or on the picture's middle along a
-    /// way it fits.
+    /// way it fits. Nearer without end is the bound; a near that is no
+    /// number, whole.
     pub(crate) fn hold(&self, detail: Detail) -> Detail {
-        let near = match detail.near.is_finite() {
-            true => detail.near.clamp(1.0, self.most),
-            false => 1.0,
+        let near = match detail.near.is_nan() {
+            false => detail.near.clamp(1.0, self.most),
+            true => 1.0,
         };
         let spans = self.spans(near);
         let middle = [0, 1].map(|i| match spans[i] >= 1.0 || !detail.middle[i].is_finite() {
@@ -576,13 +577,15 @@ impl Items {
             viewing.tick(turn.now_s);
             let pointer = turn.eye.pointer;
             // The wheel, two fingers and a drag hold the picture under the
-            // pointer as it nears and slides: at once.
+            // pointer as it nears and slides: at once. The drag first, from
+            // where the pointer set off to where it is, then nearer about
+            // where it is.
+            if turn.drag != [0.0; 2] {
+                viewing.go(whole.slid(viewing.shown(), turn.drag));
+            }
             if turn.zoom != 0.0 {
                 let shown = viewing.shown();
                 viewing.go(whole.about(shown, pointer, shown.near * turn.nearer()));
-            }
-            if turn.drag != [0.0; 2] {
-                viewing.go(whole.slid(viewing.shown(), turn.drag));
             }
             if toggled {
                 viewing.ease_to(match viewing.detail.is_near() {
@@ -1811,7 +1814,7 @@ mod tests {
                         middle: [0.3, 0.4],
                     }),
                     whole.hold(Detail {
-                        near: f64::INFINITY,
+                        near: 1e6,
                         middle: [0.0, 1.0],
                     }),
                 ];
@@ -1857,6 +1860,13 @@ mod tests {
                 middle: [f64::NAN; 2],
             };
             assert_eq!(whole.hold(lost), Detail::WHOLE);
+            // Nearer without end, as a wheel turned past what a number
+            // holds, is as near as it comes.
+            let endless = Detail {
+                near: f64::INFINITY,
+                ..Detail::WHOLE
+            };
+            assert_eq!(whole.hold(endless), most);
             // Slid past a corner, its edges stop at the clear part's.
             for (corner, edges) in [([0.0, 0.0], [0, 1]), ([1.0, 1.0], [2, 3])] {
                 let at = whole.at(whole.hold(Detail {
@@ -2095,7 +2105,10 @@ mod tests {
         let (mut client, mut input, row) = before_a_row();
         client.command_json(&format!(r#"{{"type":"items.view","part":{}}}"#, row[0].0));
         settle(&mut client, &mut input);
-        assert!(client.reads_pointer(), "a view reads the pointer, each turn it holds");
+        assert!(
+            client.reads_pointer(),
+            "a view reads the pointer, each turn it holds"
+        );
         let (_, [left, top, right, bottom]) = viewed_at(&mut client);
         let quad = quad_of(&mut client, row[0]);
         let whole_m = away_of(&mut client, &quad);
@@ -2139,6 +2152,36 @@ mod tests {
     }
 
     #[test]
+    fn a_drag_and_the_wheel_in_one_turn_hold_what_was_under_the_pointer() {
+        let (mut client, mut input, row) = before_a_row();
+        client.command_json(&format!(
+            r#"{{"type":"items.view","part":{},"near":2}}"#,
+            row[0].0
+        ));
+        settle(&mut client, &mut input);
+        let under = |[left, top, right, bottom]: [f64; 4], [x, y]: [f64; 2]| {
+            [(x - left) / (right - left), (y - top) / (bottom - top)]
+        };
+        let from = [0.45, 0.5];
+        let held = under(detail_of(&mut client).1, from);
+        // Dragged as the wheel turns, in one turn: the point that was under
+        // the pointer as it set off is under it where it ends.
+        let drag = [0.05, 0.02];
+        let to = [from[0] + drag[0], from[1] + drag[1]];
+        input.pointer = Some(to.map(|n| n as f32));
+        input.drag = drag.map(|n| n as f32);
+        input.zoom_by(1.5);
+        update(&mut client, &mut input);
+        let (detail, at) = detail_of(&mut client);
+        assert!((detail.near - 3.0).abs() < 1e-4, "{detail:?}");
+        let now = under(at, to);
+        assert!(
+            (now[0] - held[0]).abs() < 1e-4 && (now[1] - held[1]).abs() < 1e-4,
+            "{held:?} {now:?}"
+        );
+    }
+
+    #[test]
     fn an_agent_sees_a_picture_close_by_how_near_and_where_held_within_the_bounds() {
         let (mut client, mut input, row) = before_a_row();
         client.command_json(&format!(
@@ -2149,6 +2192,17 @@ mod tests {
         let (said, _) = detail_of(&mut client);
         assert!((said.near - 3.0).abs() < 1e-6, "{said:?}");
         assert_eq!(said.middle, [0.25, 0.5]);
+        // Asked again for the picture it views, it keeps how near it is.
+        client.command_json(&format!(
+            r#"{{"type":"items.view","part":{},"middle":[0.3,0.5]}}"#,
+            row[1].0
+        ));
+        let (again, _) = detail_of(&mut client);
+        assert!((again.near - 3.0).abs() < 1e-6, "{again:?}");
+        assert!(
+            (again.middle[0] - 0.3).abs() < 1e-6 && again.middle[1] == 0.5,
+            "{again:?}"
+        );
         // Nearer than a texel on two pixels, and past its edge: held, and
         // said so.
         client.command_json(r#"{"type":"items.view","near":100,"middle":[0,0]}"#);

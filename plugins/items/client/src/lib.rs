@@ -1494,8 +1494,16 @@ impl Plugin for Items {
                     near,
                     middle,
                 }) if part.is_some() || near.is_some() || middle.is_some() => {
-                    // A picture asked and not viewed takes no detail.
+                    // A picture asked and not viewed takes no detail; the
+                    // one viewed keeps how near it is.
                     let viewed = match part {
+                        Some(part)
+                            if self
+                                .viewing
+                                .is_some_and(|viewing| viewing.picture == PartId(part)) =>
+                        {
+                            true
+                        }
                         Some(part) => {
                             self.view(PartId(part), host);
                             self.close_while_lent(host);
