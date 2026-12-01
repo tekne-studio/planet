@@ -405,8 +405,9 @@ impl Fingers {
     /// Every finger is off the screen, as the browser says of the first
     /// finger of a touch: one still held lifted where the page never heard
     /// it, as a phone's browser may when what the finger pressed leaves
-    /// under it, and goes, tapping nothing. Left held, it would pair with
-    /// the next finger: a pinch about where it was lost.
+    /// under it, and goes, tapping nothing. Left held, a stick would walk
+    /// on and a finger would pair with the next: a pinch about where it was
+    /// lost.
     pub fn all_lifted(&mut self, input: &mut Input) {
         let held = [
             self.stick.map(|stick| stick.id),
@@ -713,11 +714,14 @@ mod tests {
             input.drag
         );
         assert_eq!(fingers.held(), ["view 2"]);
-        // The stick and the look go the same way, and none taps.
+        // A stick walking and a look go the same way, the next touch landing
+        // off the canvas as well, on a button of the page: the stick stops,
+        // and none taps.
         fingers.up(2, Some(SIZE), &mut input);
         fingers.down(3, [100.0, 700.0], SIZE, VIEWED);
         fingers.down(4, [300.0, 700.0], SIZE, VIEWED);
         fingers.moved(3, [100.0, 700.0 - REACH_PX], &mut input);
+        assert_ne!(input.stick, [0.0; 2], "the stick walks");
         fingers.all_lifted(&mut input);
         assert_eq!(input.stick, [0.0; 2]);
         assert!(fingers.held().is_empty());

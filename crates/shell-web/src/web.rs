@@ -954,13 +954,34 @@ pub(crate) fn now_ms() -> f64 {
 struct Listener {
     target: web_sys::EventTarget,
     kind: &'static str,
+    capture: bool,
     closure: Closure<dyn FnMut(web_sys::Event)>,
 }
 
 impl Listener {
+    /// Hears an event as it reaches its target and rises from it.
     fn add(
         target: &web_sys::EventTarget,
         kind: &'static str,
+        handler: impl FnMut(web_sys::Event) + 'static,
+    ) -> Listener {
+        Listener::new(target, kind, false, handler)
+    }
+
+    /// Hears an event on its way down to its target, before the target or
+    /// anything between can stop it.
+    fn capturing(
+        target: &web_sys::EventTarget,
+        kind: &'static str,
+        handler: impl FnMut(web_sys::Event) + 'static,
+    ) -> Listener {
+        Listener::new(target, kind, true, handler)
+    }
+
+    fn new(
+        target: &web_sys::EventTarget,
+        kind: &'static str,
+        capture: bool,
         handler: impl FnMut(web_sys::Event) + 'static,
     ) -> Listener {
         let closure = Closure::new(handler);
@@ -968,6 +989,7 @@ impl Listener {
         // stop what the page would do with them.
         let options = web_sys::AddEventListenerOptions::new();
         options.set_passive(false);
+        options.set_capture(capture);
         target
             .add_event_listener_with_callback_and_add_event_listener_options(
                 kind,
@@ -978,14 +1000,17 @@ impl Listener {
         Listener {
             target: target.clone(),
             kind,
+            capture,
             closure,
         }
     }
 
     fn remove(self) {
-        let _ = self
-            .target
-            .remove_event_listener_with_callback(self.kind, self.closure.as_ref().unchecked_ref());
+        let _ = self.target.remove_event_listener_with_callback_and_bool(
+            self.kind,
+            self.closure.as_ref().unchecked_ref(),
+            self.capture,
+        );
     }
 }
 
@@ -1093,12 +1118,6 @@ fn listen(canvas: &HtmlCanvasElement, state: &Rc<RefCell<State>>) -> Vec<Listene
             state.audio.unlock();
             if finger(&event) && !state.client.pointing() {
                 event.prevent_default();
-                // The first finger of a touch: the browser says none other is
-                // on the screen, whatever lift it let go unheard.
-                if event.is_primary() {
-                    let state = &mut *state;
-                    state.fingers.all_lifted(&mut state.input);
-                }
                 let size = [canvas.client_width() as f32, canvas.client_height() as f32];
                 let viewed = state.client.reads_pointer().then(|| {
                     let [left, top, right, bottom] = state.client.clear_part().map(|n| n as f32);
@@ -1286,6 +1305,22 @@ fn listen(canvas: &HtmlCanvasElement, state: &Rc<RefCell<State>>) -> Vec<Listene
             }
         }
     };
+    // The first finger of a touch, wherever on the page it lands, the
+    // canvas, a button or the pad, is the browser's word that no other is
+    // on the screen: a finger the shell still holds lifted where the page
+    // never heard it, and goes before it walks or presses on. Heard on its
+    // way down, so no handler of the page keeps it from the window.
+    let first = {
+        let state = state.clone();
+        move |event: web_sys::Event| {
+            let event: PointerEvent = event.unchecked_into();
+            if finger(&event) && event.is_primary() {
+                let mut state = state.borrow_mut();
+                let state = &mut *state;
+                state.fingers.all_lifted(&mut state.input);
+            }
+        }
+    };
     let focus = {
         let state = state.clone();
         move |_: web_sys::Event| {
@@ -1323,6 +1358,7 @@ fn listen(canvas: &HtmlCanvasElement, state: &Rc<RefCell<State>>) -> Vec<Listene
         Listener::add(page, "keyup", key(false)),
         Listener::add(page, "blur", blur(true)),
         Listener::add(page, "focus", focus),
+        Listener::capturing(page, "pointerdown", first),
         Listener::add(target, "pointerdown", down),
         Listener::add(target, "pointerup", up(false)),
         Listener::add(target, "pointercancel", up(true)),
