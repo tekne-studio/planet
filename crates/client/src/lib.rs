@@ -78,7 +78,7 @@ pub use hand::Thing;
 use hand::Things;
 pub use history::{History, Owner};
 pub use hover::Hover;
-pub use input::{Chord, Input, Key, KeyAsk, TAP_PX, Tap};
+pub use input::{Chord, Input, Key, KeyAsk, TAP_PX, Tap, WHEEL_PT_A_LINE};
 use life::Life;
 pub use live::LIVE_AT_ONCE;
 use live::Live;

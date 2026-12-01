@@ -2,8 +2,10 @@
 //! it is metres long and the wheel draws it in and out; pulled all the way
 //! in it is zero, and the camera is the eye: first person.
 
-/// How much nearer a line of zoom brings the eye, of the boom's length.
-pub(crate) const ZOOM_PER_LINE: f64 = 0.1;
+/// How much of its length the boom keeps for a line of zoom in, and an
+/// eye seen through it of its distance: lines compound, so a line in and a
+/// line out cancel, and lines split over frames come as far as all at once.
+pub(crate) const LINE_KEEPS: f64 = 0.9;
 /// The nearest the third person boom comes. A line of the wheel in past it
 /// pulls the boom to the eye.
 pub(crate) const NEAREST_M: f64 = 2.0;
@@ -82,8 +84,7 @@ impl Boom {
             }
         } else {
             self.pushed = 0.0;
-            self.third_m =
-                (self.third_m * (1.0 - lines * ZOOM_PER_LINE)).clamp(NEAREST_M, FARTHEST_M);
+            self.third_m = (self.third_m * LINE_KEEPS.powf(lines)).clamp(NEAREST_M, FARTHEST_M);
         }
     }
 
@@ -156,6 +157,20 @@ mod tests {
         boom.zoom(-1.0);
         assert!(!swung(boom).eye());
         assert_eq!(swung(boom).length_m(), NEAREST_M);
+    }
+
+    #[test]
+    fn lines_compound_so_frames_never_change_how_far_and_in_then_out_cancels() {
+        let mut once = Boom::at(40.0);
+        once.zoom(5.0);
+        let mut each = Boom::at(40.0);
+        for _ in 0..5 {
+            each.zoom(1.0);
+        }
+        assert!((once.length_m() - each.length_m()).abs() < 1e-9);
+        assert!((once.length_m() - 40.0 * LINE_KEEPS.powi(5)).abs() < 1e-9);
+        once.zoom(-5.0);
+        assert!((once.length_m() - 40.0).abs() < 1e-9);
     }
 
     #[test]

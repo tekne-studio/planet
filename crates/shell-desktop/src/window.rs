@@ -3,7 +3,7 @@
 use std::sync::Arc;
 use std::time::Instant;
 
-use client::{Client, Event, Field, Input, Key, Tap, keys};
+use client::{Client, Event, Field, Input, Key, Tap, WHEEL_PT_A_LINE, keys};
 
 use crate::assets;
 use render::{Gpu, Renderer, View, surface_configuration, wgpu};
@@ -145,14 +145,15 @@ impl Stage {
         }
     }
 
-    /// Where a point of the view is, as fractions of it from its top left,
-    /// in the window's pixels.
-    fn px(&self, [x, y]: [f32; 2]) -> [f64; 2] {
-        let size = self.window.inner_size();
-        [
-            f64::from(x) * f64::from(size.width),
-            f64::from(y) * f64::from(size.height),
-        ]
+    /// The view's size in points, as the window's scale factor makes its
+    /// pixels: what a tap's slop and a wheel's lines are counted in, as
+    /// a browser counts them.
+    fn points(&self) -> [f64; 2] {
+        let size = self
+            .window
+            .inner_size()
+            .to_logical::<f64>(self.window.scale_factor());
+        [size.width.max(1.0), size.height.max(1.0)]
     }
 
     /// Lets a captured pointer go where it aimed, the middle of the view,
@@ -390,12 +391,15 @@ impl ApplicationHandler for App {
                         let lent = self.client.controls_lent();
                         match (stage.looking, self.input.pointer) {
                             (true, _) => self.input.click([0.5, 0.5]),
-                            // Let go where the platform could not place it,
-                            // it is where the eye aimed.
+                            // Where the platform could not place it, it went
+                            // down where it first moves, and let go still, it
+                            // clicks where the eye aimed.
                             (false, at) if lent => {
-                                let at = at.unwrap_or([0.5, 0.5]);
-                                self.input.pointer = Some(at);
-                                stage.left_down = Some(Tap::new(stage.px(at)));
+                                let [wide, tall] = stage.points();
+                                let from =
+                                    at.map(|[x, y]| [f64::from(x) * wide, f64::from(y) * tall]);
+                                self.input.pointer = Some(at.unwrap_or([0.5, 0.5]));
+                                stage.left_down = Some(Tap::new(from));
                             }
                             (false, Some(at)) if self.client.pointed() => self.input.click(at),
                             (false, _) => {
@@ -414,11 +418,11 @@ impl ApplicationHandler for App {
                 }
             }
             WindowEvent::CursorMoved { position, .. } if !stage.looking => {
-                let size = stage.window.inner_size();
-                let [wide, tall] = [size.width, size.height].map(|n| f64::from(n.max(1)));
-                self.input.pointer = Some([(position.x / wide) as f32, (position.y / tall) as f32]);
+                let [wide, tall] = stage.points();
+                let at = position.to_logical::<f64>(stage.window.scale_factor());
+                self.input.pointer = Some([(at.x / wide) as f32, (at.y / tall) as f32]);
                 if let Some(tap) = stage.left_down.as_mut() {
-                    let [x, y] = tap.to([position.x, position.y]);
+                    let [x, y] = tap.to([at.x, at.y]);
                     self.input.drag[0] += (x / wide) as f32;
                     self.input.drag[1] += (y / tall) as f32;
                 }
@@ -426,7 +430,10 @@ impl ApplicationHandler for App {
             WindowEvent::MouseWheel { delta, .. } => {
                 self.input.zoom += match delta {
                     MouseScrollDelta::LineDelta(_, lines) => lines,
-                    MouseScrollDelta::PixelDelta(pixels) => pixels.y as f32 / 40.0,
+                    MouseScrollDelta::PixelDelta(pixels) => {
+                        let points = pixels.to_logical::<f64>(stage.window.scale_factor());
+                        (points.y / WHEEL_PT_A_LINE) as f32
+                    }
                 };
             }
             // What the system says is held stands, though a key-up it kept

@@ -2091,11 +2091,11 @@ mod tests {
         let (_, [left, top, right, bottom]) = viewed_at(&mut client);
         let quad = quad_of(&mut client, row[0]);
         let whole_m = away_of(&mut client, &quad);
-        // Five lines toward a point of it: twice as large, at once, the
-        // point still under the pointer.
+        // The lines that come twice as near, toward a point of it: twice as
+        // large, at once, the point still under the pointer.
         let pointer = [left + (right - left) * 0.4, top + (bottom - top) * 0.6];
         input.pointer = Some(pointer.map(|n| n as f32));
-        input.zoom = 5.0;
+        input.zoom_by(2.0);
         update(&mut client, &mut input);
         let (near, [l, t, r, b]) = detail_of(&mut client);
         assert!((near.near - 2.0).abs() < 1e-4, "{near:?}");

@@ -384,10 +384,23 @@ fn reads_pointer(events: &[Event]) -> Option<bool> {
 fn the_wheel_and_a_drag_are_the_holders_alone_and_the_bodys_on_foot() {
     let mut client = client();
     let mut input = Input::default();
-    // On foot, the wheel is the camera's: no plugin hears it.
+    let eye =
+        |client: &mut Client, input: &mut Input| client.update(1.0 / 60.0, input).camera.position;
+    // On foot, the wheel is the camera's, and no plugin hears it: the boom
+    // draws in, and the eye with it.
+    let still = eye(&mut client, &mut input);
+    assert_eq!(
+        eye(&mut client, &mut input),
+        still,
+        "a still body's eye stands"
+    );
     input.zoom = 2.0;
     input.drag = [0.1, 0.0];
-    run(&mut client, &mut input, 1);
+    let wheeled = eye(&mut client, &mut input);
+    assert!(
+        wheeled.distance(still) > 0.1,
+        "the camera took the wheel: {still} to {wheeled}"
+    );
     assert!(moved(&mut client).is_empty());
     play(&mut client, "one");
     input.zoom = 2.0;

@@ -8,7 +8,7 @@
 //! and a shell hands over the keys of its keyboard that a plugin asked for,
 //! by the name the web gives them.
 
-use crate::boom::ZOOM_PER_LINE;
+use crate::boom::LINE_KEEPS;
 use crate::controller::LOOK_RAD_PER_PX;
 
 /// How far a stick is pushed, of its whole reach, when it runs: on foot,
@@ -166,8 +166,10 @@ pub struct Input {
     clicked: Option<[f32; 2]>,
     /// Pointer motion in pixels, x right, y down.
     pub look: [f32; 2],
-    /// Wheel motion in lines, positive zooms in: a line brings the camera a
-    /// tenth nearer, and a line past the nearest takes it to the eye.
+    /// Wheel motion in lines, positive zooms in: a line in keeps nine
+    /// tenths of the camera's distance, compounded, and a line past the
+    /// nearest takes it to the eye. A wheel that turns by points counts
+    /// [`WHEEL_PT_A_LINE`] of them a line, in every shell.
     pub zoom: f32,
     /// How far the pointer moved held down on the view, a button or a
     /// finger, as fractions of the view, x right and y down: a shell adds
@@ -309,14 +311,12 @@ impl Input {
     }
 
     /// Brings the eye nearer by a ratio, as two fingers spreading apart do:
-    /// at two the eye is half as far, at a half twice as far. Ratios within
-    /// one frame compound, as the fingers' spread does: one finger moved,
-    /// then the other, comes as near as both together.
+    /// at two the eye is half as far, at a half twice as far, in the lines
+    /// that come as near. Ratios compound, as the fingers' spread does: one
+    /// finger moved, then the other, comes as near as both together.
     pub fn zoom_by(&mut self, ratio: f32) {
         if ratio > 0.0 && ratio.is_finite() {
-            let per_line = ZOOM_PER_LINE as f32;
-            let kept = 1.0 - self.zoom * per_line;
-            self.zoom = (1.0 - kept / ratio) / per_line;
+            self.zoom -= (f64::from(ratio).ln() / LINE_KEEPS.ln()) as f32;
         }
     }
 
@@ -371,50 +371,54 @@ impl Input {
     }
 }
 
-/// Pixels a pointer may move between a button going down and up for it to
-/// be a tap and not a drag.
+/// Points, CSS pixels, a pointer may move between a button going down and
+/// up for it to be a tap and not a drag.
 pub const TAP_PX: f64 = 4.0;
+
+/// Points a wheel that turns by points, a trackpad's or a browser's, turns
+/// for a line of [`Input::zoom`]: a browser's notch of a mouse's wheel.
+pub const WHEEL_PT_A_LINE: f64 = 100.0;
 
 /// A mouse button gone down on the view, as a shell tells a click from a
 /// drag while the controls are lent: where it went down and where it is,
-/// pixels, and whether it has left [`TAP_PX`] of where it went down.
+/// points, and whether it has left [`TAP_PX`] of where it went down.
 /// Still, it is a tap, and clicks as it is let go ([`Input::click`]); once
 /// it leaves, it drags ([`Input::drag`]), from where it went down, so what
 /// it holds stays under it, and never clicks.
 #[derive(Clone, Copy, Debug)]
 pub struct Tap {
-    from: [f64; 2],
-    at: [f64; 2],
-    dragging: bool,
+    from: Option<[f64; 2]>,
+    /// Where it has dragged to: none while it is a tap.
+    at: Option<[f64; 2]>,
 }
 
 impl Tap {
-    pub fn new(at: [f64; 2]) -> Tap {
-        Tap {
-            from: at,
-            at,
-            dragging: false,
-        }
+    /// Gone down at `at`, points from the view's top left; at `None`, where
+    /// the platform has not yet said where the pointer is, it went down
+    /// where it first moves.
+    pub fn new(at: Option<[f64; 2]>) -> Tap {
+        Tap { from: at, at: None }
     }
 
-    /// The button moves to `to`: how far it drags, pixels, none while it is
-    /// still within [`TAP_PX`].
+    /// The button moves to `to`, points: how far it drags, none while it
+    /// is still within [`TAP_PX`].
     pub fn to(&mut self, to: [f64; 2]) -> [f64; 2] {
         let gone = |a: [f64; 2], b: [f64; 2]| [b[0] - a[0], b[1] - a[1]];
-        let [x, y] = gone(self.from, to);
-        self.dragging |= x.abs() > TAP_PX || y.abs() > TAP_PX;
-        if !self.dragging {
-            return [0.0; 2];
-        }
-        let moved = gone(self.at, to);
-        self.at = to;
-        moved
+        let from = *self.from.get_or_insert(to);
+        let [x, y] = gone(from, to);
+        let at = match self.at {
+            Some(at) => at,
+            None if x.abs() > TAP_PX || y.abs() > TAP_PX => from,
+            None => return [0.0; 2],
+        };
+        self.at = Some(to);
+        gone(at, to)
     }
 
     /// Whether it left [`TAP_PX`] of where it went down: a drag, never a
     /// click.
     pub fn dragging(&self) -> bool {
-        self.dragging
+        self.at.is_some()
     }
 }
 
@@ -569,7 +573,7 @@ mod tests {
 
     #[test]
     fn a_button_that_trembles_taps_and_one_that_leaves_drags_from_where_it_went_down() {
-        let mut press = Tap::new([100.0, 100.0]);
+        let mut press = Tap::new(Some([100.0, 100.0]));
         assert_eq!(press.to([103.0, 98.0]), [0.0; 2]);
         assert!(!press.dragging(), "within the slop, still a tap");
         // Past it, the whole way from where it went down, then step by step.
@@ -581,22 +585,38 @@ mod tests {
     }
 
     #[test]
+    fn a_button_gone_down_where_the_platform_had_not_said_goes_down_where_it_first_moves() {
+        let mut press = Tap::new(None);
+        // Its first place, however far from the view's middle, is no drag.
+        assert_eq!(press.to([900.0, 40.0]), [0.0; 2]);
+        assert_eq!(press.to([902.0, 41.0]), [0.0; 2]);
+        assert!(!press.dragging(), "a tap still, it clicks");
+        assert_eq!(press.to([910.0, 40.0]), [10.0, 0.0]);
+    }
+
+    #[test]
     fn a_ratio_zooms_as_far_as_it_says() {
         let mut input = Input::default();
+        // What a distance keeps for the lines: half for twice as near.
+        let keeps = |lines: f32| LINE_KEEPS.powf(f64::from(lines));
         input.zoom_by(2.0);
         let lines = input.take_frame().zoom;
-        assert!((1.0 - lines * ZOOM_PER_LINE as f32 - 0.5).abs() < 1e-6);
+        assert!((keeps(lines) - 0.5).abs() < 1e-6);
         input.zoom_by(0.5);
         let lines = input.take_frame().zoom;
-        assert!((1.0 - lines * ZOOM_PER_LINE as f32 - 2.0).abs() < 1e-6);
+        assert!((keeps(lines) - 2.0).abs() < 1e-6);
         input.zoom_by(0.0);
         input.zoom_by(f32::INFINITY);
         assert_eq!(input.take_frame().zoom, 0.0);
-        // A half again, then twice again: back where it was.
+        // A half again, then a third again: twice as near.
         input.zoom_by(1.5);
         input.zoom_by(4.0 / 3.0);
         let lines = input.take_frame().zoom;
-        assert!((1.0 - lines * ZOOM_PER_LINE as f32 - 0.5).abs() < 1e-6);
+        assert!((keeps(lines) - 0.5).abs() < 1e-6);
+        // Twice as near, then half: back where it was.
+        input.zoom_by(2.0);
+        input.zoom_by(0.5);
+        assert!(input.take_frame().zoom.abs() < 1e-6);
     }
 
     #[test]

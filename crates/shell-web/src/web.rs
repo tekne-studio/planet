@@ -3,11 +3,11 @@ use std::rc::Rc;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 
-use client::{Chord, Client, Form, Input, Key, Outbound, TAP_PX, Tap, keys};
+use client::{Chord, Client, Form, Input, Key, Outbound, TAP_PX, keys};
 use render::{Gpu, Renderer, View, surface_configuration, wgpu};
 
 use crate::start::{Backend, Power, Start, Step};
-use crate::{audio, carts, moving, touch};
+use crate::{audio, carts, mouse, moving, touch};
 use wasm_bindgen::prelude::*;
 use web_sys::{HtmlCanvasElement, KeyboardEvent, MessageEvent, PointerEvent, WheelEvent};
 
@@ -169,7 +169,7 @@ pub(crate) struct State {
     secondary_down: Option<(f64, f64)>,
     /// The primary button pressed on the view while the controls are lent,
     /// while it is down: let go still, it clicks; moved, it drags.
-    primary_down: Option<Tap>,
+    primary: mouse::Primary,
     /// The fingers on the canvas: the stick, the one that looks, the pinch.
     fingers: touch::Fingers,
     /// The part of the canvas the page leaves clear of what it lays over
@@ -280,7 +280,7 @@ impl Engine {
             looking: false,
             files: FILES.to_owned(),
             secondary_down: None,
-            primary_down: None,
+            primary: mouse::Primary::default(),
             fingers: touch::Fingers::default(),
             clear: None,
             playing: moving::Playing::default(),
@@ -1126,7 +1126,7 @@ fn listen(canvas: &HtmlCanvasElement, state: &Rc<RefCell<State>>) -> Vec<Listene
                     false if state.client.controls_lent() => {
                         let _ = canvas.set_pointer_capture(event.pointer_id());
                         state.input.pointer = Some(at);
-                        state.primary_down = Some(Tap::new(client(&event)));
+                        state.primary.down(client(&event));
                     }
                     false if state.client.pointed() => {
                         state.input.pointer = Some(at);
@@ -1156,16 +1156,13 @@ fn listen(canvas: &HtmlCanvasElement, state: &Rc<RefCell<State>>) -> Vec<Listene
             {
                 return;
             }
+            // Let go still, while the controls are lent, the primary clicks
+            // where it is; whichever button lets go, none is held.
+            let clicks = state.primary.up(event.button() == PRIMARY, cancel);
             match event.button() {
                 PRIMARY => {
                     state.input.key(Key::Use, false);
-                    // Let go still, while the controls are lent, it clicks
-                    // where it is.
-                    let press = state.primary_down.take();
-                    if !cancel
-                        && press.is_some_and(|press| !press.dragging())
-                        && state.client.controls_lent()
-                    {
+                    if clicks && state.client.controls_lent() {
                         let at = fraction(&canvas, &event);
                         state.input.pointer = Some(at);
                         state.input.click(at);
@@ -1205,12 +1202,10 @@ fn listen(canvas: &HtmlCanvasElement, state: &Rc<RefCell<State>>) -> Vec<Listene
             if !locked(&canvas) {
                 state.input.pointer = Some(fraction(&canvas, &event));
             }
-            if let Some(press) = state.primary_down.as_mut() {
-                let [x, y] = press.to(client(&event));
-                let size = [canvas.client_width(), canvas.client_height()].map(|n| n.max(1) as f64);
-                state.input.drag[0] += (x / size[0]) as f32;
-                state.input.drag[1] += (y / size[1]) as f32;
-            }
+            let [x, y] = state.primary.moved(client(&event), event.buttons());
+            let size = [canvas.client_width(), canvas.client_height()].map(|n| n.max(1) as f64);
+            state.input.drag[0] += (x / size[0]) as f32;
+            state.input.drag[1] += (y / size[1]) as f32;
             // With a tool in hand, the keys are the tool's while the pointer
             // is over the world: a button of the panel that was clicked last
             // keeps them otherwise, and a key meant for the stroke is lost.
@@ -1254,7 +1249,8 @@ fn listen(canvas: &HtmlCanvasElement, state: &Rc<RefCell<State>>) -> Vec<Listene
             if !locked(&canvas) {
                 state.input.pointer = Some(fraction(&canvas, &event));
             }
-            state.input.zoom -= (event.delta_y() / 100.0) as f32;
+            let page_pt = f64::from(canvas.client_height());
+            state.input.zoom += mouse::wheel_lines(event.delta_y(), event.delta_mode(), page_pt);
         }
     };
     // The canvas or the page losing focus lets every key go: what was held
@@ -1270,7 +1266,7 @@ fn listen(canvas: &HtmlCanvasElement, state: &Rc<RefCell<State>>) -> Vec<Listene
             state.input.release_all();
             state.looking = false;
             state.secondary_down = None;
-            state.primary_down = None;
+            state.primary = mouse::Primary::default();
             if page {
                 state.fingers.release(&mut state.input);
                 state.client.away(true);
