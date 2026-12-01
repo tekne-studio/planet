@@ -951,8 +951,9 @@ impl Host<'_> {
     /// Reads the pointer on the view, while this plugin holds the controls,
     /// or stops: a shell leaves the fingers that land on the part of the
     /// view left clear to the holder, one dragging and two pinching
-    /// ([`Turn::drag`], [`Turn::zoom`]), never the stick. Cleared as the
-    /// controls go back.
+    /// ([`Turn::drag`], [`Turn::zoom`]), never the stick. Cleared by each
+    /// [`Host::hold_controls`] and as the controls go back: a holder that
+    /// reads it asks after each hold.
     pub fn read_pointer(&mut self, on: bool) {
         if self.holds_controls() {
             self.lent.controls.read_pointer(on);

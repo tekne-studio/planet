@@ -428,7 +428,12 @@ fn the_pointer_read_is_said_and_goes_back_with_the_controls() {
     run(&mut client, &mut Input::default(), 1);
     assert!(client.reads_pointer());
     assert_eq!(reads_pointer(&client.drain_events()), Some(true));
-    // Another holder reads none of it until it asks.
+    // Lent again, to the same holder or another, it reads none of it until
+    // it asks again.
+    client.command_json(r#"{"type":"one.play"}"#);
+    run(&mut client, &mut Input::default(), 1);
+    assert!(!client.reads_pointer());
+    assert_eq!(reads_pointer(&client.drain_events()), Some(false));
     play(&mut client, "two");
     assert!(!client.reads_pointer());
     client.command_json(r#"{"type":"two.read"}"#);

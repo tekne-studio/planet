@@ -236,7 +236,10 @@ impl Controls {
     /// Lends the controls to `plugin`, in the place of whoever held them,
     /// with the look the eye eases to and what of the pad it reads; with no
     /// look, the eye stays with the body, or eases back to it. False for a
-    /// look that is no place or draws nothing, and nothing is lent.
+    /// look that is no place or draws nothing, and nothing is lent. Each
+    /// lend reads no pointer until the holder asks again: one plugin may
+    /// lend for things that read it and things that do not, as a picture
+    /// viewed and a cabinet played.
     pub(crate) fn lend(&mut self, plugin: &'static str, look: Option<Look>, reads: Pad) -> bool {
         if let Some(look) = look
             && !(look.position.is_finite()
@@ -250,8 +253,8 @@ impl Controls {
         if !held {
             self.commanded = Pad::NONE;
             self.game = false;
-            self.pointer = false;
         }
+        self.pointer = false;
         let Some(look) = look else {
             self.look_away();
             self.holder = Some(plugin);
@@ -324,7 +327,7 @@ impl Controls {
     }
 
     /// The holder reads the pointer on the view, or stops: until the
-    /// controls go back or another holder takes them.
+    /// controls are lent again or go back.
     pub(crate) fn read_pointer(&mut self, on: bool) {
         self.pointer = on && self.holder.is_some();
     }

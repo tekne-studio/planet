@@ -604,7 +604,7 @@ impl Items {
                     .unwrap_or(look),
                 false => look,
             };
-            host.hold_controls(Some(look), viewing.reads);
+            hold(host, look, viewing.reads);
             let at = whole.at(viewing.detail);
             let moved = (0..4).any(|i| (at[i] - viewing.at[i]).abs() > 1e-4);
             viewing.at = at;
@@ -665,11 +665,9 @@ impl Items {
             return host.reject(format!("part {} is no picture to view", picture.0));
         };
         let reads = wall_of(host, picture, side).map_or(Pad::NONE, |wall| wall.reads());
-        if !host.hold_controls(Some(look), reads) {
+        if !hold(host, look, reads) {
             return host.reject(play::IN_PASSAGE.into());
         }
-        // The wheel, fingers on the clear part and a drag are the view's.
-        host.read_pointer(true);
         // Every way counts as held as a view starts: one held then, a stick
         // pushed as the other thumb taps, steps only pressed again.
         let held = self.viewing.map_or(Pad::ALL, |viewing| viewing.held);
@@ -806,6 +804,15 @@ impl Items {
             whole: Whole::of(at, &eye, texels_tall(host, picture)),
         })
     }
+}
+
+/// Holds the controls for a view with the look that shows it, and reads
+/// the pointer: the wheel, fingers on the clear part and a drag are the
+/// view's, asked again with each hold. False where nothing could be held.
+fn hold(host: &mut Host<'_>, look: Look, reads: Pad) -> bool {
+    let held = host.hold_controls(Some(look), reads);
+    host.read_pointer(held);
+    held
 }
 
 /// The look from straight before a quad, `x` across and `y` up, far enough
@@ -2088,6 +2095,7 @@ mod tests {
         let (mut client, mut input, row) = before_a_row();
         client.command_json(&format!(r#"{{"type":"items.view","part":{}}}"#, row[0].0));
         settle(&mut client, &mut input);
+        assert!(client.reads_pointer(), "a view reads the pointer, each turn it holds");
         let (_, [left, top, right, bottom]) = viewed_at(&mut client);
         let quad = quad_of(&mut client, row[0]);
         let whole_m = away_of(&mut client, &quad);
