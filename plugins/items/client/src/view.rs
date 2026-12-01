@@ -15,21 +15,21 @@
 //! The picture's wall is one set ([`Wall`]): left and right step it in
 //! reading order, up and down go to the nearest picture above or below,
 //! each whole, the controls reading only the ways it steps, read again as
-//! its pictures change. A click on another picture in view goes to it;
-//! E on "Picture [E] Leave", Escape, or a touch screen's leave button gives
-//! the controls back, and the eye eases home. So does the items menu
-//! opened; a body in a passage views nothing.
+//! its pictures change. A click on another picture in view goes to it
+//! while the one viewed is whole; E on "Picture [E] Leave", Escape, or a
+//! touch screen's leave button gives the controls back, and the eye eases
+//! home. So does the items menu opened; a body in a passage views nothing.
 //!
 //! A picture viewed is seen close ([`Detail`]): the eye stands nearer it,
 //! square to it still, and slides along its plane. The wheel and two
 //! fingers near it about the pointer, and a drag slides it, at once, so
 //! what is under the pointer stays there. A click on the picture nears it
-//! about the point clicked, and on it again brings it back whole; a click
-//! off it brings it back whole, and, whole, leaves. Each of these eases,
-//! as the eye does to the view. The picture never leaves the clear part,
-//! and comes no nearer than where a texel of it covers two pixels
-//! ([`Whole`]). The view reads the pointer while it holds the controls, so
-//! a touch screen leaves the fingers on the clear part to it.
+//! about the point clicked; near, a click anywhere brings it back whole,
+//! on a picture beside it too, and, whole, a click off any leaves. Each of
+//! these eases, as the eye does to the view. The picture never leaves the
+//! clear part, and comes no nearer than where a texel of it covers two
+//! pixels ([`Whole`]). The view reads the pointer while it holds the
+//! controls, so a touch screen leaves the fingers on the clear part to it.
 //!
 //! The eye is a view, and passes where a body would not: it draws from
 //! just past what stands between it and the picture ([`cleared`]), so a
@@ -526,15 +526,16 @@ impl Items {
                 .into_iter()
                 .collect();
         };
-        // A click on another picture in view goes to it, whole. One on the
-        // picture viewed nears it or brings it back whole, and so does one
-        // off it while it is near; whole, one off it leaves.
+        // Near, a click brings the picture viewed back whole, wherever it
+        // lands, a picture beside it in view too. Whole, one on it nears
+        // it, one on another picture in view goes to it, whole, and one off
+        // any leaves.
         let mut toggled = false;
         if turn.clicked {
             match pointed(host, &turn.eye).map(|(id, _)| id) {
-                Some(other) if other != viewing.picture => self.view(other, host),
-                Some(_) => toggled = true,
-                None if viewing.detail.is_near() => toggled = true,
+                _ if viewing.detail.is_near() => toggled = true,
+                Some(id) if id == viewing.picture => toggled = true,
+                Some(other) => self.view(other, host),
                 None => {
                     self.leave_view(host);
                     return Vec::new();
@@ -2007,6 +2008,36 @@ mod tests {
         update(&mut client, &mut input);
         assert_eq!(viewing(&mut client).unwrap(), Value::Null);
         assert!(!client.controls_lent());
+    }
+
+    #[test]
+    fn near_a_click_goes_whole_even_on_a_neighbour_in_view_and_whole_goes_to_it() {
+        let (mut client, mut input, row) = before_a_row();
+        client.command_json(&format!(
+            r#"{{"type":"items.view","part":{},"near":1.05}}"#,
+            row[0].0
+        ));
+        settle(&mut client, &mut input);
+        let (near, [_, top, right, bottom]) = detail_of(&mut client);
+        assert!(
+            near.is_near() && right < 0.98,
+            "the next is in view: {near:?} {right}"
+        );
+        // Near, a click on the one beside it brings the one viewed whole.
+        input.click([(right + 1.0) / 2.0, (top + bottom) / 2.0].map(|n| n as f32));
+        settle(&mut client, &mut input);
+        let said = events(&mut client)
+            .into_iter()
+            .rev()
+            .find(|event| event["type"] == "items.viewing")
+            .expect("a view said");
+        assert_eq!(said["part"], row[0].0);
+        assert_eq!(said["near"], 1.0);
+        let [top, right, bottom] = [1, 2, 3].map(|i| said["at"][i].as_f64().unwrap());
+        // Whole, a click on it goes to it.
+        input.click([(right + 1.0) / 2.0, (top + bottom) / 2.0].map(|n| n as f32));
+        settle(&mut client, &mut input);
+        assert_eq!(viewing(&mut client).unwrap(), row[1].0);
     }
 
     /// What the card of the picture viewed says under its verbs, as an
