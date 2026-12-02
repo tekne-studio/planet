@@ -197,8 +197,8 @@ pub(crate) struct Controls {
     holder: Option<&'static str>,
     /// What the holder reads of the pad: a front end shows these alone.
     reads: Pad,
-    /// Whether the holder reads the pointer on the view: a finger that
-    /// lands on the part left clear is its, never the stick's.
+    /// Whether the holder reads the pointer on the view: a finger on it is
+    /// its, never the stick's.
     pointer: bool,
     /// The last look a holder gave, kept while the eye eases back from it.
     look: Option<Look>,

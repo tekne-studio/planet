@@ -384,8 +384,8 @@ impl Engine {
     /// keyboard by the names the web gives them (`codes`), the core's keys
     /// (`keys`), the stick (`[right, forward]`), whether the person is
     /// `away`, the fingers on the canvas (`fingers`) and what the last ones
-    /// came to (`heard`), and the part of the view a holder reads the
-    /// pointer on (`viewed`, fractions), null while none does. What a
+    /// came to (`heard`), and the part of the view left clear while a
+    /// holder reads the pointer (`viewed`, fractions), null while none does. What a
     /// readout shows of a key or a finger that stays held.
     pub fn held(&self) -> String {
         let state = self.state.borrow();
@@ -1105,8 +1105,8 @@ fn listen(canvas: &HtmlCanvasElement, state: &Rc<RefCell<State>>) -> Vec<Listene
     // controls are lent a press let go where it went down clicks, for
     // their holder, and one that moves drags. A finger on a world no tool
     // aims at walks and looks instead, captures nothing, and a tap clicks;
-    // on the part of the view a holder reads the pointer on, it drags and
-    // pinches.
+    // while a holder reads the pointer, it drags and pinches, and opens no
+    // stick.
     let down = {
         let (state, canvas) = (state.clone(), canvas.clone());
         move |event: web_sys::Event| {
@@ -1119,18 +1119,10 @@ fn listen(canvas: &HtmlCanvasElement, state: &Rc<RefCell<State>>) -> Vec<Listene
             if finger(&event) && !state.client.pointing() {
                 event.prevent_default();
                 let size = [canvas.client_width() as f32, canvas.client_height() as f32];
-                let viewed = state.client.reads_pointer().then(|| {
-                    let [left, top, right, bottom] = state.client.clear_part().map(|n| n as f32);
-                    [
-                        left * size[0],
-                        top * size[1],
-                        right * size[0],
-                        bottom * size[1],
-                    ]
-                });
+                let reads = state.client.reads_pointer();
                 state
                     .fingers
-                    .down(event.pointer_id(), offset(&event), size, viewed);
+                    .down(event.pointer_id(), offset(&event), size, reads);
                 return;
             }
             if event.button() == SECONDARY {

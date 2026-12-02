@@ -123,7 +123,8 @@ struct Shape {
 }
 
 /// The desktop's, and an upright phone's, all clear but the foot where the
-/// pad's buttons stand.
+/// pad stands while a picture is viewed: the cross and leave, 196 of a
+/// phone's 844 points high.
 const SHAPES: [Shape; 2] = [
     Shape {
         name: "desktop",
@@ -133,7 +134,7 @@ const SHAPES: [Shape; 2] = [
     Shape {
         name: "phone",
         size: [600, 1300],
-        clear: Some([0.0, 0.0, 1.0, 0.72]),
+        clear: Some([0.0, 0.0, 1.0, 0.77]),
     },
 ];
 /// Frames at 60 a second for a move that eases to come to rest.

@@ -1216,8 +1216,8 @@ impl Client {
     }
 
     /// Whether the holder of the controls reads the pointer on the view: a
-    /// finger that lands on the part left clear ([`Client::clear_part`]) is
-    /// its, one dragging and two pinching, never the stick's.
+    /// finger on it is its, one dragging and two pinching, and none opens
+    /// the stick.
     pub fn reads_pointer(&self) -> bool {
         self.controls.reads_pointer()
     }

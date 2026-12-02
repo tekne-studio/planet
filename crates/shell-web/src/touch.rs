@@ -1,9 +1,8 @@
 //! Fingers on the canvas, as a phone is held: a finger put down on the left
 //! half opens a stick where it lands and walks, one on the right looks, and
 //! a second one beside it pinches the eye nearer or farther. While the
-//! holder of the controls reads the pointer, a finger that lands on the
-//! part of the view left clear is its: one drags, two pinch about their
-//! middle. A finger that lifts where it went down, alone, taps: a click
+//! holder of the controls reads the pointer, every finger is its: one
+//! drags, two pinch about their middle. A finger that lifts where it went down, alone, taps: a click
 //! there. What they come to reaches the client through [`Input`], as a
 //! key's does: the client never knows a finger from a key.
 //!
@@ -37,7 +36,7 @@ pub(crate) struct Fingers {
     /// A second finger beside the one that looks: the two pinch, and
     /// neither looks while they do.
     pinch: Option<Finger>,
-    /// The fingers on the part of the view a holder reads the pointer on.
+    /// The fingers of a holder that reads the pointer.
     view: Option<View>,
     /// The stick woke, moved or went since the page last heard of it.
     moved: bool,
@@ -118,8 +117,8 @@ struct Finger {
     alone: bool,
 }
 
-/// One or two fingers on the part of the view the holder of the controls
-/// reads the pointer on, and the canvas's size, CSS pixels: one drags once
+/// One or two fingers of the holder of the controls that reads the
+/// pointer, and the canvas's size, CSS pixels: one drags once
 /// past the slop, two pinch about their middle and drag it. The pointer is
 /// the finger, or the middle, while they are down.
 #[derive(Clone, Copy, Debug)]
@@ -184,19 +183,13 @@ impl Stick {
 
 impl Fingers {
     /// A finger goes down at `at` on a canvas `size` pixels wide and tall,
-    /// with `viewed` the part of it the holder of the controls reads the
-    /// pointer on, while one does. A finger that lands there is the view's,
-    /// and a second one while the first is down pinches with it. Else the
-    /// first on the left half holds the stick; any other looks, and a
-    /// second one that does pinches. Says whether the finger is held: a
-    /// third that would only look is left alone.
-    pub fn down(
-        &mut self,
-        id: i32,
-        at: [f32; 2],
-        size: [f32; 2],
-        viewed: Option<[f32; 4]>,
-    ) -> bool {
+    /// while the holder of the controls `reads` the pointer or not. Read,
+    /// a finger is the view's wherever it lands, and a second one while the
+    /// first is down pinches with it: no stick, so no half of the glass is
+    /// lost to one. Else the first on the left half holds the stick; any
+    /// other looks, and a second one that does pinches. Says whether the
+    /// finger is held: a third is left alone.
+    pub fn down(&mut self, id: i32, at: [f32; 2], size: [f32; 2], reads: bool) -> bool {
         // Two fingers on the canvas at once, neither taps: a tap is a finger
         // alone, never a thumb lifted while the other walks or looks.
         let alone = self.stick.is_none()
@@ -218,11 +211,8 @@ impl Fingers {
             still: Some(at),
             alone,
         };
-        let on_view = viewed.is_some_and(|[left, top, right, bottom]| {
-            (left..=right).contains(&at[0]) && (top..=bottom).contains(&at[1])
-        });
         let role = match self.view.as_mut() {
-            Some(view) if on_view && view.two.is_none() => {
+            Some(view) if reads && view.two.is_none() => {
                 view.one.still = None;
                 view.two = Some(Finger {
                     still: None,
@@ -230,8 +220,8 @@ impl Fingers {
                 });
                 "view two"
             }
-            Some(_) if on_view => "none",
-            None if on_view => {
+            Some(_) if reads => "none",
+            None if reads => {
                 self.view = Some(View {
                     size,
                     one: finger,
@@ -509,7 +499,7 @@ mod tests {
     #[test]
     fn a_stick_wakes_past_a_few_pixels_and_walks_where_it_points() {
         let (mut fingers, mut input) = (Fingers::default(), Input::default());
-        assert!(fingers.down(1, [100.0, 600.0], SIZE, None));
+        assert!(fingers.down(1, [100.0, 600.0], SIZE, false));
         fingers.moved(1, [106.0, 600.0], &mut input);
         assert_eq!(input.stick, [0.0; 2]);
         assert_eq!(fingers.told(), None);
@@ -534,7 +524,7 @@ mod tests {
     #[test]
     fn a_stick_pulled_past_its_reach_drags_its_centre_and_runs() {
         let (mut fingers, mut input) = (Fingers::default(), Input::default());
-        fingers.down(1, [100.0, 600.0], SIZE, None);
+        fingers.down(1, [100.0, 600.0], SIZE, false);
         fingers.moved(1, [100.0 + 3.0 * REACH_PX, 600.0], &mut input);
         assert_eq!(input.stick, [1.0, 0.0]);
         assert!(input.sprinting());
@@ -546,12 +536,12 @@ mod tests {
     #[test]
     fn the_right_half_looks_and_two_fingers_there_pinch() {
         let (mut fingers, mut input) = (Fingers::default(), Input::default());
-        fingers.down(1, [300.0, 400.0], SIZE, None);
+        fingers.down(1, [300.0, 400.0], SIZE, false);
         fingers.moved(1, [310.0, 395.0], &mut input);
         assert_eq!(input.look, [10.0 * LOOK_GAIN, -5.0 * LOOK_GAIN]);
         // A second finger pinches with the first: spread twice as far, the
         // eye comes twice as near, and neither looks meanwhile.
-        fingers.down(2, [310.0, 495.0], SIZE, None);
+        fingers.down(2, [310.0, 495.0], SIZE, false);
         input.look = [0.0; 2];
         fingers.moved(2, [310.0, 595.0], &mut input);
         assert_eq!(input.look, [0.0; 2]);
@@ -567,12 +557,12 @@ mod tests {
     #[test]
     fn a_stick_held_leaves_the_left_half_to_look_and_a_third_finger_alone() {
         let (mut fingers, mut input) = (Fingers::default(), Input::default());
-        fingers.down(1, [50.0, 600.0], SIZE, None);
-        assert!(fingers.down(2, [60.0, 300.0], SIZE, None));
+        fingers.down(1, [50.0, 600.0], SIZE, false);
+        assert!(fingers.down(2, [60.0, 300.0], SIZE, false));
         fingers.moved(2, [70.0, 300.0], &mut input);
         assert_eq!(input.look[0], 10.0 * LOOK_GAIN);
-        assert!(fingers.down(3, [300.0, 300.0], SIZE, None));
-        assert!(!fingers.down(4, [350.0, 300.0], SIZE, None));
+        assert!(fingers.down(3, [300.0, 300.0], SIZE, false));
+        assert!(!fingers.down(4, [350.0, 300.0], SIZE, false));
         assert!(!fingers.moved(4, [360.0, 300.0], &mut input));
         assert!(!fingers.up(4, Some(SIZE), &mut input));
     }
@@ -583,7 +573,7 @@ mod tests {
         // within the slop, it neither looked nor walked.
         for at in [[300.0, 400.0], [100.0, 200.0]] {
             let (mut fingers, mut input) = (Fingers::default(), Input::default());
-            fingers.down(1, at, SIZE, None);
+            fingers.down(1, at, SIZE, false);
             fingers.moved(1, [at[0] + 5.0, at[1] - 5.0], &mut input);
             assert_eq!((input.look, input.stick), ([0.0; 2], [0.0; 2]));
             assert!(fingers.up(1, Some(SIZE), &mut input));
@@ -592,15 +582,15 @@ mod tests {
         // Dragged away and back, it looked; two fingers pinched; taken
         // back by the browser, it lifted nowhere: no tap.
         let (mut fingers, mut input) = (Fingers::default(), Input::default());
-        fingers.down(1, [300.0, 400.0], SIZE, None);
+        fingers.down(1, [300.0, 400.0], SIZE, false);
         fingers.moved(1, [340.0, 400.0], &mut input);
         fingers.moved(1, [300.0, 400.0], &mut input);
         fingers.up(1, Some(SIZE), &mut input);
-        fingers.down(1, [300.0, 400.0], SIZE, None);
-        fingers.down(2, [320.0, 500.0], SIZE, None);
+        fingers.down(1, [300.0, 400.0], SIZE, false);
+        fingers.down(2, [320.0, 500.0], SIZE, false);
         fingers.up(2, Some(SIZE), &mut input);
         fingers.up(1, Some(SIZE), &mut input);
-        fingers.down(1, [300.0, 400.0], SIZE, None);
+        fingers.down(1, [300.0, 400.0], SIZE, false);
         fingers.up(1, None, &mut input);
         assert_eq!(input.clicked(), None);
     }
@@ -609,27 +599,26 @@ mod tests {
     fn a_finger_lifted_while_another_is_down_taps_nothing() {
         // A stick held still while the other thumb looks, lifted: no tap.
         let (mut fingers, mut input) = (Fingers::default(), Input::default());
-        fingers.down(1, [100.0, 600.0], SIZE, None);
-        fingers.down(2, [300.0, 400.0], SIZE, None);
+        fingers.down(1, [100.0, 600.0], SIZE, false);
+        fingers.down(2, [300.0, 400.0], SIZE, false);
         fingers.moved(2, [340.0, 400.0], &mut input);
         assert!(fingers.up(1, Some(SIZE), &mut input));
         assert_eq!(input.clicked(), None);
         // Nor the other way: the look's finger still, lifted after a stick
         // touched and went; then alone again, it taps.
         fingers.up(2, Some(SIZE), &mut input);
-        fingers.down(2, [300.0, 400.0], SIZE, None);
-        fingers.down(1, [100.0, 600.0], SIZE, None);
+        fingers.down(2, [300.0, 400.0], SIZE, false);
+        fingers.down(1, [100.0, 600.0], SIZE, false);
         fingers.up(1, Some(SIZE), &mut input);
         fingers.up(2, Some(SIZE), &mut input);
         assert_eq!(input.clicked(), None);
-        fingers.down(2, [300.0, 400.0], SIZE, None);
+        fingers.down(2, [300.0, 400.0], SIZE, false);
         fingers.up(2, Some(SIZE), &mut input);
         assert_eq!(input.clicked(), Some([300.0 / SIZE[0], 400.0 / SIZE[1]]));
     }
 
-    /// The part of an upright phone a holder reads the pointer on: over a
-    /// pad at its foot.
-    const VIEWED: Option<[f32; 4]> = Some([0.0, 0.0, WIDTH, 500.0]);
+    /// The holder of the controls reads the pointer.
+    const READ: bool = true;
 
     fn near(a: [f32; 2], b: [f32; 2]) -> bool {
         (a[0] - b[0]).abs() < 1e-6 && (a[1] - b[1]).abs() < 1e-6
@@ -638,8 +627,8 @@ mod tests {
     #[test]
     fn on_the_view_one_finger_drags_past_the_slop_and_never_walks() {
         let (mut fingers, mut input) = (Fingers::default(), Input::default());
-        // On the left half, where a stick would open: the view's.
-        assert!(fingers.down(1, [100.0, 300.0], SIZE, VIEWED));
+        // On the left half, where a stick opens on foot: the view's.
+        assert!(fingers.down(1, [100.0, 300.0], SIZE, READ));
         fingers.moved(1, [105.0, 300.0], &mut input);
         assert_eq!(input.drag, [0.0; 2], "within the slop, nothing moves");
         fingers.moved(1, [140.0, 260.0], &mut input);
@@ -652,7 +641,7 @@ mod tests {
         fingers.up(1, Some(SIZE), &mut input);
         assert_eq!((input.clicked(), input.pointer), (None, None));
         // Still, it taps where it went down.
-        fingers.down(1, [300.0, 200.0], SIZE, VIEWED);
+        fingers.down(1, [300.0, 200.0], SIZE, READ);
         fingers.up(1, Some(SIZE), &mut input);
         assert_eq!(input.clicked(), Some([300.0 / SIZE[0], 200.0 / SIZE[1]]));
     }
@@ -660,8 +649,8 @@ mod tests {
     #[test]
     fn on_the_view_two_fingers_pinch_about_their_middle_and_drag_it() {
         let (mut fingers, mut input) = (Fingers::default(), Input::default());
-        fingers.down(1, [100.0, 200.0], SIZE, VIEWED);
-        fingers.down(2, [300.0, 200.0], SIZE, VIEWED);
+        fingers.down(1, [100.0, 200.0], SIZE, READ);
+        fingers.down(2, [300.0, 200.0], SIZE, READ);
         // Spread twice as far about a middle that moved down 10 px.
         fingers.moved(1, [0.0, 210.0], &mut input);
         fingers.moved(2, [400.0, 210.0], &mut input);
@@ -680,15 +669,21 @@ mod tests {
     }
 
     #[test]
-    fn off_the_view_the_stick_is_the_stick_and_with_no_reader_the_view_is_the_worlds() {
+    fn while_read_every_finger_is_the_views_and_with_no_reader_the_worlds() {
         let (mut fingers, mut input) = (Fingers::default(), Input::default());
-        // Under the view, on the pad's half: the stick.
-        fingers.down(1, [100.0, 700.0], SIZE, VIEWED);
+        // Low on the left half, where a stick opens on foot: the view's,
+        // and the one after it on the right pinches with it.
+        fingers.down(1, [100.0, 700.0], SIZE, READ);
+        fingers.down(2, [300.0, 700.0], SIZE, READ);
+        assert_eq!(fingers.held(), ["view 1+2"]);
         fingers.moved(1, [100.0, 700.0 - REACH_PX], &mut input);
-        assert_eq!(input.stick, [0.0, 1.0]);
+        assert_eq!(input.stick, [0.0; 2]);
+        assert_eq!(input.look, [0.0; 2]);
         fingers.up(1, Some(SIZE), &mut input);
+        fingers.up(2, Some(SIZE), &mut input);
         // Nobody reads the pointer: the left half walks wherever it lands.
-        fingers.down(1, [100.0, 300.0], SIZE, None);
+        let mut input = Input::default();
+        fingers.down(1, [100.0, 300.0], SIZE, false);
         fingers.moved(1, [100.0, 300.0 - REACH_PX], &mut input);
         assert_eq!(input.stick, [0.0, 1.0]);
         assert_eq!(input.drag, [0.0; 2]);
@@ -698,14 +693,14 @@ mod tests {
     fn a_finger_whose_lift_went_unheard_goes_with_the_first_of_the_next_touch() {
         let (mut fingers, mut input) = (Fingers::default(), Input::default());
         // A finger on the view whose lift the page never hears.
-        fingers.down(1, [100.0, 200.0], SIZE, VIEWED);
+        fingers.down(1, [100.0, 200.0], SIZE, READ);
         fingers.moved(1, [140.0, 200.0], &mut input);
         input.drag = [0.0; 2];
         // The next touch's first finger: none other is on the screen, so
         // it drags alone, and nears nothing as it goes up.
         fingers.all_lifted(&mut input);
         assert_eq!(input.pointer, None, "the unheard one gave the pointer back");
-        fingers.down(2, [200.0, 400.0], SIZE, VIEWED);
+        fingers.down(2, [200.0, 400.0], SIZE, READ);
         fingers.moved(2, [200.0, 300.0], &mut input);
         assert_eq!(input.zoom, 0.0);
         assert!(
@@ -718,8 +713,8 @@ mod tests {
         // off the canvas as well, on a button of the page: the stick stops,
         // and none taps.
         fingers.up(2, Some(SIZE), &mut input);
-        fingers.down(3, [100.0, 700.0], SIZE, VIEWED);
-        fingers.down(4, [300.0, 700.0], SIZE, VIEWED);
+        fingers.down(3, [100.0, 700.0], SIZE, false);
+        fingers.down(4, [300.0, 700.0], SIZE, false);
         fingers.moved(3, [100.0, 700.0 - REACH_PX], &mut input);
         assert_ne!(input.stick, [0.0; 2], "the stick walks");
         fingers.all_lifted(&mut input);
@@ -734,7 +729,7 @@ mod tests {
     #[test]
     fn letting_go_of_the_page_lets_the_stick_go_and_says_so() {
         let (mut fingers, mut input) = (Fingers::default(), Input::default());
-        fingers.down(1, [50.0, 600.0], SIZE, None);
+        fingers.down(1, [50.0, 600.0], SIZE, false);
         fingers.moved(1, [50.0, 560.0], &mut input);
         let _ = fingers.told();
         fingers.release(&mut input);

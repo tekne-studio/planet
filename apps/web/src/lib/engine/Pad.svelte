@@ -16,11 +16,14 @@
 	// over them, kept by this browser, the cross first. The cross presses
 	// the arrows under the thumb, two at a corner. The stick is the web
 	// shell's, as on foot: the left thumb opens it anywhere on the left
-	// half, and while no finger holds it a disc says where a thumb goes. A
-	// and B stand large and apart under the right thumb, which rolls from
-	// one to the other; leave and start sit small over them, each its name
-	// alone. Start held does what the holder gives it, which the holder
-	// shows over its game.
+	// half, and while no finger holds it a disc says where a thumb goes.
+	// A holder that reads the pointer has the cross alone, with no switch:
+	// its ways step, which a stick does not do well, and the shell opens
+	// no stick for it. A and B stand large and apart under the right
+	// thumb, which rolls from one to the other; leave and start sit small
+	// over them, each its name alone, and leave with no button beside it
+	// takes the lower right corner. Start held does what the holder gives
+	// it, which the holder shows over its game.
 	//
 	// The pad keeps to the foot of the screen held upright and to its two
 	// sides held sideways, and what it leaves clear between is the game's:
@@ -35,7 +38,7 @@
 		controls: readonly Control[];
 		/** Whether a finger holds the stick, drawn where it is. */
 		sticking: boolean;
-		/** Whether the holder reads the pointer: the part left clear is the fingers' on the world. */
+		/** Whether the holder reads the pointer: the cross alone, and the part left clear is the fingers' on the world. */
 		reading?: boolean;
 		/** Reads a key of the holder's words; a key it lacks comes back as it went. */
 		words?: (key: string) => string;
@@ -56,6 +59,7 @@
 	}
 
 	const steers = $derived(controls.includes('stick'));
+	const crossing = $derived(reading || ways === 'cross');
 	const buttons = $derived(controls.filter((control): control is keyof typeof PAD_KEYS => control !== 'stick'));
 
 	const cross = fingers.steer((x, y, size) => crossed(x, y, size).map((way) => WAY_KEYS[way]));
@@ -97,7 +101,7 @@
 
 <div
 	class="pad"
-	class:glass={steers && ways === 'cross'}
+	class:glass={steers && crossing}
 	style:clip-path={reading && cleared ? holed(cleared) : undefined}
 	role="group"
 	aria-label={t('engine.controls')}
@@ -107,15 +111,17 @@
 	<div class="clear" bind:this={clear}></div>
 	{#if steers}
 		<div class="ways">
-			<button
-				type="button"
-				class="switch"
-				aria-label={t(ways === 'cross' ? 'engine.controls.toStick' : 'engine.controls.toCross')}
-				{...fingers.tapped(switchWays)}
-			>
-				<Icon name={ways === 'cross' ? 'circle' : 'plus'} />
-			</button>
-			{#if ways === 'cross'}
+			{#if !reading}
+				<button
+					type="button"
+					class="switch"
+					aria-label={t(ways === 'cross' ? 'engine.controls.toStick' : 'engine.controls.toCross')}
+					{...fingers.tapped(switchWays)}
+				>
+					<Icon name={ways === 'cross' ? 'circle' : 'plus'} />
+				</button>
+			{/if}
+			{#if crossing}
 				<div class="cross" role="img" aria-label={t('engine.controls.cross')} {...cross}>
 					<svg viewBox="0 0 3 3" aria-hidden="true">
 						<path class="shape" d="M1 0H2V1H3V2H2V3H1V2H0V1H1Z" />
@@ -133,7 +139,7 @@
 			{/if}
 		</div>
 	{/if}
-	<div class="buttons">
+	<div class="buttons" class:alone={buttons.length === 0}>
 		<button type="button" class="leave" {...fingers.tap(LEAVE_KEY)}>
 			<Icon name="log-out" />{t('engine.controls.leave')}
 		</button>
@@ -251,6 +257,11 @@
 		display: grid;
 		grid-template: 'leave start' auto 'sprint jump' auto / var(--pad-h) var(--pad-h);
 		gap: var(--sp-4) var(--sp-5);
+	}
+	/* Leave alone, in the corner the safe edges leave. */
+	.buttons.alone {
+		grid-template: 'leave' auto / var(--pad-h);
+		margin: var(--sp-4);
 	}
 	button {
 		display: flex;
