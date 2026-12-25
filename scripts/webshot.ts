@@ -14,7 +14,7 @@
 //   bun run webshot --touch   (a phone held sideways: fingers, no mouse, its size)
 //   bun run webshot --flora out/flora   (what plants cost the browser's frame, where `bun run shot --flora` stood: scripts/flora.ts)
 //   bun run webshot --flora out/flora --software   (the same on SwiftShader, the CPU standing in for a GPU)
-import { mkdirSync, mkdtempSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { flora } from './flora';
@@ -42,7 +42,8 @@ const webgl = args.includes('--webgl');
 const software = args.includes('--software');
 const touch = args.includes('--touch');
 // A fresh browser each run, unless one is named to keep.
-const profile = args.includes('--profile') ? resolve(ROOT, option('profile', '')) : mkdtempSync(join(tmpdir(), 'planet-webshot-'));
+const kept = args.includes('--profile');
+const profile = kept ? resolve(ROOT, option('profile', '')) : mkdtempSync(join(tmpdir(), 'planet-webshot-'));
 mkdirSync(profile, { recursive: true });
 
 const binary =
@@ -68,6 +69,13 @@ const chrome = Bun.spawn(
 	],
 	{ stdout: 'ignore', stderr: 'ignore' }
 );
+// A fresh browser's folder, some 70 MB, goes with the run however it ends.
+// Chrome's last writes land after its kill, so the removal is tried again.
+process.on('exit', () => {
+	chrome.kill('SIGKILL');
+	if (!kept) rmSync(profile, { recursive: true, force: true, maxRetries: 20, retryDelay: 100 });
+});
+for (const signal of ['SIGINT', 'SIGTERM'] as const) process.on(signal, () => process.exit(1));
 
 let filming = 0;
 const times: string[] = [];
@@ -163,7 +171,7 @@ console.log(`${url} -> ${out}`);
 socket.close();
 // A kept browser is closed as a person closes it, so what the page kept is
 // written down before it goes; a signal loses it.
-if (args.includes('--profile')) {
+if (kept) {
 	const { webSocketDebuggerUrl } = (await fetch(`http://localhost:${PORT}/json/version`).then((response) => response.json())) as { webSocketDebuggerUrl: string };
 	const browser = new WebSocket(webSocketDebuggerUrl);
 	await new Promise((open) => (browser.onopen = open));
