@@ -64,6 +64,33 @@ fn flora_fingerprint(seed: u64) -> u64 {
     fnv(&bytes)
 }
 
+/// FNV-1a over the trees the plants of a square of each sector are, and the
+/// columns their trunks fill: what a body meets is the same everywhere.
+fn trees_fingerprint(seed: u64) -> u64 {
+    let generator = Generator::new(Recipe::new(seed)).unwrap();
+    let flora = Flora::grow(&generator);
+    let sphere = generator.sphere();
+    let side = sphere.blocks().side();
+    let mut bytes = Vec::new();
+    for sector in Sector::ALL {
+        let corner = [side / 3, side / 5].map(|x| x + 64 * sector.index() as u32);
+        for plant in flora.plants(&generator, sector, corner, 512) {
+            let Some(tree) = flora.tree(&generator, plant) else {
+                continue;
+            };
+            bytes.push(tree.kind);
+            bytes.extend(tree.scale.to_bits().to_le_bytes());
+            bytes.extend(tree.turn.to_bits().to_le_bytes());
+            for (column, layers) in tree.trunk(sphere, plant.root.column) {
+                let numbers = [column[0], column[1], layers.start, layers.end];
+                bytes.extend(numbers.iter().flat_map(|x| x.to_le_bytes()));
+            }
+        }
+    }
+    assert!(!bytes.is_empty(), "a tree");
+    fnv(&bytes)
+}
+
 /// FNV-1a.
 fn fnv(bytes: &[u8]) -> u64 {
     bytes.iter().fold(0xcbf2_9ce4_8422_2325u64, |hash, &byte| {
@@ -113,6 +140,13 @@ fn flora_is_frozen() {
 }
 
 #[test]
+fn trees_are_frozen() {
+    assert_eq!(gaia::VERSION, 1, "a new version writes its own hashes");
+    let got: Vec<u64> = SEEDS.map(trees_fingerprint).to_vec();
+    assert_eq!(got, GOLDEN_TREES, "the trees of gaia 1 changed");
+}
+
+#[test]
 fn fauna_is_frozen() {
     assert_eq!(gaia::VERSION, 1, "a new version writes its own hashes");
     let got: Vec<u64> = SEEDS.map(fauna_fingerprint).to_vec();
@@ -124,6 +158,13 @@ const GOLDEN_FAUNA: [u64; 4] = [
     0xc217_b0bd_03bf_2a8e,
     0x3041_84a2_98c8_aa63,
     0x7e43_5302_f137_2db2,
+];
+
+const GOLDEN_TREES: [u64; 4] = [
+    0x2b15_82dd_2d11_6a3e,
+    0x7358_9d88_b112_8d3c,
+    0x0ed3_a403_0ad8_b52a,
+    0xf4f8_2c8c_956c_c9e6,
 ];
 
 const GOLDEN_FLORA: [u64; 4] = [

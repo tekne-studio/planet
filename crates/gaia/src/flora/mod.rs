@@ -8,7 +8,9 @@
 //! - [`bloom`]: where flowers bloom, in beds;
 //! - [`lsystem`]: how a kind branches;
 //! - [`shape`]: its blocks, carved from its branches;
-//! - [`spot`]: where each plant stands.
+//! - [`spot`]: where each plant stands;
+//! - [`tree`]: which tree a plant is, how big and which way turned;
+//! - [`model`]: the models trees are drawn from, and their trunks.
 //!
 //! A world's kinds come in [`VARIANTS`] shapes each, grown once for it; a
 //! plant is one of them, turned. Where it stands is read from the ground
@@ -18,9 +20,11 @@ mod bloom;
 mod field;
 mod kinds;
 mod lsystem;
+mod model;
 mod shape;
 mod spot;
 mod stream;
+mod tree;
 
 use core::ops::Range;
 
@@ -34,6 +38,7 @@ pub use kinds::Tissue;
 pub use lsystem::Segment;
 pub use shape::{Puff, Shape, TALLEST};
 pub use spot::Seedling;
+pub use tree::{SUNK_M, Tree};
 
 /// Shapes grown of each kind.
 pub const VARIANTS: u16 = 16;
@@ -202,6 +207,13 @@ impl Flora {
             let [u, v, _] = plant.turned([*x, *y, 0]);
             ([u, v], layers.clone())
         })
+    }
+
+    /// The tree a plant is, whatever its ground: `None` for one whose wood
+    /// hides in its leaves, a shrub.
+    pub fn tree(&self, generator: &Generator, plant: Plant) -> Option<Tree> {
+        let shape = &self.shapes[usize::from(plant.shape)];
+        (shape.wood_shows()).then(|| Tree::of(generator, shape, plant))
     }
 
     /// Every plant whose root stands in a square of a sector, `side` blocks

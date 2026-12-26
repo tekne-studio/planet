@@ -14,6 +14,7 @@
 		"wasm": "bun scripts/wasm.ts",
 		"assets": "bun scripts/assets.ts",
 		"field": "bun scripts/field.ts",
+		"trees": "bun scripts/trees.ts",
 		"desktop": "cargo run --release -p shell-desktop --",
 		"shot": "bun scripts/shot.ts",
 		"cart": "bun scripts/cart.ts",
