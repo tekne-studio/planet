@@ -467,18 +467,18 @@ impl Engine {
 
     /// Closes the link, if one is open.
     pub fn disconnect(&self) {
-        let link = self.state.borrow_mut().link.take();
-        if let Some(link) = link {
-            link.close();
-            self.state.borrow_mut().client.link_closed();
+        let mut state = self.state.borrow_mut();
+        if state.link.take().is_some() {
+            state.client.link_closed();
         }
     }
 }
 
-/// One WebSocket, and its listeners, for as long as the page wants it.
+/// One WebSocket, and its listeners, for as long as the page wants it:
+/// dropped, it closes and is heard no more.
 struct Link {
     socket: web_sys::WebSocket,
-    listeners: Vec<Listener>,
+    _listeners: [Listener; 4],
 }
 
 impl Link {
@@ -501,8 +501,8 @@ impl Link {
                 }
             }
         };
-        // A close after an error, or an error after a close: the client
-        // hears one closing either way, and a second is harmless.
+        // A link that fails says an error and then a close: the first of
+        // them drops the link, listeners and all, so the client hears one.
         let closed = {
             let state = state.clone();
             move |_: web_sys::Event| {
@@ -513,13 +513,16 @@ impl Link {
                 }
             }
         };
-        let listeners = vec![
+        let listeners = [
             Listener::add(target, "open", opened),
             Listener::add(target, "message", message),
             Listener::add(target, "close", closed.clone()),
             Listener::add(target, "error", closed),
         ];
-        Ok(Link { socket, listeners })
+        Ok(Link {
+            socket,
+            _listeners: listeners,
+        })
     }
 
     fn send(&self, outbound: Outbound) {
@@ -532,11 +535,10 @@ impl Link {
             Outbound::Close => self.socket.close().unwrap_or(()),
         }
     }
+}
 
-    fn close(self) {
-        for listener in self.listeners {
-            listener.remove();
-        }
+impl Drop for Link {
+    fn drop(&mut self) {
         let _ = self.socket.close();
     }
 }
@@ -556,9 +558,7 @@ impl Drop for Engine {
     fn drop(&mut self) {
         self.disconnect();
         *self.alive.borrow_mut() = false;
-        for listener in self.listeners.drain(..) {
-            listener.remove();
-        }
+        self.listeners.clear();
         if let Some(document) = web_sys::window().and_then(|w| w.document()) {
             document.exit_pointer_lock();
         }
@@ -963,7 +963,8 @@ pub(crate) fn now_ms() -> f64 {
         .map_or(0.0, |p| p.now())
 }
 
-/// A DOM listener that can be removed again.
+/// A DOM listener, for as long as it is kept: the page never calls one
+/// whose closure is gone.
 struct Listener {
     target: web_sys::EventTarget,
     kind: &'static str,
@@ -1017,8 +1018,10 @@ impl Listener {
             closure,
         }
     }
+}
 
-    fn remove(self) {
+impl Drop for Listener {
+    fn drop(&mut self) {
         let _ = self.target.remove_event_listener_with_callback_and_bool(
             self.kind,
             self.closure.as_ref().unchecked_ref(),
