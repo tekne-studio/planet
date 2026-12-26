@@ -69,12 +69,8 @@ export interface Effects {
 	picture_reach_m: number;
 	/** How far a model, cube, landmark or portal is drawn, metres a block of its longest side. */
 	model_reach_m: number;
-	/** How far a plant is drawn leaf by leaf, metres; past it, in clumps. */
-	foliage_near_m: number;
-	/** How far a plant is drawn in clumps, metres; past it, a card a mass. */
-	foliage_mid_m: number;
-	/** How far plants are drawn at all, metres; past it a wood is its ground's colour. */
-	foliage_reach_m: number;
+	/** How far plants are drawn, metres, the bushes no farther than a pixel; past it a wood is its ground's colour. */
+	plants_reach_m: number;
 	/** The share of the flowers and shrubs drawn, 0 to 1, while each is on. */
 	undergrowth: number;
 	tone_map: ToneMap;

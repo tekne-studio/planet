@@ -36,9 +36,7 @@ describe('parseEvent', () => {
 			video_play_m: 128,
 			picture_reach_m: 256,
 			model_reach_m: 128,
-			foliage_near_m: 90,
-			foliage_mid_m: 260,
-			foliage_reach_m: 600,
+			plants_reach_m: 4100,
 			undergrowth: 1,
 			tone_map: 'aces'
 		};

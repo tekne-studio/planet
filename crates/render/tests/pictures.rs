@@ -58,7 +58,9 @@ fn standing(eye: DVec3, radius_m: f64) -> Frame {
         planet_radius_m: radius_m,
         clock_s: 0.0,
         patches: Vec::new(),
+        plants_m: [0.0; 2],
         shadow_patches: Vec::new(),
+        stands: true,
         interaction: InteractionCapsule {
             start: eye,
             end: eye,

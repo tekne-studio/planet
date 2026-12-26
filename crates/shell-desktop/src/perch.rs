@@ -19,10 +19,10 @@ use std::path::Path;
 
 use client::{Client, Input, Key, Seat};
 use gaia::fauna::Ground;
-use gaia::flora::{Flora, Plant};
+use gaia::flora::{Flora, Grown};
 use glam::DVec3;
 use render::write_png;
-use topology::{BLOCK_M, Column, SurfacePoint};
+use topology::{Address, BLOCK_M, Column, SurfacePoint};
 use voxel::{Gesture, Span};
 
 use crate::animals::Land;
@@ -80,10 +80,9 @@ pub fn run(client: &mut Client, size: [u32; 2], dir: &Path) -> Result<(), String
     let (grid, radius_m) = (generator.sphere().blocks(), generator.sphere().radius_m());
     let land = Land(&generator);
     let flora = Flora::grow(&generator);
-    let plants = near(&land, &flora, client.host("ride").body().position);
-    let lone =
-        alone(&land, &flora, &plants).ok_or("--perch: no tree standing alone near the pegasus")?;
-    let stand = stand(&flora, &plants).ok_or("--perch: no stand of trees near the pegasus")?;
+    let trees = near(&land, &flora, client.host("ride").body().position);
+    let lone = alone(&land, &trees).ok_or("--perch: no tree standing alone near the pegasus")?;
+    let stand = stand(&land, &trees).ok_or("--perch: no stand of trees near the pegasus")?;
     let (mut headless, base) = drawn(client, size)?;
     let sun = base.sun_direction.as_dvec3();
     let mut listed = String::from("[\n");
@@ -194,8 +193,11 @@ pub fn run(client: &mut Client, size: [u32; 2], dir: &Path) -> Result<(), String
     Ok(())
 }
 
-/// The plants rooted within [`SQUARES`] squares of `at`.
-fn near(land: &Land, flora: &Flora, at: DVec3) -> Vec<Plant> {
+/// A tree as grown, and the block it rises from.
+type Rooted = (Grown, Address);
+
+/// The trees rooted within [`SQUARES`] squares of `at`.
+fn near(land: &Land, flora: &Flora, at: DVec3) -> Vec<Rooted> {
     let generator = land.0;
     let grid = generator.sphere().blocks();
     let here = grid.surface_point(at.to_array());
@@ -212,24 +214,24 @@ fn near(land: &Land, flora: &Flora, at: DVec3) -> Vec<Plant> {
     corners
         .flat_map(|[i, j]| {
             let corner = [i, j].map(|n| (n * i64::from(SQUARE)) as u32);
-            flora.plants(generator, here.sector, corner, SQUARE)
+            flora.trees(generator, here.sector, corner, SQUARE)
         })
+        .filter_map(|tree| Some((tree, tree.rooted(generator)?)))
         .collect()
 }
 
-/// The tree among `plants` on the gentlest ground whose trunk is one
-/// column rising [`TALL_M`] and more, with no other within [`ALONE`]
-/// blocks. How gentle is the most the ground rises or falls [`FLAT_M`]
+/// The tree among `trees` on the gentlest ground whose trunk rises
+/// [`TALL_M`] and more, with no other within [`ALONE`] blocks. How gentle is the most the ground rises or falls [`FLAT_M`]
 /// from it.
-fn alone(land: &Land, flora: &Flora, plants: &[Plant]) -> Option<Tree> {
+fn alone(land: &Land, trees: &[Rooted]) -> Option<Tree> {
     let grid = land.0.sphere().blocks();
-    let alone = |plant: &Plant| {
-        plants
+    let alone = |tree: &Rooted| {
+        trees
             .iter()
-            .all(|other| other == plant || apart(other, plant) > ALONE)
+            .all(|other| other == tree || apart(other, tree) > ALONE)
     };
-    let rise_m = |plant: &Plant| {
-        let up = DVec3::from(grid.direction(SurfacePoint::center_of(plant.root.column)));
+    let rise_m = |tree: &Rooted| {
+        let up = DVec3::from(grid.direction(SurfacePoint::center_of(tree.1.column)));
         let foot = land.under(up).point;
         let east = up.any_orthonormal_vector();
         let north = up.cross(east);
@@ -238,53 +240,49 @@ fn alone(land: &Land, flora: &Flora, plants: &[Plant]) -> Option<Tree> {
             .into_iter()
             .fold(0.0, f64::max)
     };
-    plants
+    trees
         .iter()
-        .filter(|&&plant| flora.trunk(plant).count() == 1 && alone(&plant))
-        .filter_map(|&plant| tall(flora, plant))
+        .filter(|tree| alone(tree))
+        .filter_map(|&tree| tall(land, tree))
         .min_by(|a, b| rise_m(&a.0).total_cmp(&rise_m(&b.0)))
         .map(|(_, tree)| tree)
 }
 
-/// The tree among `plants` with a trunk rising [`TALL_M`] and more and the
-/// most other trunks within [`STAND`] blocks of its root.
-fn stand(flora: &Flora, plants: &[Plant]) -> Option<Tree> {
-    let plants: Vec<Plant> = (plants.iter().copied())
-        .filter(|&plant| flora.trunk(plant).next().is_some())
-        .collect();
-    let neighbours = |plant: &Plant| {
-        plants
+/// The tree among `trees` with a trunk rising [`TALL_M`] and more and the
+/// most others within [`STAND`] blocks of its root.
+fn stand(land: &Land, trees: &[Rooted]) -> Option<Tree> {
+    let neighbours = |tree: &Rooted| {
+        trees
             .iter()
-            .filter(|other| *other != plant && apart(other, plant) <= STAND)
+            .filter(|other| *other != tree && apart(other, tree) <= STAND)
             .count()
     };
-    plants
+    trees
         .iter()
-        .filter_map(|&plant| tall(flora, plant))
-        .max_by_key(|(plant, _)| neighbours(plant))
+        .filter_map(|&tree| tall(land, tree))
+        .max_by_key(|(tree, _)| neighbours(tree))
         .map(|(_, tree)| tree)
 }
 
-/// How far apart two plants' roots are, the longer way, blocks.
-fn apart(one: &Plant, other: &Plant) -> u16 {
-    let [one, other] = [one.root.column, other.root.column];
+/// How far apart two trees' roots are, the longer way, blocks.
+fn apart((_, one): &Rooted, (_, other): &Rooted) -> u16 {
+    let [one, other] = [one.column, other.column];
     one.u.abs_diff(other.u).max(one.v.abs_diff(other.v))
 }
 
-/// A plant as a [`Tree`], when its trunk rises [`TALL_M`] and more.
-fn tall(flora: &Flora, plant: Plant) -> Option<(Plant, Tree)> {
-    let top = flora.trunk(plant).map(|(_, layers)| layers.end).max()?;
-    let shape = &flora.shapes()[usize::from(plant.shape)];
-    let root = i32::from(plant.root.h);
-    let ground_m = f64::from(root + 1) * BLOCK_M;
-    let top_m = f64::from(root + top) * BLOCK_M;
-    let crown = root + shape.low()[2] + shape.size()[2] as i32;
+/// A tree as a [`Tree`], when its trunk rises [`TALL_M`] and more.
+fn tall(land: &Land, (grown, root): Rooted) -> Option<(Rooted, Tree)> {
+    let trunk = grown.trunk(land.0.sphere());
+    let top = trunk.iter().map(|(_, layers)| layers.end).max()?;
+    let layer = i32::from(root.h);
+    let ground_m = f64::from(layer + 1) * BLOCK_M;
+    let top_m = f64::from(layer + top) * BLOCK_M;
     let tree = Tree {
-        root: plant.root.column,
+        root: root.column,
         top_m,
-        crown,
+        crown: layer + (grown.top_m() / BLOCK_M).ceil() as i32 + 1,
     };
-    (top_m - ground_m >= TALL_M).then_some((plant, tree))
+    (top_m - ground_m >= TALL_M).then_some(((grown, root), tree))
 }
 
 /// Opens the volume over `tree`'s root and lays a deck over it, [`DECK`]

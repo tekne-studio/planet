@@ -9,8 +9,7 @@ use scene::{PLANT_SPAN_M, PlantMesh, PlantVertex};
 
 use super::model::{Columns, FILES, HEADER, count, float};
 
-/// The meshes a world's plants are drawn with: the trees by
-/// [`super::Tree::kind`], then the bushes by [`super::Bush::kind`].
+/// The meshes a world's plants are drawn with, by [`super::Grown::kind`].
 pub fn meshes() -> [PlantMesh; 6] {
     FILES.map(laid)
 }

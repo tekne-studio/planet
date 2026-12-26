@@ -11,12 +11,12 @@ const high = {
 	flowers: true,
 	animals: true,
 	foliage_shadows: true,
-	foliage_reach_m: 600,
+	plants_reach_m: 4100,
 	resolution: 1
 } as Effects;
 const presets: Presets = {
-	light: { ...high, shadows: false, grass: false, shrubs: false, flowers: false, foliage_shadows: false, foliage_reach_m: 250, resolution: 0.5 },
-	medium: { ...high, foliage_shadows: false, foliage_reach_m: 400 },
+	light: { ...high, shadows: false, grass: false, shrubs: false, flowers: false, foliage_shadows: false, plants_reach_m: 250, resolution: 0.5 },
+	medium: { ...high, foliage_shadows: false, plants_reach_m: 400 },
 	high
 };
 
@@ -94,7 +94,7 @@ describe('pictureOf', () => {
 
 	test('any other knob set off the presets is Custom, whatever preset was picked last', () => {
 		expect(pictureOf({ ...presets.light, grass: true, resolution: 1 }, presets)).toBe('custom');
-		expect(pictureOf({ ...presets.high, foliage_reach_m: 500 }, presets)).toBe('custom');
+		expect(pictureOf({ ...presets.high, plants_reach_m: 500 }, presets)).toBe('custom');
 	});
 });
 
@@ -121,7 +121,7 @@ describe('drafted', () => {
 });
 
 describe('choices', () => {
-	const now = { ...presets.medium, foliage_reach_m: 500 };
+	const now = { ...presets.medium, plants_reach_m: 500 };
 	const draft = { picture: 'custom' as const, trees: true, shrubs: true, flowers: true, animals: true, gpu: {} };
 
 	test('nothing moved is no choice, and a picture off the presets stays', () => {

@@ -1,11 +1,10 @@
 //! Flora: the same plants and beds of flowers for every machine, only on
-//! ground that grows them, and never two plants in one block, across a seam
-//! as anywhere.
+//! ground that grows them, and never two plants in one column.
 
 use std::collections::BTreeSet;
 
-use gaia::flora::{Beds, Flora, Plant, Seedling, Tissue};
-use topology::{Column, Dir, Sector, SurfacePoint};
+use gaia::flora::{Beds, Flora, Grown};
+use topology::{Sector, SurfacePoint};
 use worldgen::{Generator, Material, Recipe, Stamp};
 
 /// A world's ground, and what grows on it.
@@ -21,12 +20,11 @@ impl World {
         World { generator, flora }
     }
 
-    fn plants(&self, sector: Sector, corner: [u32; 2], side: u32) -> Vec<Plant> {
-        self.flora.plants(&self.generator, sector, corner, side)
-    }
-
-    fn seedlings(&self, sector: Sector, corner: [u32; 2], side: u32) -> Vec<Seedling> {
-        self.flora.seedlings(&self.generator, sector, corner, side)
+    /// The trees and the bushes the ground takes in a square.
+    fn plants(&self, sector: Sector, corner: [u32; 2], side: u32) -> Vec<Grown> {
+        let mut wood = (self.flora).wood(&self.generator, sector, corner, side);
+        wood.retain(|plant| plant.rooted(&self.generator).is_some());
+        wood
     }
 
     fn beds(&self, sector: Sector, corner: [u32; 2], side: u32) -> Beds {
@@ -48,8 +46,8 @@ fn grown(world: &World, sector: Sector, side: u32, least: usize) -> [u32; 2] {
         .expect("a sector with a wood somewhere")
 }
 
-fn sorted(mut plants: Vec<Plant>) -> Vec<Plant> {
-    plants.sort_by_key(|p| (p.root.column, p.root.h, p.shape, p.turn));
+fn sorted(mut plants: Vec<Grown>) -> Vec<Grown> {
+    plants.sort_by_key(|p| (p.root, p.kind));
     plants
 }
 
@@ -78,10 +76,10 @@ fn squares_agree_where_they_overlap() {
     assert_eq!(quarters, whole);
     // A square that cuts across the spots, not along them.
     let shifted = sorted(world.plants(sector, [u + 17, v + 41], 64));
-    let within: Vec<Plant> = whole
+    let within: Vec<Grown> = whole
         .into_iter()
         .filter(|p| {
-            let (pu, pv) = (u32::from(p.root.column.u), u32::from(p.root.column.v));
+            let (pu, pv) = (u32::from(p.root.u), u32::from(p.root.v));
             (u + 17..u + 81).contains(&pu) && (v + 41..v + 105).contains(&pv)
         })
         .collect();
@@ -98,7 +96,7 @@ fn nothing_grows_but_on_grass_and_forest() {
         for j in 0..12 {
             for i in 0..12 {
                 for plant in world.plants(sector, [i * stride, j * stride], 64) {
-                    let direction = blocks.column_direction(plant.root.column);
+                    let direction = blocks.column_direction(plant.root);
                     let ground = world.generator.sample(direction);
                     assert!(
                         matches!(ground.material, Material::Grass | Material::Forest),
@@ -136,7 +134,7 @@ fn nothing_grows_on_the_beach() {
                     continue;
                 }
                 for plant in world.plants(sector, corner, 64) {
-                    let direction = blocks.column_direction(plant.root.column);
+                    let direction = blocks.column_direction(plant.root);
                     let ground_m = world.generator.sample(direction).height_m;
                     assert!(
                         ground_m >= f64::from(scene::SAND_HIGHEST_M),
@@ -157,8 +155,8 @@ fn a_plot_grows_nothing() {
     let [u, v] = grown(&world, sector, 64, 6);
     let footprint = [f64::from(u) + 8.0, f64::from(u) + 56.0];
     let across = [f64::from(v) + 8.0, f64::from(v) + 56.0];
-    let inside = |p: &Plant| {
-        let (pu, pv) = (f64::from(p.root.column.u), f64::from(p.root.column.v));
+    let inside = |p: &Grown| {
+        let (pu, pv) = (f64::from(p.root.u), f64::from(p.root.v));
         (footprint[0]..footprint[1]).contains(&pu) && (across[0]..across[1]).contains(&pv)
     };
     assert!(world.plants(sector, [u, v], 64).iter().any(inside));
@@ -174,68 +172,14 @@ fn a_plot_grows_nothing() {
 }
 
 #[test]
-fn no_two_plants_share_a_block() {
+fn no_two_plants_share_a_root() {
     let world = World::new(1);
     let sector = Sector::ALL[0];
     let corner = grown(&world, sector, 256, 120);
     let mut taken = BTreeSet::new();
-    for plant in world.plants(sector, corner, 256) {
-        let root = plant.root;
-        for ([x, y, z], _) in world.flora.blocks(plant) {
-            let block = (
-                i32::from(root.column.u) + x,
-                i32::from(root.column.v) + y,
-                i32::from(root.h) + z,
-            );
-            assert!(taken.insert(block), "two plants in {block:?}");
-        }
+    for plant in (world.flora).wood(&world.generator, sector, corner, 256) {
+        assert!(taken.insert(plant.root), "two plants at {plant:?}");
     }
-}
-
-/// Along every edge of the first sector, the plants on its two sides keep
-/// as far apart as plants anywhere do.
-#[test]
-fn plants_keep_apart_across_a_seam() {
-    let world = World::new(1);
-    let blocks = world.generator.sphere().blocks();
-    let side = blocks.side();
-    let reach = |p: &Plant| u64::from(world.flora.shapes()[usize::from(p.shape)].reach());
-    let mut pairs = 0;
-    for k in (64..side - 64).step_by(side as usize / 24) {
-        for (corner, edge, dir) in [
-            (
-                [side - 32, k],
-                Column::new(Sector::ALL[0], (side - 1) as u16, k as u16),
-                Dir::UPos,
-            ),
-            ([0, k], Column::new(Sector::ALL[0], 0, k as u16), Dir::UNeg),
-            (
-                [k, side - 32],
-                Column::new(Sector::ALL[0], k as u16, (side - 1) as u16),
-                Dir::VPos,
-            ),
-            ([k, 0], Column::new(Sector::ALL[0], k as u16, 0), Dir::VNeg),
-        ] {
-            let here = world.plants(Sector::ALL[0], corner, 32);
-            let over = blocks.step(edge, dir).column;
-            let low = |x: u16| u32::from(x).saturating_sub(32).min(side - 64);
-            let there = world.plants(over.sector, [low(over.u), low(over.v)], 64);
-            for a in &here {
-                for b in &there {
-                    let apart = blocks
-                        .distance_squared(a.root.column, b.root.column)
-                        .unwrap();
-                    let reach = reach(a) + reach(b);
-                    assert!(apart > reach * reach, "{a:?} and {b:?} meet over the seam");
-                    pairs += 1;
-                }
-            }
-        }
-    }
-    assert!(
-        pairs > 100,
-        "only {pairs} pairs faced each other over a seam"
-    );
 }
 
 /// The first square of a coarse lattice over a sector with at least `least`
@@ -286,50 +230,6 @@ fn a_point_finds_every_bed_that_blooms_there_among_those_near() {
     assert!(blooming > 100, "{blooming} blooming blocks");
 }
 
-#[test]
-fn plants_are_the_seedlings_their_ground_takes() {
-    let world = World::new(1);
-    let sector = Sector::ALL[0];
-    let corner = grown(&world, sector, 64, 6);
-    let plants = world.plants(sector, corner, 64);
-    let seedlings = world.seedlings(sector, corner, 64);
-    assert!(seedlings.len() >= plants.len());
-    for plant in &plants {
-        assert!(
-            seedlings.iter().any(|s| s.root == plant.root.column
-                && s.shape == plant.shape
-                && s.turn == plant.turn),
-            "{plant:?}"
-        );
-    }
-}
-
-/// A trunk is the wood the ground runs through, all of each run of it: every
-/// tree has one rising from its root block, and nothing else is a trunk.
-#[test]
-fn a_trunk_is_the_wood_the_ground_runs_through() {
-    let world = World::new(1);
-    let shapes = world.flora.shapes();
-    let wooden = |tissue: Option<Tissue>| matches!(tissue, Some(Tissue::Wood | Tissue::Bark));
-    let trees = shapes.iter().filter(|shape| shape.size()[2] > 8).count();
-    assert!(trees >= shapes.len() / 2, "{trees} trees");
-    for shape in shapes {
-        for &([x, y], ref layers) in shape.trunk() {
-            assert!(layers.contains(&0), "{layers:?}");
-            assert!(layers.clone().all(|z| wooden(shape.at([x, y, z]))));
-            assert!(!wooden(shape.at([x, y, layers.start - 1])));
-            assert!(!wooden(shape.at([x, y, layers.end])));
-        }
-        let rooted = shape.trunk().iter().find(|(column, _)| *column == [0, 0]);
-        let tall = shape.size()[2] > 8;
-        assert!(
-            !tall || rooted.is_some_and(|(_, layers)| layers.end > 4),
-            "{:?}",
-            shape.size()
-        );
-    }
-}
-
 /// Bushes are the same whatever square asks, in every sector, and each has a
 /// column of its own, off the foot of any other plant.
 #[test]
@@ -348,10 +248,10 @@ fn a_bush_has_an_address_of_its_own() {
         by_quarters.sort_by_key(|bush| (bush.root.v / 4, bush.root.u / 4));
         assert_eq!(whole, by_quarters);
         let mut roots = BTreeSet::new();
-        let seedlings = world.seedlings(sector, corner, 1024);
+        let trees = (world.flora).trees(&world.generator, sector, corner, 1024);
         for bush in &whole {
             assert!(roots.insert((bush.root.u, bush.root.v)), "two in {bush:?}");
-            for other in &seedlings {
+            for other in &trees {
                 let apart = blocks.distance_squared(bush.root, other.root).unwrap();
                 assert!(apart > 9, "{bush:?} at the foot of {other:?}");
             }

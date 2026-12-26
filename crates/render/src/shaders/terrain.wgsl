@@ -1,6 +1,6 @@
 struct Patch {
-    // xyz: patch origin relative to the camera. w: 1 for a patch too coarse
-    // to carry its foliage, which wears its canopy at any distance.
+    // xyz: patch origin relative to the camera. w: 1 for a patch that
+    // carries no foliage, which wears its canopy at any distance.
     offset: vec4<f32>,
     // xyz: patch origin in planet space, wrapped to ANCHOR_M by the CPU in
     // f64. Detail is anchored here: same place, same phase, in every patch,

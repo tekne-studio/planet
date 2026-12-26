@@ -22,40 +22,34 @@ fn floor_read() -> DepthRead {
 fn modules(read: DepthRead) -> Vec<(&'static str, String)> {
     let shader = crate::with_prelude;
     let stage = |source: &str| shader(&crate::compose::stage_source(source, read));
-    vec![
-        ("sky", shader(include_str!("shaders/sky.wgsl"))),
+    let plants = crate::foliage::modules().into_iter();
+    let plants = plants.map(|(label, source, prelude)| match prelude {
+        true => (label, shader(&source)),
+        false => (label, source),
+    });
+    let mut modules = vec![
+        ("sky", shader(crate::wgsl!("sky"))),
         ("terrain", shader(&crate::terrain::ground_source())),
-        ("grass", shader(include_str!("shaders/grass.wgsl"))),
-        ("foliage", shader(&crate::foliage::source(false))),
-        ("foliage casting", shader(&crate::foliage::source(true))),
-        (
-            "foliage count",
-            shader(&crate::measure::count_source(false)),
-        ),
-        (
-            "foliage count casting",
-            shader(&crate::measure::count_source(true)),
-        ),
+        ("grass", shader(crate::wgsl!("grass"))),
         ("water", shader(&crate::terrain::water_source(read))),
-        ("boxes", shader(include_str!("shaders/boxes.wgsl"))),
-        ("pane", shader(include_str!("shaders/pane.wgsl"))),
-        ("picture", shader(include_str!("shaders/picture.wgsl"))),
-        ("skinned", shader(include_str!("shaders/skinned.wgsl"))),
+        ("boxes", shader(crate::wgsl!("boxes"))),
+        ("pane", shader(crate::wgsl!("pane"))),
+        ("picture", shader(crate::wgsl!("picture"))),
+        ("skinned", shader(crate::wgsl!("skinned"))),
         ("volume", shader(&crate::volumes::source())),
-        ("guide", shader(include_str!("shaders/guide.wgsl"))),
+        ("guide", shader(crate::wgsl!("guide"))),
         ("model", shader(&crate::models::source())),
-        ("textured", shader(include_str!("shaders/textured.wgsl"))),
-        (
-            "cloud noise",
-            shader(include_str!("shaders/cloud_noise.wgsl")),
-        ),
-        ("clouds", stage(include_str!("shaders/clouds.wgsl"))),
-        ("bloom", stage(include_str!("shaders/bloom.wgsl"))),
-        ("warp", stage(include_str!("shaders/warp.wgsl"))),
-        ("output", stage(include_str!("shaders/output.wgsl"))),
-        ("overlay", shader(include_str!("shaders/overlay.wgsl"))),
-        ("mip", include_str!("shaders/mip.wgsl").to_owned()),
-    ]
+        ("textured", shader(crate::wgsl!("textured"))),
+        ("cloud noise", shader(crate::wgsl!("cloud_noise"))),
+        ("clouds", stage(crate::wgsl!("clouds"))),
+        ("bloom", stage(crate::wgsl!("bloom"))),
+        ("warp", stage(crate::wgsl!("warp"))),
+        ("output", stage(crate::wgsl!("output"))),
+        ("overlay", shader(crate::wgsl!("overlay"))),
+        ("mip", crate::wgsl!("mip").to_owned()),
+    ];
+    modules.extend(plants);
+    modules
 }
 
 /// What WebGL2 lets a shader use: no optional feature, no downlevel flag
@@ -207,6 +201,19 @@ fn every_shader_runs_on_webgl2() {
     );
 }
 
+/// What a device over the floor runs besides is held to WGSL alone: every
+/// feature it may ask is one the device was opened with.
+#[test]
+fn every_shader_over_the_floor_is_valid() {
+    for (label, source) in crate::foliage::over_floor() {
+        let module = naga::front::wgsl::parse_str(&source)
+            .unwrap_or_else(|error| panic!("{label}: {}", error.emit_to_string(&source)));
+        Validator::new(ValidationFlags::all(), Capabilities::empty())
+            .validate(&module)
+            .unwrap_or_else(|error| panic!("{label}: {}", error.emit_to_string(&source)));
+    }
+}
+
 /// A load reads a depth texture as zero on GL, which no translation shows:
 /// the floor samples it.
 #[test]
@@ -218,10 +225,12 @@ fn the_floor_samples_the_depth() {
 /// would not see it.
 #[test]
 fn every_shader_file_is_held() {
-    let modules = [modules(DepthRead::Load), modules(DepthRead::Sample)].concat();
+    let floor = [modules(DepthRead::Load), modules(DepthRead::Sample)].concat();
+    let modules = [floor, crate::foliage::over_floor()].concat();
     let dir = concat!(env!("CARGO_MANIFEST_DIR"), "/src/shaders");
     for file in std::fs::read_dir(dir).expect("shaders folder") {
-        let path = file.expect("shader file").path();
+        let name = file.expect("shader file").file_name();
+        let path = std::path::Path::new(env!("OUT_DIR")).join(name);
         let text = std::fs::read_to_string(&path).expect("shader text");
         assert!(
             modules.iter().any(|(_, source)| source.contains(&text)),
@@ -236,7 +245,7 @@ fn every_shader_file_is_held() {
 /// included.
 #[test]
 fn the_view_uniform_is_as_long_as_the_shaders_read_it() {
-    let source = crate::with_prelude(include_str!("shaders/boxes.wgsl"));
+    let source = crate::with_prelude(crate::wgsl!("boxes"));
     let module = naga::front::wgsl::parse_str(&source).expect("boxes parses");
     let mut layouter = naga::proc::Layouter::default();
     layouter.update(module.to_ctx()).expect("the types lay out");

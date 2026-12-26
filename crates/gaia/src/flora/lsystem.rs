@@ -52,7 +52,7 @@ pub(crate) struct Rule {
 /// A stretch of wood, in blocks: the plant's root block spans `0..1` on
 /// each axis, and the ground runs through its bottom layer.
 #[derive(Clone, Copy, PartialEq, Debug)]
-pub struct Segment {
+pub(crate) struct Segment {
     pub from: [f64; 3],
     pub to: [f64; 3],
     /// Its radius, blocks.

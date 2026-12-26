@@ -86,6 +86,21 @@ for (const [body, name] of runs) {
 // placed in every patch built.
 descend(0, 'planet with life', true);
 
+// A flight at full speed over a wood that runs to the horizon: the patches
+// that arrive are listed with every plant rooted in them.
+{
+	bench.wood_start();
+	const times: number[] = [];
+	for (let frame = 0; frame < 1200; frame++) {
+		const before = performance.now();
+		bench.wood_frame();
+		times.push(performance.now() - before);
+	}
+	times.sort((a, b) => a - b);
+	report('planet: a 20 s flight over a wood, p99', times[1188], FRAME_BUDGET_MS);
+	console.log(`     median ${times[600].toFixed(2)} ms, worst ${times[1199].toFixed(2)} ms`);
+}
+
 // What one body's collision costs, apart from the frame it lands in: a
 // footing is what holds it up, and a step asks for up to four of them.
 // A world full of agents is what the budget leaves room for: at this one,

@@ -22,4 +22,4 @@ pub const NAME: &str = "gaia";
 /// an animal or changes how one grows: its blocks, its branches, its crown,
 /// an animal's poses; the golden hashes in its tests say when. How a plant
 /// is painted, its tones and its petals, is each client's.
-pub const VERSION: u32 = 1;
+pub const VERSION: u32 = 2;

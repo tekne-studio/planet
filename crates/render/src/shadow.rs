@@ -180,6 +180,27 @@ impl Seen {
     }
 }
 
+/// The layers read before one, of a finer cascade: what falls wholly in all
+/// of them is never read in it. Light runs along one way, so what a sphere
+/// casts stays over the same texels as the sphere.
+pub fn finer(layer: usize) -> &'static [usize] {
+    const { assert!(CASCADES == 3 && FADED == 2) };
+    match layer {
+        1 => &[0],
+        2 => &[1, 4],
+        4 => &[3],
+        _ => &[],
+    }
+}
+
+/// Whether a sphere stands where a layer is read alone, as `covers` in
+/// `foliage_lit.wgsl` and `coverage` in `common.wgsl` have it.
+pub fn within(matrix: Mat4, center: Vec3, radius: f32) -> bool {
+    let middle = matrix.project_point3(center);
+    let wide = [0, 1].map(|axis| matrix.row(axis).truncate().length() * radius);
+    middle.x.abs() + wide[0] < 0.78 && middle.y.abs() + wide[1] < 0.78
+}
+
 /// Conservative sphere test, including casters outside the camera frustum.
 pub fn intersects(matrix: Mat4, center: Vec3, radius: f32) -> bool {
     let p = matrix.transform_point3(center);
@@ -299,7 +320,9 @@ mod tests {
             planet_radius_m: radius_m,
             clock_s: 0.0,
             patches: Vec::new(),
+            plants_m: [0.0; 2],
             shadow_patches: Vec::new(),
+            stands: true,
             interaction: scene::InteractionCapsule {
                 start: camera.position,
                 end: camera.position,

@@ -5,14 +5,13 @@
 //! the foot of every plant sown before it: so what is built clears each by
 //! its own address, and none hangs on another plant's.
 
-use topology::{Address, Column, Grid, Sector};
-use worldgen::{Generator, Material};
+use topology::{Column, Grid, Sector};
 
 use super::grove::{level, noise, thicket};
-use super::model::BUSHES;
-use super::spot::{self, Placing};
+use super::grown::Grown;
+use super::model::TREES;
+use super::spot::{Placing, Seedling};
 use super::stream::Stream;
-use super::{Flora, Seedling};
 
 const BUSH: u64 = 0x5_5000;
 const KIND: u64 = 0x5_5100;
@@ -20,8 +19,8 @@ const KIND: u64 = 0x5_5100;
 const SPOT_BITS: u32 = 2;
 /// The chance a spot holds a bush in the thick of a thicket, and anywhere
 /// that plants grow.
-const THICKET: f64 = 0.3;
-const LONE: f64 = 0.005;
+const THICKET: f64 = 0.4;
+const LONE: f64 = 0.007;
 /// How near another plant's root a bush's never is, in blocks.
 const APART: u64 = 3;
 /// Metres across which a kind keeps together.
@@ -29,60 +28,21 @@ const KIND_M: f64 = 24.0;
 /// The least a model is scaled and how much more it may be.
 const SCALES: [f64; 2] = [0.62, 0.62];
 
-/// A bush as sown, before the ground under it has a say.
-#[derive(Clone, Copy, PartialEq, Debug)]
-pub struct Bush {
-    /// The column it is rooted in.
-    pub root: Column,
-    /// Which of the models: round, low or arching.
-    pub kind: u8,
-    /// Against its model.
-    pub scale: f64,
-    /// Turned about its foot from `u` toward `v`, radians.
-    pub turn: f64,
-    footing: f64,
-}
-
-impl Bush {
-    /// Whether it takes on ground of a material, this high over the sea,
-    /// whose tilt has this cosine: the ground any plant takes on.
-    pub fn takes(&self, material: Material, height_m: f64, upright: f64) -> bool {
-        spot::takes(self.footing, material, height_m, upright)
-    }
-
-    /// The block it rises from, if the ground under it in full detail, with
-    /// what is built, takes it.
-    pub fn rooted(&self, generator: &Generator) -> Option<Address> {
-        spot::rooted(generator, self.root, self.footing)
-    }
-
-    /// How high it stands over its root, metres.
-    pub fn top_m(&self) -> f64 {
-        BUSHES[usize::from(self.kind)].top * self.scale
-    }
-}
-
 /// Every bush whose root stands in a square of a sector, `side` blocks from
 /// `corner`, in the order of their spots.
-pub(crate) fn sown(
-    generator: &Generator,
-    flora: &Flora,
-    sector: Sector,
-    corner: [u32; 2],
-    side: u32,
-) -> Vec<Bush> {
-    let blocks = generator.sphere().blocks();
+pub(crate) fn sown(placing: &mut Placing<'_>) -> Vec<Grown> {
+    let (sector, corner, side) = placing.square;
+    let blocks = placing.generator.sphere().blocks();
     let end = corner.map(|c| (c + side).min(blocks.side()));
-    let mut placing = Placing::new(generator, flora, sector, corner, side);
     let mut bushes = Vec::new();
     for j in corner[1] >> SPOT_BITS..=(end[1] - 1) >> SPOT_BITS {
         for i in corner[0] >> SPOT_BITS..=(end[0] - 1) >> SPOT_BITS {
-            let Some(bush) = drawn(&mut placing, sector, [i, j]) else {
+            let Some(bush) = drawn(placing, sector, [i, j]) else {
                 continue;
             };
             let at = [bush.root.u, bush.root.v].map(u32::from);
             if (0..2).all(|k| (corner[k]..end[k]).contains(&at[k]))
-                && clear(&mut placing, blocks, bush.root)
+                && clear(placing, blocks, bush.root)
             {
                 bushes.push(bush);
             }
@@ -92,7 +52,7 @@ pub(crate) fn sown(
 }
 
 /// What a spot would grow, from its key and the place its root is in.
-fn drawn(placing: &mut Placing, sector: Sector, spot: [u32; 2]) -> Option<Bush> {
+fn drawn(placing: &mut Placing, sector: Sector, spot: [u32; 2]) -> Option<Grown> {
     let generator = placing.generator;
     let seed = generator.recipe().seed;
     let mut stream = Stream::new(&[
@@ -118,9 +78,9 @@ fn drawn(placing: &mut Placing, sector: Sector, spot: [u32; 2]) -> Option<Bush> 
     }
     // Each kind keeps to patches of its own.
     let which = noise(generator, KIND, KIND_M, at) + (stream.unit() - 0.5) * 0.24;
-    Some(Bush {
+    Some(Grown {
         root,
-        kind: u8::from(which > 0.44) + u8::from(which > 0.56),
+        kind: TREES as u8 + u8::from(which > 0.44) + u8::from(which > 0.56),
         scale: SCALES[0] + SCALES[1] * stream.unit(),
         turn: stream.unit() * core::f64::consts::TAU,
         footing: stream.unit(),

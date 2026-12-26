@@ -59,9 +59,14 @@ struct View {
     // x: how far off its line the lens sees at the pane's rim, radians.
     lens: vec4<f32>,
     // x: how far foliage is drawn, metres. y: the share of the flowers
-    // drawn, none with them off. z: how deep the band it grows over at the
-    // edge of it is.
+    // drawn, none with them off. z: how deep the band it goes over at the
+    // edge of it is. w: in the sun's passes, 1 where the nearest plants cast
+    // by themselves.
     foliage: vec4<f32>,
+    // The level the crowns are seen from over along, as the eye has it.
+    // `canopy_u.w`: how much they shade, 0 to 1.
+    canopy_u: vec4<f32>,
+    canopy_v: vec4<f32>,
 }
 
 // The share of the light that reaches the roots of the grass, shut in by
@@ -70,7 +75,7 @@ const ROOTS_OPEN: f32 = 0.30;
 
 // How much of a wood shows as its ground's colour at a distance from the
 // eye: none where its foliage stands whole, all past its reach, and over
-// the band it grows in, as much as it has yet to grow.
+// the band it goes in, as much as has gone.
 fn past_foliage(distance: f32) -> f32 {
     let reach = view.foliage.x;
     return smoothstep(reach - view.foliage.z, reach, distance);
@@ -372,6 +377,30 @@ fn lit_occluded(albedo: vec3<f32>, normal: vec3<f32>, gloss: f32, relative: vec3
     return through_medium(color, relative / distance, distance);
 }
 
+@group(0) @binding(5) var canopy: texture_2d_array<f32>;
+
+// The share of the sky the crowns over a point leave it, each its own.
+fn under_crowns(relative: vec3<f32>) -> f32 {
+    if view.canopy_u.w <= 0.0 { return 1.0; }
+    let at = vec2<f32>(dot(relative, view.canopy_u.xyz), dot(relative, view.canopy_v.xyz));
+    let far = max(abs(at.x), abs(at.y));
+    let near = 1.0 - smoothstep(CANOPY_M[0] * 0.7, CANOPY_M[0] * 0.95, far);
+    let there = 1.0 - smoothstep(CANOPY_M[1] * 0.7, CANOPY_M[1] * 0.95, far);
+    if there <= 0.0 { return 1.0; }
+    var seen = vec4<f32>(0.0);
+    if near < 1.0 {
+        let uv = at / CANOPY_M[1] * vec2<f32>(0.5, -0.5) + 0.5;
+        seen += (1.0 - near) * textureSampleLevel(canopy, cloud_sampler, uv, 1, 0.0);
+    }
+    if near > 0.0 {
+        let uv = at / CANOPY_M[0] * vec2<f32>(0.5, -0.5) + 0.5;
+        seen += near * textureSampleLevel(canopy, cloud_sampler, uv, 0, 0.0);
+    }
+    let high = dot(relative, cross(view.canopy_v.xyz, view.canopy_u.xyz));
+    let beneath = 1.0 - smoothstep(-1.5, 2.5, high - seen.a);
+    return 1.0 - (1.0 - seen.r) * beneath * there * view.canopy_u.w;
+}
+
 // What of the sun and the sky reaches a side.
 struct Reach {
     // How much of the sun the planet and the moon leave: night, eclipses.
@@ -397,7 +426,7 @@ fn reach_at(relative: vec3<f32>, normal: vec3<f32>, geometric_normal: vec3<f32>,
         sun = sunward * terrain_shadow(relative, geometric_normal);
     }
     let sky = 0.5 + 0.5 * dot(normal, surface_up(relative));
-    return Reach(sunlight(relative), sun, cloud_shadow(relative), sky, open);
+    return Reach(sunlight(relative), sun, cloud_shadow(relative), sky, open * under_crowns(relative));
 }
 
 // The light a side sends back where it stands, before the air between it

@@ -16,6 +16,8 @@ const CLUMP_M: f64 = 19.0;
 /// How crowded a place is where the first trees stand and where they stand
 /// as thick as they can.
 const THICK: [f64; 2] = [0.31, 0.55];
+/// The chance a tree stands alone in a clearing.
+const LONE: f64 = 0.04;
 /// How crowded a rim is at its middle, and how far from that it ends.
 const RIM: [f64; 2] = [0.385, 0.09];
 
@@ -35,6 +37,12 @@ fn crowd(generator: &Generator, at: Vec3) -> f64 {
 /// How thick a wood is at a place, 0 to 1: nothing in a clearing.
 pub(crate) fn thickness(generator: &Generator, at: Vec3) -> f64 {
     ((crowd(generator, at) - THICK[0]) / (THICK[1] - THICK[0])).clamp(0.0, 1.0)
+}
+
+/// Whether a tree stands where a wood is so thick, by its own roll, 0 to 1:
+/// the one rule that opens a clearing, where one here and there still does.
+pub(crate) fn stands(thickness: f64, roll: f64) -> bool {
+    roll < LONE + 1.5 * thickness
 }
 
 /// How thick bushes gather at a place, 0 to 1: in clumps along a wood's rim.

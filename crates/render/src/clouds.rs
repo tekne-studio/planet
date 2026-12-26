@@ -174,11 +174,7 @@ impl Clouds {
             }],
         });
 
-        let module = crate::shader(
-            device,
-            "cloud noise",
-            include_str!("shaders/cloud_noise.wgsl"),
-        );
+        let module = crate::shader(device, "cloud noise", crate::wgsl!("cloud_noise"));
         let pipeline_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
             label: Some("cloud noise"),
             // Group 0 is the view's everywhere else; this shader never reads it.

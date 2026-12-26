@@ -1,37 +1,43 @@
 //! What lives grows only in a world with life: a client no world has
 //! spoken to draws no plant, and with life on, the same view is a wood.
 
-use std::collections::HashSet;
+use std::collections::HashMap;
 
 use client::{Client, Command, Level, Recipe};
-use scene::TerrainChange;
+use scene::{PatchId, PlantRecord, TerrainChange};
 
-/// The shapes painted and the plants in the patches added, as the view
-/// settles. Each plant names a shape painted before its patch came, and no
-/// shape is painted twice.
-fn drawn(client: &mut Client) -> (usize, usize) {
-    client.settled_frame();
-    let (mut painted, mut plants) = (HashSet::new(), 0);
-    for change in client.drain_terrain_changes() {
-        match change {
-            TerrainChange::Paint(shape, _) => {
-                assert!(painted.insert(shape), "shape {shape} painted twice");
-            }
-            TerrainChange::Add(_, mesh) => {
-                for plant in &mesh.foliage {
-                    assert!(
-                        painted.contains(&plant.shape),
-                        "shape {} unpainted",
-                        plant.shape
-                    );
+/// What the changes of a client leave drawn: how many meshes plants have,
+/// and the plants of each patch that carries any.
+#[derive(Default)]
+struct Drawn {
+    meshes: usize,
+    plants: HashMap<PatchId, usize>,
+}
+
+impl Drawn {
+    /// Settles the view and takes what changed. Each plant names a mesh sent
+    /// before it, and the meshes are sent once.
+    fn settle(&mut self, client: &mut Client) -> usize {
+        client.settled_frame();
+        for change in client.drain_terrain_changes() {
+            match change {
+                TerrainChange::Plants(meshes) => {
+                    assert_eq!(self.meshes, 0, "the meshes came twice");
+                    self.meshes = meshes.len();
                 }
-                plants += mesh.foliage.len();
+                TerrainChange::Grow(id, Some(plants)) => {
+                    let known = |plant: &PlantRecord| usize::from(plant.kind) < self.meshes;
+                    assert!(plants.iter().all(known), "a plant with no mesh");
+                    self.plants.insert(id, plants.len());
+                }
+                TerrainChange::Grow(id, None) | TerrainChange::Remove(id) => {
+                    self.plants.remove(&id);
+                }
+                TerrainChange::Add(..) => {}
             }
-            TerrainChange::Unpaint => painted.clear(),
-            TerrainChange::Remove(_) => {}
         }
+        self.plants.values().sum()
     }
-    (painted.len(), plants)
 }
 
 #[test]
@@ -40,17 +46,12 @@ fn plants_grow_only_with_life_and_come_when_it_does() {
     client.command(Command::GoTo {
         place: "0-JGC32FR".into(),
     });
-    assert_eq!(
-        drawn(&mut client),
-        (0, 0),
-        "no world has spoken: nothing lives"
-    );
+    let mut drawn = Drawn::default();
+    let plants = drawn.settle(&mut client);
+    assert_eq!(plants, 0, "no world has spoken: nothing lives");
     client.rehearse(Level::Admin);
-    let (shapes, plants) = drawn(&mut client);
-    assert!(
-        shapes > 0 && plants > 100,
-        "{shapes} shapes, {plants} plants"
-    );
+    let plants = drawn.settle(&mut client);
+    assert!(plants > 100, "{plants} plants");
 }
 
 /// Life going off with the link takes every plant out of the view, and the
@@ -61,30 +62,14 @@ fn plants_go_with_life_and_come_back_with_it() {
     client.command(Command::GoTo {
         place: "0-JGC32FR".into(),
     });
+    let mut drawn = Drawn::default();
     client.rehearse(Level::Admin);
-    let (_, plants) = drawn(&mut client);
+    let plants = drawn.settle(&mut client);
     assert!(plants > 100, "{plants} plants with life on");
     client.link_closed();
-    client.settled_frame();
-    let changes = client.drain_terrain_changes();
-    assert!(
-        changes
-            .iter()
-            .any(|change| matches!(change, TerrainChange::Unpaint)),
-        "life went off and the shapes stay painted"
-    );
-    let left: usize = changes
-        .iter()
-        .map(|change| match change {
-            TerrainChange::Add(_, mesh) => mesh.foliage.len(),
-            _ => 0,
-        })
-        .sum();
-    assert_eq!(left, 0, "patches built with life off carry plants");
+    let plants = drawn.settle(&mut client);
+    assert_eq!(plants, 0, "plants drawn with life off");
     client.rehearse(Level::Admin);
-    let (shapes, plants) = drawn(&mut client);
-    assert!(
-        shapes > 0 && plants > 100,
-        "{shapes} shapes, {plants} plants with life back"
-    );
+    let plants = drawn.settle(&mut client);
+    assert!(plants > 100, "{plants} plants with life back");
 }

@@ -260,6 +260,7 @@ impl Engine {
         if let Some(effects) = start.effects {
             client.command(client::Command::SetEffects { effects });
         }
+        client.lend_timer(now_ms);
         // What this version carries, off until a world says which are on.
         for plugin in plugins_client::all() {
             client.plug(plugin);
@@ -356,11 +357,6 @@ impl Engine {
             forms: core::array::from_fn(|k| forms.contains(&(k as u8))),
         };
         self.state.borrow_mut().renderer.measure_without(without);
-    }
-
-    /// Counts the foliage's fragments in the next frame drawn.
-    pub fn count_foliage(&self) {
-        self.state.borrow_mut().renderer.count_foliage();
     }
 
     /// What the measure read so far, as JSON: `null` without one.

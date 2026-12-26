@@ -37,7 +37,7 @@ pub struct TerrainVertex {
     pub color: [u8; 4],
     /// How much of the ground the crowns of foliage cover here, 0 to 1: the
     /// share of it that wears the wood's colour past the foliage drawn
-    /// ([`Effects::foliage_reach_m`]).
+    /// ([`Effects::plants_reach_m`]).
     pub canopy: f32,
 }
 
@@ -70,138 +70,43 @@ pub struct TerrainMesh {
     /// Cosmetic tufts rooted in this patch, sorted by falling `reach_m`: the
     /// tufts seen from a distance are a prefix. Empty on far patches.
     pub grass: Vec<GrassInstance>,
-    /// The foliage rooted in this patch.
-    pub foliage: Vec<FoliageInstance>,
-    /// Too coarse to carry the foliage rooted in it: none stands on it, so
-    /// its ground wears the wood's colour by its canopy at any distance.
-    pub bare: bool,
+    /// Its cells are wider than [`SHADOW_CASTER_CELL_M`]: the plants on it
+    /// cast, its ground does not.
+    pub coarse: bool,
 }
 
-/// Foliage standing on a terrain patch: one of a world's shapes
-/// ([`TerrainChange::Paint`]) placed in the patch's local space.
-#[derive(Clone, Copy, Debug, Pod, Zeroable)]
+/// A tree or a bush where it stands on a terrain patch. A renderer hands it
+/// to the GPU as it is.
+#[derive(Clone, Copy, Debug, PartialEq, Pod, Zeroable)]
 #[repr(C)]
-pub struct FoliageInstance {
-    /// Where each axis of the mesh's space goes, metres a unit: a block of
-    /// the cell grid where it stands, sheared as the grid is there.
-    pub axes: [[f32; 3]; 3],
-    /// Where the mesh's origin stands, metres from the patch's origin.
-    pub origin: [f32; 3],
-    /// Which of the foliage shapes it is.
-    pub shape: u32,
-    /// Its own share of its kind's look, in `0..1`: how its tone leans and
-    /// when the wind takes it, so no two of a shape are copies.
-    pub seed: f32,
-}
-
-impl FoliageInstance {
-    /// How far from its origin it is painted, metres, grown to the share
-    /// `grown` of its size, for a shape painted to `reach` blocks
-    /// ([`FoliageShape::reach`]): its mesh as its axes stretch it, and the
-    /// wind's sway.
-    pub fn reach_m(&self, reach: f32, grown: f32) -> f32 {
-        reach * self.stretch() * grown + FOLIAGE_SWAY_M
-    }
-
-    /// The most its axes stretch a length of its mesh: a bound on the norm
-    /// of the map they make, which a lean shears, by the largest sum of a
-    /// row of its Gram matrix.
-    fn stretch(&self) -> f32 {
-        let axes = self.axes.map(Vec3::from);
-        let row = |i: usize| {
-            axes.iter()
-                .map(|axis| axes[i].dot(*axis).abs())
-                .sum::<f32>()
-        };
-        row(0).max(row(1)).max(row(2)).sqrt()
-    }
-}
-
-/// How a renderer may draw foliage off where its mesh puts it, and no
-/// further: a card's corner flutters along up by this share of its half
-/// side, and the wind sways any point by up to [`FOLIAGE_SWAY_M`].
-pub const FOLIAGE_FLUTTER: f32 = 0.05;
-/// The farthest the wind sways a point of foliage, metres.
-pub const FOLIAGE_SWAY_M: f32 = 0.44;
-
-/// How many forms a foliage shape is painted in.
-pub const FOLIAGE_FORMS: usize = 3;
-
-/// The last share of the foliage's reach an instance grows over, from
-/// nothing at the reach to its size: the band the ground wears the wood's
-/// colour over. Nearer than it, a wood is its foliage.
-pub const FOLIAGE_GROWING: f32 = 0.15;
-
-/// One shape of a world's foliage as it is painted, in each of its forms,
-/// nearest first: every leaf a card; each mass a few cards; a card a mass. A
-/// renderer draws each instance in the form its distance calls for, and
-/// crosses from one form to the next over a band, a share of the pixels at
-/// a time, so none ever changes at once.
-#[derive(Clone, Debug, Default)]
-pub struct FoliageShape {
-    pub forms: [FoliageMesh; FOLIAGE_FORMS],
-    /// Whether it is undergrowth, which stops no body: a viewer may thin it
-    /// out ([`Effects::undergrowth`]).
-    pub undergrowth: bool,
-}
-
-impl FoliageShape {
-    /// How far from its root any form of it is painted, blocks.
-    pub fn reach(&self) -> f32 {
-        self.forms
-            .iter()
-            .map(FoliageMesh::reach)
-            .fold(0.0, f32::max)
-    }
-}
-
-impl FoliageMesh {
-    /// How far from its root it is painted, blocks: its wood, and each card
-    /// to its corners turned any way, fluttering ([`FOLIAGE_FLUTTER`]).
-    pub fn reach(&self) -> f32 {
-        let corner = core::f32::consts::SQRT_2 + FOLIAGE_FLUTTER;
-        self.vertices
-            .iter()
-            .map(|vertex| Vec3::from(vertex.position).length() + vertex.card[2] * corner)
-            .fold(0.0, f32::max)
-    }
-}
-
-/// One form of a foliage shape: its wood as tubes and its leaves as cards
-/// about the round masses of its crown, in blocks about its root (as
-/// [`FoliageInstance`] places it). Its wood and one card a mass cast the sun's
-/// shadow.
-#[derive(Clone, Debug, Default)]
-pub struct FoliageMesh {
-    pub vertices: Vec<FoliageVertex>,
-    pub indices: Vec<u32>,
-    /// The run of `indices` drawn in view, and the run that casts.
-    pub drawn: Range<u32>,
-    pub casts: Range<u32>,
-}
-
-/// A corner of a foliage mesh. A card is four corners at its middle, turned
-/// to the eye where it is drawn.
-#[derive(Clone, Copy, Debug, Pod, Zeroable)]
-#[repr(C)]
-pub struct FoliageVertex {
-    /// Where it stands, blocks about the shape's root; a card's middle.
+pub struct PlantRecord {
+    /// Its foot, metres from the patch's origin.
     pub position: [f32; 3],
-    /// Wood's own normal; a card's is its crown's, out from the crown's
-    /// middle, as if the whole crown were one round body.
-    pub normal: [f32; 3],
-    /// rgb: its colour, as painted (sRGB); a leaf's middle tone. a: how open
-    /// it is to the sky.
-    pub color: [u8; 4],
-    /// A card's corner: `xy` in `-1..1`, `z` its half side in blocks, `0`
-    /// for wood. `w` what it is: wood `0`, a leaf card `1`, a card standing
-    /// for a whole mass `2`.
-    pub card: [f32; 4],
-    /// The middle of the mass a card belongs to, blocks about the root: a
-    /// point of a card is lit as that point of the round mass, so light
-    /// falls on the mass and never on its cards. Wood's own position.
-    pub mass: [f32; 3],
+    /// Against its mesh.
+    pub scale: f32,
+    /// The way its mesh's `x` axis points, and how its tone leans.
+    pub forward: [i16; 4],
+    /// Which of the meshes it is drawn with ([`TerrainChange::Plants`]).
+    pub kind: u8,
+    /// How closed the wood about it is.
+    pub dense: u8,
+    /// How the ground rises under it along its `x` and its `z`: 128 for
+    /// level, 64 a metre a metre.
+    pub slope: [u8; 2],
+    /// Its own chance: a viewer who draws a share of the bushes draws those
+    /// under it ([`Effects::undergrowth`]).
+    pub rank: u8,
+    pub pad: [u8; 3],
 }
+
+/// How many kinds of plants there are, and how many of them, the first, are
+/// trees: the rest are bushes.
+pub const PLANTS: usize = 6;
+pub const TREES: usize = 3;
+
+/// The last share of the plants' reach they go over: past it a wood is the
+/// colour its ground wears.
+pub const FOLIAGE_GOING: f32 = 0.3;
 
 /// Metres a whole of a plant's position spans, either way.
 pub const PLANT_SPAN_M: f32 = 16.0;
@@ -331,8 +236,7 @@ pub struct Effects {
     /// Whether the trees are drawn: the plants that stand on a trunk. Off
     /// on this machine, its own body walks through them.
     pub trees: bool,
-    /// Whether the shrubs are drawn: the plants whose wood hides in their
-    /// leaves, the undergrowth, which stops no body.
+    /// Whether the shrubs are drawn: the bushes, which stop no body.
     pub shrubs: bool,
     /// Whether flowers bloom in the grass, where it is drawn.
     pub flowers: bool,
@@ -374,17 +278,11 @@ pub struct Effects {
     /// drawn, metres for each block of its longest side: a giant sculpture
     /// is seen from far, a cube from near.
     pub model_reach_m: f32,
-    /// How far from the eye foliage is drawn whole, every leaf a card,
-    /// metres; past it, each mass a few cards.
-    pub foliage_near_m: f32,
-    /// How far foliage's masses are a few cards each, metres; past it, a
-    /// card a mass.
-    pub foliage_mid_m: f32,
     /// How far foliage is drawn at all, metres; past it a wood is the
     /// colour its ground wears. Never short of the wood that stops a body.
-    pub foliage_reach_m: f32,
-    /// The share of the shrubs ([`FoliageShape::undergrowth`]) and of the
-    /// flowers drawn, 0 to 1, while each is on.
+    pub plants_reach_m: f32,
+    /// The share of the shrubs and of the flowers drawn, 0 to 1, while each
+    /// is on.
     pub undergrowth: f32,
     pub tone_map: ToneMap,
 }
@@ -415,9 +313,7 @@ impl Default for Effects {
             video_play_m: 128.0,
             picture_reach_m: 256.0,
             model_reach_m: 128.0,
-            foliage_near_m: 90.0,
-            foliage_mid_m: 260.0,
-            foliage_reach_m: 600.0,
+            plants_reach_m: 4100.0,
             undergrowth: 1.0,
             tone_map: ToneMap::Aces,
         }
@@ -428,12 +324,11 @@ impl Effects {
     /// The light picture, for a screen that pays several times more for a
     /// frame: a phone, a Pi. Shadows, grass, clouds and bloom off, the world
     /// drawn at half the pixels each way, pictures and models drawn half as
-    /// far, videos playing half as far, the trees a card a mass, and no
-    /// shrubs or flowers, half of them once turned on. It keeps the trees,
-    /// which stop a body, so the picture a weak machine starts on hides no
-    /// wall. A UI offers it beside
-    /// [`Effects::medium`] and [`Effects::default`] as the presets, and
-    /// starts a touch screen on it.
+    /// far, videos playing half as far, the trees near alone, and no shrubs
+    /// or flowers, half of them once turned on. It keeps the trees, which
+    /// stop a body, so the picture a weak machine starts on hides no wall. A
+    /// UI offers it beside [`Effects::medium`] and [`Effects::default`] as
+    /// the presets, and starts a touch screen on it.
     pub fn light() -> Self {
         let high = Self::default();
         Self {
@@ -445,9 +340,7 @@ impl Effects {
             video_play_m: high.video_play_m / 2.0,
             picture_reach_m: high.picture_reach_m / 2.0,
             model_reach_m: high.model_reach_m / 2.0,
-            foliage_near_m: 0.0,
-            foliage_mid_m: 0.0,
-            foliage_reach_m: 250.0,
+            plants_reach_m: 250.0,
             undergrowth: 0.5,
             shrubs: false,
             flowers: false,
@@ -456,18 +349,15 @@ impl Effects {
         }
     }
 
-    /// Between the two: every effect on, foliage drawn whole half as far,
-    /// half the shrubs and flowers, foliage casting no shadow, the costliest of
-    /// what this picture keeps since every plant is drawn again in each
-    /// cascade, and the shadows moving a step of the sun at a time: three
-    /// passes of the casters a frame for five.
+    /// Between the two: every effect on, a wood as far as the bushes stand,
+    /// half the shrubs and flowers, foliage casting no shadow, the costliest
+    /// of what this picture would keep, and the shadows moving a step of the
+    /// sun at a time: three passes of the casters a frame for five.
     pub fn medium() -> Self {
         let high = Self::default();
         Self {
             shadows_fade: false,
-            foliage_near_m: 50.0,
-            foliage_mid_m: 160.0,
-            foliage_reach_m: 400.0,
+            plants_reach_m: 400.0,
             undergrowth: 0.5,
             foliage_shadows: false,
             ..high
@@ -537,15 +427,17 @@ pub const SHADOW_CASTER_CELL_M: f64 = 4.0;
 /// A change to the set of terrain patches a renderer holds.
 #[derive(Clone, Debug)]
 pub enum TerrainChange {
+    /// A patch's ground, in place of any it had: its plants stay as they are.
     Add(PatchId, TerrainMesh),
     Remove(PatchId),
-    /// One shape of a world's foliage, by the index the foliage of the
-    /// patches added after it names it by, in place of any held there: each
-    /// drawn many times, and sent with the first patch that draws it.
-    Paint(u32, FoliageShape),
-    /// Every foliage shape held is let go: none is drawn until painted
-    /// again.
-    Unpaint,
+    /// The meshes plants are drawn with, by [`PlantRecord::kind`]: sent once,
+    /// before the first patch that carries any.
+    Plants(Vec<PlantMesh>),
+    /// The plants rooted in a patch, neighbours beside neighbours, in place
+    /// of any it had; `None` for one that carries none, whose ground wears
+    /// the wood's colour by its canopy at any distance, as it does until its
+    /// first come.
+    Grow(PatchId, Option<Vec<PlantRecord>>),
 }
 
 /// A unit cube (`-0.5..=0.5`) placed in world space. Avatars are made of these
@@ -905,8 +797,14 @@ pub struct Frame {
     pub clock_s: f64,
     /// Patches to draw this frame. All were announced by a [`TerrainChange::Add`].
     pub patches: Vec<PatchDraw>,
+    /// How far off the patches drawn carry every tree that stands, and every
+    /// bush, metres: past it some carry none, so each is let go before.
+    pub plants_m: [f32; 2],
     /// Loaded terrain selected at shadow LOD, including offscreen casters.
     pub shadow_patches: Vec<PatchDraw>,
+    /// Whether the world stands: nothing the view waits for is still to
+    /// come. What only makes it finer is made from then on.
+    pub stands: bool,
     pub interaction: InteractionCapsule,
     pub effects: Effects,
     pub boxes: Vec<BoxPart>,
@@ -1045,44 +943,4 @@ pub struct PictureDraw {
     /// Whether its back is drawn too: a free standing picture is seen from
     /// both sides, a poster on a wall from one.
     pub both_sides: bool,
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    /// An instance is painted within its reach: every point of its mesh,
-    /// its axes sheared as a lean shears them, stands no farther from its
-    /// origin than its shape's reach stretched by them.
-    #[test]
-    fn an_instance_is_painted_within_its_reach() {
-        let mut state = 0x9e37_79b9_7f4a_7c15u64;
-        let mut unit = move || {
-            state ^= state << 13;
-            state ^= state >> 7;
-            state ^= state << 17;
-            (state >> 40) as f32 / (1u64 << 24) as f32 * 2.0 - 1.0
-        };
-        for _ in 0..500 {
-            let up = Vec3::new(unit() * 0.3, unit() * 0.3, 1.0) * 0.5;
-            let instance = FoliageInstance {
-                axes: [
-                    Vec3::new(1.0, 0.0, 0.0) + up * unit(),
-                    Vec3::new(0.0, 1.0, 0.0) + up * unit(),
-                    up,
-                ]
-                .map(|axis| axis.to_array()),
-                origin: [0.0; 3],
-                shape: 0,
-                seed: 0.0,
-            };
-            let axes = instance.axes.map(Vec3::from);
-            let reach = 10.0;
-            for _ in 0..50 {
-                let point = Vec3::new(unit(), unit(), unit()).normalize_or_zero() * reach;
-                let painted = axes[0] * point.x + axes[1] * point.y + axes[2] * point.z;
-                assert!(painted.length() <= instance.reach_m(reach, 1.0) - FOLIAGE_SWAY_M + 1e-4);
-            }
-        }
-    }
 }

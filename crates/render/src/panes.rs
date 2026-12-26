@@ -88,7 +88,7 @@ impl Panes {
             format,
             PipelineSpec {
                 label: "panes into depth",
-                source: include_str!("shaders/pane.wgsl"),
+                source: crate::wgsl!("pane"),
                 layouts: &[view_layout],
                 buffers,
                 surface: Surface::Seal,
@@ -99,7 +99,7 @@ impl Panes {
             format,
             PipelineSpec {
                 label: "panes",
-                source: include_str!("shaders/pane.wgsl"),
+                source: crate::wgsl!("pane"),
                 layouts: &[view_layout, &through_layout, behind_layout],
                 buffers,
                 surface: Surface::Lens,

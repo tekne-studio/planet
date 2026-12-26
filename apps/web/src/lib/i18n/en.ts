@@ -250,8 +250,6 @@ export const en = {
 	'engine.settings.videoPlay': 'Videos play up to',
 	'engine.settings.pictureReach': 'Pictures drawn up to',
 	'engine.settings.modelReach': 'Models drawn up to',
-	'engine.settings.plantsNear': 'Plants leaf by leaf up to',
-	'engine.settings.plantsMid': 'Plants in clumps up to',
 	'engine.settings.plantsReach': 'Plants drawn up to',
 	'engine.settings.undergrowth': 'Flowers and shrubs',
 	'engine.settings.metresABlock': '{n} m a block',

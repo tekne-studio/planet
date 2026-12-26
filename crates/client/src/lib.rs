@@ -197,6 +197,8 @@ pub struct Client {
     /// Kept so a new recipe over the same ground needs no second download.
     field: Option<Field>,
     controller: Controller,
+    /// This machine's timer, milliseconds, where it lent one.
+    timer: Option<fn() -> f64>,
     terrain: Terrain,
     moon_terrain: Terrain,
     /// The cells of the world: its volumes, and what is drawn of them.
@@ -375,6 +377,7 @@ impl Client {
             generator,
             field,
             controller,
+            timer: None,
             terrain: Terrain::new(Body::new(Kind::Planet, sphere)),
             moon_terrain: Terrain::new(Body::new(Kind::Moon, sphere)),
             cells: Cells::default(),
@@ -513,23 +516,11 @@ impl Client {
             video_play_m: sane(effects.video_play_m, 16.0, 1024.0, usual.video_play_m),
             picture_reach_m: sane(effects.picture_reach_m, 32.0, 2048.0, usual.picture_reach_m),
             model_reach_m: sane(effects.model_reach_m, 16.0, 1024.0, usual.model_reach_m),
-            foliage_near_m: sane(
-                effects.foliage_near_m,
-                0.0,
-                terrain::PLANTS_M[1],
-                usual.foliage_near_m,
-            ),
-            foliage_mid_m: sane(
-                effects.foliage_mid_m,
-                0.0,
-                terrain::PLANTS_M[1],
-                usual.foliage_mid_m,
-            ),
-            foliage_reach_m: sane(
-                effects.foliage_reach_m,
+            plants_reach_m: sane(
+                effects.plants_reach_m,
                 terrain::PLANTS_M[0],
                 terrain::PLANTS_M[1],
-                usual.foliage_reach_m,
+                usual.plants_reach_m,
             ),
             undergrowth: sane(effects.undergrowth, 0.0, 1.0, usual.undergrowth),
             ..effects
@@ -537,7 +528,7 @@ impl Client {
         // A patch carries its plants while any it holds is drawn.
         let plants = self.effects.trees || self.effects.shrubs;
         self.terrain
-            .set_reach(plants.then_some(self.effects.foliage_reach_m));
+            .set_reach(plants.then_some(self.effects.plants_reach_m));
         self.animals.draw_herds(self.effects.animals);
         self.events.push(Event::EffectsChanged {
             effects: self.effects,
@@ -1277,6 +1268,13 @@ impl Client {
     /// tests stand on.
     pub fn host(&mut self, plugin: &'static str) -> Host<'_> {
         self.lend().1.host(plugin)
+    }
+
+    /// Lends this machine's timer, milliseconds: what may wait is then given
+    /// a share of each frame's time. Without one it is given a count, the
+    /// same on every machine.
+    pub fn lend_timer(&mut self, now_ms: fn() -> f64) {
+        self.timer = Some(now_ms);
     }
 
     /// Stands in for a world's word where there is no world to say it: this
@@ -2527,7 +2525,8 @@ impl Client {
         self.parts
             .look(&self.generator, self.controller.held_by(), dt);
         self.ease_seen(dt, through.as_ref().map(|seen| seen.portal));
-        let (patches, seen) = self.stream(&camera, through.as_ref(), Some(Budget::frame()));
+        let (patches, seen) =
+            self.stream(&camera, through.as_ref(), Some(Budget::frame(self.timer)));
         // Said on the way in, never while it holds: a front end lifts its
         // veil on it, and hears it again after a leap or a new recipe.
         let settled = self.terrain.settled()
@@ -3217,7 +3216,6 @@ impl Client {
         }
         let (generator, aspect) = (&self.generator, self.aspect);
         let build = &self.cells;
-        let covered = |sector, column, heights| build.covered(sector, column, heights);
         let flora = self.flora.as_ref().filter(|_| self.living);
         let order = match self.controller.on_moon() {
             true => [Kind::Moon, Kind::Planet],
@@ -3226,12 +3224,12 @@ impl Client {
         let (mut on_planet, mut on_moon) = (Vec::new(), Vec::new());
         for kind in order {
             let (terrain, flora, cover, eyes, drawn): (_, _, Cover, _, _) = match kind {
-                Kind::Planet => (&mut self.terrain, flora, &covered, &eyes, &mut on_planet),
+                Kind::Planet => (&mut self.terrain, flora, build, &eyes, &mut on_planet),
                 // No grass grows on the moon for what is built there to cover.
                 Kind::Moon => (
                     &mut self.moon_terrain,
                     None,
-                    &|_, _, _| false,
+                    &terrain::Bare,
                     &from_moon,
                     &mut on_moon,
                 ),
@@ -3410,6 +3408,8 @@ impl Client {
             planet_radius_m: self.generator.sphere().radius_m(),
             clock_s: self.clock_s,
             patches,
+            stands: self.settled,
+            plants_m: self.terrain.carries_m(),
             shadow_patches: self
                 .terrain
                 .shadow_patches()

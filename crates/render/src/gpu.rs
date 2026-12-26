@@ -42,11 +42,25 @@ impl Gpu {
     pub async fn open(adapter: wgpu::Adapter) -> Result<Gpu, String> {
         // The renderer needs nothing beyond what WebGL2 offers, so the floor
         // is the downlevel defaults, raised to what this adapter has.
-        let required_limits =
+        let mut required_limits =
             wgpu::Limits::downlevel_webgl2_defaults().using_resolution(adapter.limits());
+        // Where it runs compute shaders, those too: what the pictures of the
+        // plants are packed by, and only where they are.
+        let downlevel = adapter.get_downlevel_capabilities().flags;
+        if downlevel.contains(wgpu::DownlevelFlags::COMPUTE_SHADERS) {
+            required_limits = wgpu::Limits {
+                max_texture_dimension_1d: required_limits.max_texture_dimension_1d,
+                max_texture_dimension_2d: required_limits.max_texture_dimension_2d,
+                max_texture_dimension_3d: required_limits.max_texture_dimension_3d,
+                ..wgpu::Limits::downlevel_defaults()
+            };
+        }
         // Timestamps where the adapter writes them, for a measure: a frame
-        // writes none unless one runs.
-        let required_features = adapter.features() & wgpu::Features::TIMESTAMP_QUERY;
+        // writes none unless one runs; and the packed textures it reads.
+        let required_features = adapter.features()
+            & (wgpu::Features::TIMESTAMP_QUERY
+                | wgpu::Features::TEXTURE_COMPRESSION_BC
+                | wgpu::Features::TEXTURE_COMPRESSION_ASTC);
         let (device, queue) = adapter
             .request_device(&wgpu::DeviceDescriptor {
                 label: Some("planet"),

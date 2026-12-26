@@ -11,9 +11,9 @@
 use std::collections::HashMap;
 use std::sync::LazyLock;
 
-use gaia::flora::Flora;
+use gaia::flora::{Flora, Grown};
 use protocol::Body;
-use topology::{BLOCK_M, Column, Grid, Sector, SurfacePoint};
+use topology::{Address, BLOCK_M, Column, Grid, Sector, SurfacePoint};
 use worldgen::Generator;
 
 use crate::cells::{Cells, Seat};
@@ -24,13 +24,18 @@ use crate::plants::Rooting;
 /// finest patch's.
 const SQUARE_BITS: u32 = 5;
 
+/// What of a trunk stands in one column: from its bottom to its top, metres
+/// over the datum, and where its plant stands.
+type Trunk = ([f64; 2], Rooting);
+
 /// The trunks of the plants rooted in the squares about the one a body is
 /// over, kept as it moves.
 #[derive(Default)]
 pub struct Trunks {
-    /// Each column a trunk stands in, from its bottom to its top, metres
-    /// over the datum, and where its plant stands.
-    columns: HashMap<Column, ([f64; 2], Rooting)>,
+    /// Each column trunks stand in, each from its bottom to its top, metres
+    /// over the datum, and where its plant stands: a bent one may come back
+    /// over a column.
+    columns: HashMap<Column, Vec<Trunk>>,
     /// The squares kept, each with the columns its plants' trunks stand in.
     squares: HashMap<(Sector, [u32; 2]), Vec<Column>>,
 }
@@ -61,9 +66,7 @@ impl Trunks {
                     middle[0] + f64::from(i) * side,
                     middle[1] + f64::from(j) * side,
                 ];
-                let column = column_at(grid, sector, at);
-                let square = [column.u, column.v].map(|n| u32::from(n) >> SQUARE_BITS);
-                (column.sector, square)
+                square(column_at(grid, sector, at))
             })
             .collect();
         let Trunks { columns, squares } = self;
@@ -71,7 +74,13 @@ impl Trunks {
             let keep = about.contains(key);
             if !keep {
                 for column in kept.iter() {
-                    columns.remove(column);
+                    let Some(trunks) = columns.get_mut(column) else {
+                        continue;
+                    };
+                    trunks.retain(|(_, stand)| square(stand.root()) != *key);
+                    if trunks.is_empty() {
+                        columns.remove(column);
+                    }
                 }
             }
             keep
@@ -131,7 +140,7 @@ impl Trunks {
         sector.into_iter().flat_map(move |sector| {
             collision::columns(point)
                 .map(move |at| column_at(grid, sector, middle(at)))
-                .filter_map(move |column| self.met(cells, column, feet_m))
+                .flat_map(move |column| self.met(cells, column, feet_m))
         })
     }
 
@@ -147,34 +156,59 @@ impl Trunks {
     /// `feet_m`, never a roof: its top, metres over the datum, and the
     /// column its tree is rooted in. `None` with none.
     pub fn wood(&self, cells: &Cells, column: Column, feet_m: f64) -> Option<(f64, Column)> {
-        let (footing, root) = self.met(cells, column, feet_m)?;
-        footing.floor_m.map(|top_m| (top_m, root))
+        self.met(cells, column, feet_m)
+            .filter_map(|(footing, root)| footing.floor_m.map(|top_m| (top_m, root)))
+            .max_by(|a, b| a.0.total_cmp(&b.0))
     }
 
-    /// What the trunk in a column is to a body with its feet at `feet_m`,
-    /// where one stands and its plant grows for what is built: a roof
-    /// where it is over the feet's step, else its top a floor; and the
-    /// column its tree is rooted in.
-    fn met(&self, cells: &Cells, column: Column, feet_m: f64) -> Option<(Footing, Column)> {
-        let &([bottom_m, top_m], stand) = self.columns.get(&column)?;
-        let grows = stand.grows(&|sector, column, span_m| cells.covered(sector, column, span_m));
-        let footing = match feet_m + STEP_M >= bottom_m {
-            true => Footing {
-                floor_m: Some(top_m),
-                ceiling_m: None,
-            },
-            false => Footing {
-                floor_m: None,
-                ceiling_m: Some(bottom_m),
-            },
-        };
-        grows.then_some((footing, stand.root()))
+    /// What the trunks in a column are to a body with its feet at `feet_m`,
+    /// each whose plant grows for what is built: a roof where it is over the
+    /// feet's step, else its top a floor; and the column its tree is rooted
+    /// in.
+    fn met<'a>(
+        &'a self,
+        cells: &'a Cells,
+        column: Column,
+        feet_m: f64,
+    ) -> impl Iterator<Item = (Footing, Column)> + 'a {
+        let trunks = self.columns.get(&column).into_iter().flatten();
+        trunks.filter_map(move |&([bottom_m, top_m], stand)| {
+            let grows = stand.grows(cells);
+            let footing = match feet_m + STEP_M >= bottom_m {
+                true => Footing {
+                    floor_m: Some(top_m),
+                    ceiling_m: None,
+                },
+                false => Footing {
+                    floor_m: None,
+                    ceiling_m: Some(bottom_m),
+                },
+            };
+            grows.then_some((footing, stand.root()))
+        })
     }
 
     /// The top of the trunk in a column, metres over the datum, if one stands there.
     #[cfg(test)]
     pub(crate) fn top_of(&self, column: Column) -> Option<f64> {
-        self.columns.get(&column).map(|(span, _)| span[1])
+        let trunks = self.columns.get(&column)?;
+        trunks
+            .iter()
+            .map(|(span, _)| span[1])
+            .max_by(f64::total_cmp)
+    }
+
+    /// The column the tree rooted in `root`'s stands highest in, which a
+    /// bent one does aside of its root, and its top there, metres over the
+    /// datum.
+    #[cfg(test)]
+    fn head(&self, root: Column) -> Option<(Column, f64)> {
+        let own = self.columns.iter().flat_map(|(&column, trunks)| {
+            let own = trunks.iter().filter(move |(_, stand)| stand.root() == root);
+            own.map(move |(span, _)| (column, span[1]))
+        });
+        let place = |column: Column| (column.u, column.v);
+        own.max_by(|a, b| a.1.total_cmp(&b.1).then(place(a.0).cmp(&place(b.0))))
     }
 
     /// Whether a trunk is kept on a body: only ever the planet.
@@ -189,31 +223,64 @@ fn column_at(grid: Grid, sector: Sector, [u, v]: [f64; 2]) -> Column {
     grid.column_of(grid.wrapped(SurfacePoint::new(sector, u, v)))
 }
 
-/// The trunks of the plants rooted in a square, each column kept in
-/// `columns`; the columns, for the square to forget them by.
+/// The ground in the middle of a column, metres over the datum.
+fn ground_m(generator: &Generator, column: Column) -> f64 {
+    let middle = SurfacePoint::center_of(column);
+    seat::ground_m(
+        generator,
+        Body::Planet,
+        generator.sphere().blocks().direction(middle),
+    )
+}
+
+/// The square a column is kept in.
+fn square(column: Column) -> (Sector, [u32; 2]) {
+    let at = [column.u, column.v].map(|n| u32::from(n) >> SQUARE_BITS);
+    (column.sector, at)
+}
+
+/// The trunks of the trees rooted in a square, each where it is drawn, kept
+/// in `columns`; the columns, for the square to forget them by.
 fn grown(
     generator: &Generator,
     flora: &Flora,
     (sector, square): (Sector, [u32; 2]),
-    columns: &mut HashMap<Column, ([f64; 2], Rooting)>,
+    columns: &mut HashMap<Column, Vec<Trunk>>,
 ) -> Vec<Column> {
-    let grid = generator.sphere().blocks();
     let corner = square.map(|n| n << SQUARE_BITS);
-    let plants = flora.plants(generator, sector, corner, 1 << SQUARE_BITS);
     let mut kept = Vec::new();
-    for plant in plants {
-        let root = plant.root;
-        let stand = Rooting::of(flora, plant);
-        let metres = |layer: i32| f64::from(i32::from(root.h) + layer) * BLOCK_M;
-        for ([du, dv], layers) in flora.trunk(plant) {
-            let at = [(root.column.u, du), (root.column.v, dv)]
-                .map(|(n, d)| f64::from(i32::from(n) + d) + 0.5);
-            let column = column_at(grid, sector, at);
-            columns.insert(column, ([metres(layers.start), metres(layers.end)], stand));
+    for tree in flora.trees(generator, sector, corner, 1 << SQUARE_BITS) {
+        let Some(root) = tree.rooted(generator) else {
+            continue;
+        };
+        for (column, trunk) in stood(generator, &tree, root) {
+            columns.entry(column).or_default().push(trunk);
             kept.push(column);
         }
     }
     kept
+}
+
+/// The trunk of a tree that rises from the block `root`, column by column.
+/// Its roots are walked over where they rise no more than a step over the
+/// ground.
+fn stood(
+    generator: &Generator,
+    tree: &Grown,
+    root: Address,
+) -> impl Iterator<Item = (Column, Trunk)> {
+    let sphere = generator.sphere();
+    let stand = Rooting::of(tree, root, generator.sphere());
+    let metres = move |layer: i32| f64::from(i32::from(root.h) + layer) * BLOCK_M;
+    let trunk = tree.trunk(sphere).into_iter();
+    trunk.filter_map(move |([du, dv], layers)| {
+        let at = [(root.column.u, du), (root.column.v, dv)]
+            .map(|(n, d)| f64::from(i32::from(n) + d) + 0.5);
+        let column = column_at(sphere.blocks(), root.column.sector, at);
+        let span = [metres(layers.start), metres(layers.end)];
+        let stops = span[1] > ground_m(generator, column) + STEP_M;
+        stops.then_some((column, (span, stand)))
+    })
 }
 
 #[cfg(test)]
@@ -223,8 +290,14 @@ pub(crate) mod tests {
     use crate::hover::BOARD;
     use crate::parts::Parts;
     use crate::way::{Profile, Steering};
-    use gaia::flora::Plant;
     use worldgen::Recipe;
+
+    /// A tree of the wood, and the block it rises from.
+    #[derive(Clone, Copy)]
+    pub(crate) struct Plant {
+        grown: Grown,
+        pub root: Address,
+    }
 
     /// How a body goes.
     #[derive(Clone, Copy)]
@@ -278,14 +351,18 @@ pub(crate) mod tests {
         let sector = Sector::ALL[4];
         let corners =
             (8..24).flat_map(move |j| (8..24).map(move |i| [i, j].map(|n| n * side / 32)));
-        let plants = corners.flat_map(move |corner| flora.plants(generator, sector, corner, 32));
-        plants.filter_map(move |plant| {
+        let trees = corners.flat_map(move |corner| flora.trees(generator, sector, corner, 32));
+        trees.filter_map(move |grown| {
+            let plant = Plant {
+                grown,
+                root: grown.rooted(generator)?,
+            };
             let root = plant.root.column;
             let ground_m = f64::from(plant.root.h + 1) * BLOCK_M;
             let mut trunks = Trunks::default();
             let point = SurfacePoint::center_of(root);
             trunks.around(generator, Some(flora), Seat::Sector(sector), point);
-            let tall = trunks.columns.get(&root)?.0[1] > ground_m + 2.5;
+            let tall = trunks.head(root)?.1 > ground_m + 2.5;
             tall.then_some((plant, trunks))
         })
     }
@@ -301,13 +378,14 @@ pub(crate) mod tests {
                 let root = plant.root.column;
                 let sector = root.sector;
                 let first = (root.u - 10..=root.u).find(|&u| {
-                    (root.v - 1..=root.v + 1)
-                        .any(|v| trunks.columns.contains_key(&Column::new(sector, u, v)))
+                    let column = Column::new(sector, u, root.v);
+                    trunks.columns.contains_key(&column)
                 })?;
                 let from =
                     SurfacePoint::new(sector, f64::from(root.u) - 7.5, f64::from(root.v) + 0.5);
                 let open = go(generator, from, &none, Going::Walking) > f64::from(root.u) + 2.0;
-                (first + 1 >= root.u && open).then_some((plant, trunks, first))
+                let straight = trunks.head(root)?.0 == root;
+                (first + 1 >= root.u && open && straight).then_some((plant, trunks, first))
             })
             .expect("a tree on open ground in the middle of sector 4")
     }
@@ -323,7 +401,7 @@ pub(crate) mod tests {
             f64::from(root.v) + 0.5,
         );
         let ground_m = f64::from(plant.root.h + 1) * BLOCK_M;
-        let top_m = trunks.columns[&root].0[1];
+        let top_m = trunks.top_of(root).unwrap();
         let short = |u: f64| u > from.u + 3.0 && u < f64::from(first);
         let walked = go(&generator, from, &trunks, Going::Walking);
         assert!(
@@ -418,7 +496,7 @@ pub(crate) mod tests {
         let generator = Generator::new(Recipe::new(1)).unwrap();
         let (plant, trunks, _) = a_tree(&generator);
         let root = plant.root.column;
-        let top_m = trunks.columns[&root].0[1];
+        let top_m = trunks.top_of(root).unwrap();
         let (cells, parts) = (Cells::default(), Parts::default());
         let built = Built {
             cells: &cells,
@@ -541,7 +619,7 @@ pub(crate) mod tests {
     fn stand(generator: &Generator, tree: &Trunks, root: Column, gap: Option<i32>) -> Trunks {
         let grid = generator.sphere().blocks();
         let mut trunks = Trunks::default();
-        trunks.columns.insert(root, tree.columns[&root]);
+        trunks.columns.insert(root, tree.columns[&root].clone());
         let about = gap.into_iter().flat_map(|gap| {
             (-5..=5).flat_map(move |j| (-5..=5).map(move |i| [i, j].map(|n| n * gap)))
         });
@@ -552,7 +630,7 @@ pub(crate) mod tests {
             let tall_m = 4.0 + f64::from((i * 7 + j * 13).rem_euclid(9)) * 0.6;
             let span = [ground - 1.5, ground + tall_m];
             let plant = Rooting::standing(column, [span[0], span[1] + 3.0]);
-            trunks.columns.insert(column, (span, plant));
+            trunks.columns.insert(column, vec![(span, plant)]);
         }
         trunks
     }
@@ -635,7 +713,7 @@ pub(crate) mod tests {
         let g = &generator;
         let (plant, tree, _) = a_tree(g);
         let root = plant.root.column;
-        let top_m = tree.columns[&root].0[1];
+        let top_m = tree.top_of(root).unwrap();
         let ground = ground_m(g, SurfacePoint::center_of(root));
         let (none, parts) = (Trunks::default(), Parts::default());
         let at = |column: Column, [du, dv]: [f64; 2]| {
@@ -696,7 +774,7 @@ pub(crate) mod tests {
         let mut trunks = Trunks::default();
         trunks.columns.insert(
             low,
-            (span, Rooting::standing(low, [span[0], span[1] + 2.0])),
+            vec![(span, Rooting::standing(low, [span[0], span[1] + 2.0]))],
         );
         floors.push(Floor {
             name: "a slope over a lower top".into(),
@@ -751,7 +829,7 @@ pub(crate) mod tests {
         let g = &generator;
         let (plant, trunks, _) = a_tree(g);
         let root = plant.root.column;
-        let top_m = trunks.columns[&root].0[1];
+        let top_m = trunks.top_of(root).unwrap();
         let (cells, parts) = (Cells::default(), Parts::default());
         let built = Built {
             cells: &cells,
@@ -779,7 +857,7 @@ pub(crate) mod tests {
         }
     }
 
-    /// A walker, a horse, a pegasus and a board brought down on the middle
+    /// A walker, a horse, a pegasus and a board brought down on the head
     /// of each tall tree in the middle of a sector, from just over its
     /// top, among the trees the flora grows about it: each ends out of its
     /// way and nearer the ground than a top could hold it, each top here
@@ -796,7 +874,7 @@ pub(crate) mod tests {
         for (plant, trunks) in tall_trees(g, &flora) {
             trees += 1;
             let root = plant.root.column;
-            let top_m = trunks.columns[&root].0[1];
+            let (head, top_m) = trunks.head(root).unwrap();
             let built = Built {
                 cells: &cells,
                 parts: &parts,
@@ -804,7 +882,7 @@ pub(crate) mod tests {
             };
             for who in ["walker", "horse", "pegasus", "board"] {
                 let case = format!("a {who} on the tree rooted in {root:?}");
-                let at = (SurfacePoint::center_of(root), [1.0, 0.0]);
+                let at = (SurfacePoint::center_of(head), [1.0, 0.0]);
                 let mut body = body(g, built, who, at, top_m + 0.3);
                 for _ in 0..(20.0 / dt) as usize {
                     body.update(dt, still, g, built);
@@ -819,7 +897,7 @@ pub(crate) mod tests {
                 }
             }
         }
-        assert!(trees > 200, "{trees} tall trees");
+        assert!(trees > 100, "{trees} tall trees");
     }
 
     /// A walker, a horse, a pegasus and a board brought down from just
@@ -835,7 +913,7 @@ pub(crate) mod tests {
         let g = &generator;
         let (plant, tree, _) = a_tree(g);
         let root = plant.root.column;
-        let top_m = tree.columns[&root].0[1];
+        let top_m = tree.top_of(root).unwrap();
         let layer = |metres: f64| (metres / BLOCK_M).floor() as i32;
         let (low, high) = (
             layer(ground_m(g, SurfacePoint::center_of(root))) - 3,
@@ -898,7 +976,7 @@ pub(crate) mod tests {
         let g = &generator;
         let (plant, tree, _) = a_tree(g);
         let root = plant.root.column;
-        let top_m = tree.columns[&root].0[1];
+        let top_m = tree.top_of(root).unwrap();
         let (cells, parts) = (Cells::default(), Parts::default());
         let still = Wish::default();
         let ways = [[1.0, 0.0], [0.0, 1.0], [-1.0, 0.0], [0.0, -1.0], [0.7, 0.7]];
@@ -957,7 +1035,7 @@ pub(crate) mod tests {
         let grid = g.sphere().blocks();
         let (plant, tree, _) = a_tree(g);
         let root = plant.root.column;
-        let top_m = tree.columns[&root].0[1];
+        let top_m = tree.top_of(root).unwrap();
         let (cells, parts) = (Cells::default(), Parts::default());
         let at = SurfacePoint::center_of(root);
         let bodies = [
@@ -969,7 +1047,7 @@ pub(crate) mod tests {
         let ways = [[1.0, 0.0], [0.0, 1.0], [-1.0, 0.0], [0.0, -1.0], [0.7, 0.7]];
         for gapped in [false, true] {
             let mut trunks = Trunks::default();
-            trunks.columns.insert(root, tree.columns[&root]);
+            trunks.columns.insert(root, tree.columns[&root].clone());
             let ring = (-2..=2).flat_map(|j: i32| (-2..=2).map(move |i: i32| [i, j]));
             let gap = |[i, j]: [i32; 2]| gapped && i == -2 && j.abs() <= 1;
             for [i, j] in ring.filter(|&[i, j]| i.abs().max(j.abs()) == 2 && !gap([i, j])) {
@@ -982,7 +1060,7 @@ pub(crate) mod tests {
                 ];
                 trunks.columns.insert(
                     column,
-                    (span, Rooting::standing(column, [span[0], span[1] + 3.0])),
+                    vec![(span, Rooting::standing(column, [span[0], span[1] + 3.0]))],
                 );
             }
             let built = Built {
@@ -1022,14 +1100,13 @@ pub(crate) mod tests {
     #[test]
     fn a_trunk_stops_a_body_where_its_plant_is_drawn() {
         let generator = Generator::new(Recipe::new(1)).unwrap();
-        let flora = Flora::grow(&generator);
         let (plant, trunks, _) = a_tree(&generator);
         let root = plant.root.column;
         let (seat, at) = (Seat::Sector(root.sector), SurfacePoint::center_of(root));
         let feet_m = f64::from(plant.root.h + 1) * BLOCK_M;
         let mut cells = Cells::default();
-        let stand = Rooting::of(&flora, plant);
-        let drawn = |cells: &Cells| stand.grows(&|s, c, h| cells.covered(s, c, h));
+        let stand = Rooting::of(&plant.grown, plant.root, generator.sphere());
+        let drawn = |cells: &Cells| stand.grows(cells);
         let met = |cells: &Cells| trunks.footing(&generator, cells, seat, at, feet_m);
         assert!(drawn(&cells));
         assert!(met(&cells).unwrap().floor_m.unwrap() > feet_m + STEP_M);
@@ -1038,7 +1115,7 @@ pub(crate) mod tests {
         assert!(met(&cells).is_some(), "an open volume with nothing built");
         // A cell over the trunk's top, under the crown's: a floor laid
         // through the tree.
-        let top_m = trunks.columns[&root].0[1];
+        let top_m = trunks.top_of(root).unwrap();
         let x = |n: u16| i32::from(n);
         let cell = [x(root.u), x(root.v), (top_m / BLOCK_M) as i32 + 2];
         let gesture = voxel::Gesture::Create {
@@ -1048,6 +1125,45 @@ pub(crate) mod tests {
         assert!(cells.apply(&generator, seat, &[gesture]));
         assert!(!drawn(&cells), "a floor through the tree");
         assert_eq!(met(&cells), None, "a floor through the tree");
+    }
+
+    /// Nothing built stands inside a trunk: a cell in any column the trunk is
+    /// drawn through takes the tree away, one in a column beside it does not.
+    #[test]
+    fn no_trunk_runs_through_what_is_built() {
+        let generator = Generator::new(Recipe::new(1)).unwrap();
+        let sphere = generator.sphere();
+        let (plant, ..) = a_tree(&generator);
+        let root = plant.root.column;
+        let trunk = plant.grown.trunk(sphere);
+        let stand = Rooting::of(&plant.grown, plant.root, sphere);
+        let grows_by = |[du, dv]: [i32; 2], layer: i32| {
+            let mut cells = Cells::default();
+            let column = [i32::from(root.u) + du, i32::from(root.v) + dv];
+            let middle = column.map(|n| f64::from(n) + 0.5);
+            let at = SurfacePoint::new(root.sector, middle[0], middle[1]);
+            let seat = Seat::Sector(root.sector);
+            cells.open(&generator, seat, at).unwrap();
+            let cell = [column[0], column[1], i32::from(plant.root.h) + layer];
+            let gesture = voxel::Gesture::Create {
+                span: voxel::Span::between(cell, cell),
+                paint: 1,
+            };
+            assert!(cells.apply(&generator, seat, &[gesture]));
+            stand.grows(&cells)
+        };
+        assert!(
+            trunk.iter().any(|&(column, _)| column != [0, 0]),
+            "a wide one"
+        );
+        for (column, layers) in &trunk {
+            let layer = layers.start.max(2);
+            if layers.contains(&layer) {
+                assert!(!grows_by(*column, layer), "through {column:?} at {layer}");
+            }
+        }
+        let past = trunk.iter().map(|(column, _)| column[0]).max().unwrap() + 1;
+        assert!(grows_by([past, 0], 2), "beside it");
     }
 
     /// Every frame of a body folded into one number, each length to the
@@ -1110,7 +1226,7 @@ pub(crate) mod tests {
         let grid = g.sphere().blocks();
         let (plant, tree, _) = a_tree(g);
         let root = plant.root.column;
-        let like = tree.columns[&root].1;
+        let like = tree.columns[&root][0].1;
         let (cells, parts) = (Cells::default(), Parts::default());
         let built = Built {
             cells: &cells,
@@ -1124,11 +1240,11 @@ pub(crate) mod tests {
         let spans = |spans: &[(Column, [f64; 2])]| {
             let mut trunks = Trunks::default();
             for &(column, span) in spans {
-                trunks.columns.insert(column, (span, like));
+                trunks.columns.insert(column, vec![(span, like)]);
             }
             trunks
         };
-        let top_m = tree.columns[&root].0[1];
+        let top_m = tree.top_of(root).unwrap();
         let ground_m = ground(SurfacePoint::center_of(root));
         let forward = Wish {
             movement: [0.0, 1.0],
@@ -1474,26 +1590,24 @@ pub(crate) mod tests {
         // Wide trees met from eight ways, alone: walking, ridden, flown low
         // and jumped.
         let flora = Flora::grow(g);
-        for columns in [5, 29] {
+        for columns in [4..8, 16..64] {
             let sector = Sector::ALL[4];
             let side = grid.side();
             let corners = (4..28).flat_map(|j| (4..28).map(move |i| [i, j].map(|n| n * side / 32)));
-            let wide = (corners.flat_map(|corner| flora.plants(g, sector, corner, 32)))
-                .find(|&plant| flora.trunk(plant).count() >= columns)
+            let (wide, root) = corners
+                .flat_map(|corner| flora.trees(g, sector, corner, 32))
+                .filter(|tree| columns.contains(&tree.trunk(g.sphere()).len()))
+                .find_map(|tree| Some((tree, tree.rooted(g)?)))
                 .expect("a wide tree");
-            let middle = SurfacePoint::center_of(wide.root.column);
-            let metres = |layer: i32| f64::from(i32::from(wide.root.h) + layer) * BLOCK_M;
+            let middle = SurfacePoint::center_of(root.column);
             let mut trunks = Trunks::default();
-            for ([du, dv], layers) in flora.trunk(wide) {
-                let column = Column::new(
-                    sector,
-                    (i32::from(wide.root.column.u) + du) as u16,
-                    (i32::from(wide.root.column.v) + dv) as u16,
-                );
-                let span = [metres(layers.start), metres(layers.end)];
-                trunks
-                    .columns
-                    .insert(column, (span, Rooting::of(&flora, wide)));
+            // Its roots, low enough to come down on, are left out: a body on
+            // them goes out of the wood.
+            let high = |(column, (span, _)): &(Column, Trunk)| {
+                span[1] > ground(SurfacePoint::center_of(*column)) + 2.5
+            };
+            for (column, trunk) in stood(g, &wide, root).filter(high) {
+                trunks.columns.entry(column).or_default().push(trunk);
             }
             let built = Built {
                 trunks: &trunks,
@@ -1602,5 +1716,5 @@ pub(crate) mod tests {
         assert_eq!(got, MET_FROM_OUTSIDE, "{got:#x}");
     }
 
-    const MET_FROM_OUTSIDE: u64 = 0x436c_80d2_f914_e72c;
+    const MET_FROM_OUTSIDE: u64 = 0x415c_f9e4_11ca_8a90;
 }

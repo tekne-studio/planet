@@ -82,11 +82,7 @@ pub struct Volumes {
 
 /// The sides of cubes with the vertex stage of a volume in front.
 pub(crate) fn source() -> String {
-    format!(
-        "{}\n{}",
-        include_str!("shaders/cubes.wgsl"),
-        include_str!("shaders/volume.wgsl")
-    )
+    format!("{}\n{}", crate::wgsl!("cubes"), crate::wgsl!("volume"))
 }
 
 impl Volumes {
@@ -124,7 +120,7 @@ impl Volumes {
                 format,
                 PipelineSpec {
                     label: "guide",
-                    source: include_str!("shaders/guide.wgsl"),
+                    source: crate::wgsl!("guide"),
                     layouts: &[view_layout, placement_layout],
                     buffers: &[Some(wgpu::VertexBufferLayout {
                         array_stride: size_of::<GuideVertex>() as u64,

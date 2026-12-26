@@ -17,7 +17,7 @@ use super::field::{BEACH_M, Field, Place};
 use super::kinds;
 use super::shape::MAX_REACH;
 use super::stream::Stream;
-use super::{Flora, Plant, VARIANTS};
+use super::{Flora, VARIANTS};
 use worldgen::noise::smoothstep;
 use worldgen::{Generator, Material};
 
@@ -49,7 +49,6 @@ struct Candidate {
     spot: Column,
     root: Column,
     shape: u16,
-    turn: u8,
     reach: u32,
     /// Which of two that meet is sown first: the higher.
     rank: (u64, Column),
@@ -63,7 +62,6 @@ impl Candidate {
         Seedling {
             root: self.root,
             shape: self.shape,
-            turn: self.turn,
             footing: self.footing,
         }
     }
@@ -76,17 +74,11 @@ fn spanned(generator: &Generator, corner: [u32; 2], side: u32) -> [[u32; 2]; 2] 
     [corner.map(|c| c >> SPOT_BITS), last]
 }
 
-/// Every seedling whose root stands in a square of a sector, `side` blocks
-/// from `corner`, in the order of their spots.
-pub(crate) fn seedlings(
-    generator: &Generator,
-    flora: &Flora,
-    sector: Sector,
-    corner: [u32; 2],
-    side: u32,
-) -> Vec<Seedling> {
-    let mut placing = Placing::new(generator, flora, sector, corner, side);
-    let [first, last] = spanned(generator, corner, side);
+/// Every seedling whose root stands in the square a placing is about, in the
+/// order of their spots.
+pub(crate) fn seedlings(placing: &mut Placing<'_>) -> Vec<Seedling> {
+    let (sector, corner, side) = placing.square;
+    let [first, last] = spanned(placing.generator, corner, side);
     let inside = |c: Column| {
         let (u, v) = (u32::from(c.u), u32::from(c.v));
         (corner[0]..corner[0] + side).contains(&u) && (corner[1]..corner[1] + side).contains(&v)
@@ -110,39 +102,18 @@ pub(crate) fn seedlings(
 /// field alone decide it, so any reader of the ground, in full detail or as
 /// a far patch holds it, roots the same seedlings.
 #[derive(Clone, Copy, PartialEq, Debug)]
-pub struct Seedling {
+pub(crate) struct Seedling {
     /// The column its trunk rises in.
     pub root: Column,
     /// Which of [`Flora::shapes`] it has.
     pub shape: u16,
-    /// Quarter turns about its root, from `u` toward `v`.
-    pub turn: u8,
     /// Against how upright the ground must be, a share of the way from steep
     /// to gentle.
-    footing: f64,
-}
-
-impl Seedling {
-    /// Whether it takes on ground of a material, this high over the sea,
-    /// whose tilt has this cosine: grass or forest, over the beach, upright
-    /// enough.
-    pub fn takes(&self, material: Material, height_m: f64, upright: f64) -> bool {
-        takes(self.footing, material, height_m, upright)
-    }
-
-    /// The plant it grows into on ground this high over the datum: its trunk
-    /// rises from the block the ground runs through.
-    pub fn rooted(&self, height_m: f64) -> Plant {
-        Plant {
-            root: Address::new(self.root, layer(height_m)),
-            shape: self.shape,
-            turn: self.turn,
-        }
-    }
+    pub(crate) footing: f64,
 }
 
 /// The layer of the block the ground runs through, this high over the datum.
-fn layer(height_m: f64) -> i16 {
+pub(crate) fn layer(height_m: f64) -> i16 {
     libm::floor(height_m / BLOCK_M) as i16
 }
 
@@ -152,15 +123,6 @@ pub(crate) fn takes(footing: f64, material: Material, height_m: f64, upright: f6
     matches!(material, Material::Grass | Material::Forest)
         && height_m >= BEACH_M
         && footing < smoothstep(STEEP, GENTLE, upright)
-}
-
-/// The plant a seedling grows into, if the ground under it takes it.
-pub(crate) fn stand(generator: &Generator, seedling: &Seedling) -> Option<Plant> {
-    rooted(generator, seedling.root, seedling.footing).map(|root| Plant {
-        root,
-        shape: seedling.shape,
-        turn: seedling.turn,
-    })
 }
 
 /// The block a plant of a footing rises from in a column, if the ground
@@ -200,6 +162,8 @@ pub(crate) fn rooted(generator: &Generator, root: Column, footing: f64) -> Optio
 /// The plants sown about a square of a sector, asked one by one.
 pub(crate) struct Placing<'a> {
     pub(crate) generator: &'a Generator,
+    /// The square of a sector it is about, `side` blocks from `corner`.
+    pub(crate) square: (Sector, [u32; 2], u32),
     flora: &'a Flora,
     blocks: Grid,
     spots: Grid,
@@ -220,6 +184,7 @@ impl<'a> Placing<'a> {
         let [first, last] = spanned(generator, corner, side);
         Placing {
             generator,
+            square: (sector, corner, side),
             flora,
             blocks,
             spots: (blocks.coarsened(SPOT_BITS)).expect("a body holds a spot a side"),
@@ -323,12 +288,14 @@ impl<'a> Placing<'a> {
         }
         let kind = kinds::pick_kind(place, stream.unit())?;
         let shape = kind * VARIANTS + stream.below(u32::from(VARIANTS)) as u16;
+        // One roll goes unused: the plants of every world were sown on this
+        // order of them.
+        stream.below(4);
         Some(Candidate {
             spot,
             root,
             shape,
-            turn: stream.below(4) as u8,
-            reach: self.flora.shapes[usize::from(shape)].reach(),
+            reach: self.flora.shapes[usize::from(shape)].reach,
             rank,
             footing: stream.unit(),
         })

@@ -4,9 +4,7 @@
 use std::collections::HashMap;
 
 use glam::DVec3;
-use scene::{
-    FoliageInstance, PatchDraw, PatchId, TerrainMesh, TerrainVertex, WaterVertex, patch_indices,
-};
+use scene::{PatchDraw, PatchId, TerrainMesh, TerrainVertex, WaterVertex, patch_indices};
 use wgpu::util::DeviceExt;
 
 use crate::compose::DepthRead;
@@ -17,7 +15,7 @@ pub(crate) fn ground_source() -> String {
     use scene::{SAND_EDGE_M, SAND_TOP_M, SAND_WANDER_M};
     format!(
         "const SAND_TOP_M: f32 = {SAND_TOP_M:?};\nconst SAND_WANDER_M: f32 = {SAND_WANDER_M:?};\nconst SAND_EDGE_M: f32 = {SAND_EDGE_M:?};\n{}",
-        include_str!("shaders/terrain.wgsl")
+        crate::wgsl!("terrain")
     )
 }
 
@@ -29,17 +27,13 @@ struct Patch {
     indices: Option<(wgpu::Buffer, u32)>,
     water: Option<wgpu::Buffer>,
     grass: Option<Grass>,
-    /// The foliage rooted in it, gathered with every other patch's to draw
-    /// (`foliage`).
-    foliage: Vec<FoliageInstance>,
-    /// How far its farthest root stands from its origin, metres.
-    roots_m: f32,
-    /// Whether it is too coarse to carry its foliage.
-    bare: bool,
+    /// Whether its ground is too coarse to cast: what stands on it does.
+    coarse: bool,
     /// How far its ground reaches from its origin, metres.
     radius_m: f32,
-    /// How far its foliage is painted from its origin, metres.
-    plants_m: f32,
+    /// How far its plants are drawn from its origin, metres: none for a
+    /// patch that carries none.
+    plants_m: Option<f32>,
 }
 
 /// Tufts drawn per view at most. A flat meadow asks for about half of it.
@@ -67,11 +61,7 @@ pub struct Terrain {
 
 /// The sea, with the way it reads the depth behind it.
 pub(crate) fn water_source(depth_read: DepthRead) -> String {
-    format!(
-        "{}\n{}",
-        depth_read.wgsl(),
-        include_str!("shaders/water.wgsl")
-    )
+    format!("{}\n{}", depth_read.wgsl(), crate::wgsl!("water"))
 }
 
 impl Terrain {
@@ -131,7 +121,7 @@ impl Terrain {
             format,
             PipelineSpec {
                 label: "grass",
-                source: include_str!("shaders/grass.wgsl"),
+                source: crate::wgsl!("grass"),
                 layouts: &[view_layout, &patch_layout],
                 buffers: &[Some(wgpu::VertexBufferLayout {
                     array_stride: size_of::<scene::GrassInstance>() as u64,
@@ -180,9 +170,15 @@ impl Terrain {
         &self.patch_layout
     }
 
-    /// Uploads a patch, in place of any it had under that id, its foliage
-    /// painted to `plants_m` from its origin.
-    pub fn add(&mut self, device: &wgpu::Device, id: PatchId, mesh: TerrainMesh, plants_m: f32) {
+    /// Uploads a patch, in place of any it had under that id, its plants
+    /// drawn to `plants_m` from its origin.
+    pub fn add(
+        &mut self,
+        device: &wgpu::Device,
+        id: PatchId,
+        mesh: TerrainMesh,
+        plants_m: Option<f32>,
+    ) {
         let vertices = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
             label: Some("patch"),
             contents: bytemuck::cast_slice(&mesh.vertices),
@@ -235,38 +231,32 @@ impl Terrain {
                 indices,
                 water,
                 grass,
-                roots_m: mesh
-                    .foliage
-                    .iter()
-                    .map(|placed| glam::Vec3::from(placed.origin).length())
-                    .fold(0.0, f32::max),
-                foliage: mesh.foliage,
-                bare: mesh.bare,
+                coarse: mesh.coarse,
                 radius_m,
                 plants_m,
             },
         );
     }
 
+    /// Says how far a patch's plants are drawn, once they change.
+    pub fn grow(&mut self, id: PatchId, plants_m: Option<f32>) {
+        if let Some(patch) = self.patches.get_mut(&id) {
+            patch.plants_m = plants_m;
+        }
+    }
+
     pub fn remove(&mut self, id: PatchId) {
         self.patches.remove(&id);
     }
 
-    /// The foliage of the patches [`PatchUniforms::write`] placed, each
-    /// patch by the centre of its space relative to the camera: those with
-    /// a root within `reach_m` of the eye, as no other draws any.
-    pub fn foliage<'a>(
-        &'a self,
-        uniforms: &'a PatchUniforms,
-        drawn: &'a [PatchId],
-        reach_m: f32,
-    ) -> impl Iterator<Item = (glam::Vec3, &'a [FoliageInstance])> {
-        drawn.iter().enumerate().filter_map(move |(slot, id)| {
-            let patch = &self.patches[id];
-            let center = uniforms.centers[slot];
-            let within = center.length() - patch.roots_m < reach_m;
-            (within && !patch.foliage.is_empty()).then_some((center, patch.foliage.as_slice()))
-        })
+    /// The patches [`PatchUniforms::write`] placed, each by the centre of its
+    /// space from the eye.
+    pub fn placed(
+        &self,
+        uniforms: &PatchUniforms,
+        drawn: &[PatchId],
+    ) -> impl Iterator<Item = (PatchId, glam::Vec3)> {
+        drawn.iter().copied().zip(uniforms.centers.iter().copied())
     }
 
     /// Draws the patches [`PatchUniforms::write`] placed, in the same order.
@@ -290,7 +280,9 @@ impl Terrain {
         pass.set_index_buffer(self.indices.slice(..), wgpu::IndexFormat::Uint16);
         for (slot, id) in drawn.iter().enumerate() {
             let patch = &self.patches[id];
-            if !crate::shadow::intersects(matrix, uniforms.centers[slot], patch.radius_m) {
+            if patch.coarse
+                || !crate::shadow::intersects(matrix, uniforms.centers[slot], patch.radius_m)
+            {
                 continue;
             }
             pass.set_bind_group(1, &uniforms.bind_group, &[slot as u32 * uniforms.stride]);
@@ -346,15 +338,17 @@ impl Terrain {
     ) -> bool {
         self.patches.get(&draw.id).is_some_and(|p| {
             let center = relative(draw.body_center + p.origin, camera);
+            let ground_m = if p.coarse { 0.0 } else { p.radius_m };
             let radius_m = if foliage {
-                p.radius_m.max(p.plants_m)
+                ground_m.max(p.plants_m.unwrap_or(0.0))
             } else {
-                p.radius_m
+                ground_m
             };
-            matrices.iter().enumerate().any(|(layer, &m)| {
-                crate::shadow::intersects(m, center, radius_m)
-                    && seen.reaches(crate::shadow::cascade_of(layer), center, radius_m)
-            })
+            radius_m > 0.0
+                && matrices.iter().enumerate().any(|(layer, &m)| {
+                    crate::shadow::intersects(m, center, radius_m)
+                        && seen.reaches(crate::shadow::cascade_of(layer), center, radius_m)
+                })
         })
     }
 
@@ -427,7 +421,7 @@ pub(crate) struct Slot {
     pub body_center: DVec3,
     /// Its origin, from the body's centre.
     pub origin: DVec3,
-    /// A patch too coarse to carry its foliage: the shader reads it in
+    /// A patch that carries no foliage: the shader reads it in
     /// `offset.w`.
     pub bare: bool,
 }
@@ -516,7 +510,7 @@ impl PatchUniforms {
                 Slot {
                     body_center: draw.body_center,
                     origin: patch.origin,
-                    bare: patch.bare,
+                    bare: patch.plants_m.is_none(),
                 }
             })
             .collect();

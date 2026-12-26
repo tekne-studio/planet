@@ -16,7 +16,7 @@
 pub const SCENE_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba16Float;
 
 /// What every stage starts with: its inputs and the screen triangle.
-const STAGE_PRELUDE: &str = include_str!("shaders/stage.wgsl");
+const STAGE_PRELUDE: &str = crate::wgsl!("stage");
 
 /// How a stage leaves its target: most write every pixel, some add light to
 /// what another stage left there.
@@ -72,8 +72,8 @@ impl DepthRead {
     /// The WGSL of `depth_at`, for a module that reads a depth.
     pub(crate) fn wgsl(self) -> &'static str {
         match self {
-            DepthRead::Load => include_str!("shaders/depth_load.wgsl"),
-            DepthRead::Sample => include_str!("shaders/depth_sample.wgsl"),
+            DepthRead::Load => crate::wgsl!("depth_load"),
+            DepthRead::Sample => crate::wgsl!("depth_sample"),
         }
     }
 }
@@ -229,7 +229,7 @@ impl Composer {
             Stage::new(
                 device,
                 "bloom",
-                &source(include_str!("shaders/bloom.wgsl")),
+                &source(crate::wgsl!("bloom")),
                 entry,
                 &layouts,
                 SCENE_FORMAT,
@@ -240,7 +240,7 @@ impl Composer {
             cloud_march: Stage::new(
                 device,
                 "cloud march",
-                &source(include_str!("shaders/clouds.wgsl")),
+                &source(crate::wgsl!("clouds")),
                 "fs_march",
                 &layouts,
                 SCENE_FORMAT,
@@ -249,7 +249,7 @@ impl Composer {
             cloud_lay: Stage::new(
                 device,
                 "cloud lay",
-                &source(include_str!("shaders/clouds.wgsl")),
+                &source(crate::wgsl!("clouds")),
                 "fs_lay",
                 &layouts,
                 SCENE_FORMAT,
@@ -262,7 +262,7 @@ impl Composer {
             warp: Stage::new(
                 device,
                 "warp",
-                &source(include_str!("shaders/warp.wgsl")),
+                &source(crate::wgsl!("warp")),
                 "fs",
                 &layouts,
                 SCENE_FORMAT,
@@ -271,7 +271,7 @@ impl Composer {
             output: Stage::new(
                 device,
                 "output",
-                &source(include_str!("shaders/output.wgsl")),
+                &source(crate::wgsl!("output")),
                 "fs",
                 &layouts,
                 format,

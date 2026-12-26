@@ -186,9 +186,7 @@
 					step: 16,
 					format: (n) => t('engine.settings.metresABlock', { n: n.toFixed(0) })
 				},
-				{ kind: 'range', key: 'foliage_near_m', label: t('engine.settings.plantsNear'), min: 0, max: 600, step: 10, format: metres, off: noPlants },
-				{ kind: 'range', key: 'foliage_mid_m', label: t('engine.settings.plantsMid'), min: 0, max: 600, step: 10, format: metres, off: noPlants },
-				{ kind: 'range', key: 'foliage_reach_m', label: t('engine.settings.plantsReach'), min: 128, max: 600, step: 8, format: metres, off: noPlants },
+				{ kind: 'range', key: 'plants_reach_m', label: t('engine.settings.plantsReach'), min: 100, max: 4100, step: 50, format: metres, off: noPlants },
 				{ kind: 'range', key: 'undergrowth', label: t('engine.settings.undergrowth'), min: 0, max: 1, step: 0.05, format: percent, off: noUndergrowth }
 			]
 		}

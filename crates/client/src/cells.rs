@@ -524,6 +524,26 @@ pub struct Cells {
     link: Option<Link>,
 }
 
+impl crate::terrain::Covers for Cells {
+    fn covered(&self, sector: Sector, column: [f64; 2], heights: [f64; 2]) -> bool {
+        self.covered(sector, column, heights)
+    }
+
+    /// Whether a volume stands on a plot that near, over a seam as well.
+    fn about(&self, sector: Sector, [u, v]: [f64; 2], blocks: i32) -> bool {
+        let on_planet = |site: &&Seated| site.seat.body() == Body::Planet;
+        let Some(site) = self.sites.iter().find(on_planet) else {
+            return false;
+        };
+        let (grid, by) = (site.sphere.blocks(), f64::from(blocks));
+        let corners = [[-by, -by], [by, -by], [-by, by], [by, by]];
+        corners.into_iter().any(|[du, dv]| {
+            let at = grid.wrapped(SurfacePoint::new(sector, u + du, v + dv));
+            self.covers(Seat::Sector(at.sector), at)
+        })
+    }
+}
+
 impl Cells {
     /// The volumes of a seat, when something is built on it.
     fn site(&self, seat: Seat) -> Option<usize> {

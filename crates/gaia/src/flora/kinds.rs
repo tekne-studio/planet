@@ -1,32 +1,22 @@
 //! What may grow, as data. A kind is the places it likes, how it branches
-//! and how big, and what its blocks are made of; a flower is the places it
+//! and how big, and how its leaves gather; a flower is the places it
 //! likes and its petals. A changed kind is a new [`crate::VERSION`].
 
 use super::field::Place;
 use super::lsystem::{Production, Rule};
 use worldgen::noise::smoothstep;
 
-/// What a block of a plant is made of. The world says how each looks.
+/// A flower's petals.
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Debug)]
 #[repr(u8)]
-pub enum Tissue {
-    /// A trunk's or a branch's brown wood.
-    Wood = 0,
-    /// A birch's white bark.
-    Bark = 1,
-    /// Broad leaves, in the sun.
-    Leaf = 2,
-    /// Broad leaves of a deeper green.
-    Shade = 3,
-    /// A conifer's needles.
-    Needle = 4,
-    /// A buttercup's yellow petals.
+pub enum Petals {
+    /// Yellow.
     Buttercup = 5,
-    /// A daisy's white petals.
+    /// White.
     Daisy = 6,
-    /// A bellflower's violet petals.
+    /// Violet.
     Bellflower = 7,
-    /// A campion's pink petals.
+    /// Pink.
     Campion = 8,
 }
 
@@ -58,22 +48,18 @@ pub(crate) struct Kind {
 #[derive(Debug)]
 pub(crate) struct Flower {
     pub habitat: Habitat,
-    pub petals: Tissue,
+    pub petals: Petals,
 }
 
-/// What a kind's blocks are made of.
+/// How a kind's leaves gather about its wood.
 #[derive(Debug)]
 pub(crate) struct Look {
-    pub wood: Tissue,
     /// Where its wood hides in its leaves, as a shrub's does, how deep its
     /// lowest masses of leaves sink into the ground, a share of their
     /// height: it stands on them, sunk in the grass, and meets the ground
     /// along a foot rather than at a point. `None` where its wood shows and
     /// its trunk stands it.
     pub sunk: Option<f64>,
-    /// Its leaves, and the share of them in the second.
-    pub leaves: [Tissue; 2],
-    pub dapple: f64,
     /// How much of a gathering of leaves' edge the wind has taken, a share of
     /// its radius.
     pub ragged: f64,
@@ -105,7 +91,7 @@ pub(crate) fn pick_kind(place: Place, roll: f64) -> Option<u16> {
 
 /// What a bed of flowers at a place blooms in, by a roll in `0..1`; `None`
 /// where no flower would.
-pub(crate) fn pick_bloom(place: Place, roll: f64) -> Option<Tissue> {
+pub(crate) fn pick_bloom(place: Place, roll: f64) -> Option<Petals> {
     let flower = pick(FLOWERS.iter().map(|flower| &flower.habitat), place, roll)?;
     Some(FLOWERS[usize::from(flower)].petals)
 }
@@ -171,10 +157,7 @@ const BROADLEAF: Kind = Kind {
     },
     sizes: [0.9, 1.4, 4.0],
     look: Look {
-        wood: Tissue::Wood,
         sunk: None,
-        leaves: [Tissue::Leaf, Tissue::Shade],
-        dapple: 0.3,
         ragged: 0.35,
         squash: 0.8,
     },
@@ -213,10 +196,7 @@ const CONIFER: Kind = Kind {
     },
     sizes: [0.9, 1.4, 3.0],
     look: Look {
-        wood: Tissue::Wood,
         sunk: None,
-        leaves: [Tissue::Needle, Tissue::Needle],
-        dapple: 0.0,
         ragged: 0.3,
         squash: 0.7,
     },
@@ -255,10 +235,7 @@ const BIRCH: Kind = Kind {
     },
     sizes: [0.9, 1.3, 2.8],
     look: Look {
-        wood: Tissue::Bark,
         sunk: None,
-        leaves: [Tissue::Leaf, Tissue::Shade],
-        dapple: 0.5,
         ragged: 0.4,
         squash: 0.9,
     },
@@ -291,10 +268,7 @@ const SHRUB: Kind = Kind {
     },
     sizes: [0.55, 0.85, 0.85],
     look: Look {
-        wood: Tissue::Wood,
         sunk: Some(1.0 / 3.0),
-        leaves: [Tissue::Shade, Tissue::Leaf],
-        dapple: 0.25,
         ragged: 0.3,
         squash: 0.8,
     },
@@ -307,7 +281,7 @@ const BUTTERCUP: Flower = Flower {
         heights: [-1.0, 0.0, 0.2, 0.32],
         weight: 1.0,
     },
-    petals: Tissue::Buttercup,
+    petals: Petals::Buttercup,
 };
 
 /// White, in the lowest meadows.
@@ -317,7 +291,7 @@ const DAISY: Flower = Flower {
         heights: [-1.0, 0.0, 0.14, 0.24],
         weight: 0.8,
     },
-    petals: Tissue::Daisy,
+    petals: Petals::Daisy,
 };
 
 /// Violet, up toward the treeline and the edge of the wood.
@@ -327,7 +301,7 @@ const BELLFLOWER: Flower = Flower {
         heights: [0.04, 0.14, 0.3, 0.42],
         weight: 0.7,
     },
-    petals: Tissue::Bellflower,
+    petals: Petals::Bellflower,
 };
 
 /// Pink, where the meadow meets the shrubs.
@@ -337,5 +311,5 @@ const CAMPION: Flower = Flower {
         heights: [-1.0, 0.0, 0.18, 0.3],
         weight: 0.5,
     },
-    petals: Tissue::Campion,
+    petals: Petals::Campion,
 };

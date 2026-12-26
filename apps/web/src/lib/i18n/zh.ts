@@ -245,8 +245,6 @@ export const zh: Messages = {
 	'engine.settings.videoPlay': '视频播放距离',
 	'engine.settings.pictureReach': '图片可见距离',
 	'engine.settings.modelReach': '模型可见距离',
-	'engine.settings.plantsNear': '植物逐叶显示距离',
-	'engine.settings.plantsMid': '植物成簇显示距离',
 	'engine.settings.plantsReach': '植物可见距离',
 	'engine.settings.undergrowth': '花与灌木',
 	'engine.settings.metresABlock': '每块 {n} 米',

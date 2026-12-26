@@ -25,9 +25,7 @@ const high: Effects = {
 	video_play_m: 128,
 	picture_reach_m: 256,
 	model_reach_m: 128,
-	foliage_near_m: 90,
-	foliage_mid_m: 260,
-	foliage_reach_m: 600,
+	plants_reach_m: 4100,
 	undergrowth: 1,
 	tone_map: 'aces'
 };
@@ -157,6 +155,12 @@ describe('filled', () => {
 		const kept = filled(older(custom), presets, null);
 		expect(kept?.foliage_shadows).toBe(presets.light.foliage_shadows);
 		expect(kept?.exposure).toBe(2);
+	});
+
+	test('a preset as a version kept it that drew plants nearer, under a name since retired, is the preset of today', () => {
+		const { plants_reach_m, ...rest } = presets.high;
+		void plants_reach_m;
+		expect(filled(JSON.stringify({ ...rest, foliage_reach_m: 600 }), presets, 'high')).toEqual(presets.high);
 	});
 
 	test('what the record holds stands over the preset', () => {

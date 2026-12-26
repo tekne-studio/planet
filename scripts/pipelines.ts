@@ -14,8 +14,12 @@ import { freePort, HOST, ROOT } from './lib';
 
 /** One pipeline alone. The dearest a plain world has takes half of this. */
 const CEILING_MS = 500;
-/** All of them, one after the other. A plain world's 38 take 4.0 to 4.1 s. */
-const WHOLE_CEILING_MS = 5000;
+/**
+ * All of them, one after the other. A plain world's 40 take 5.7 to 5.9 s, a
+ * second of it for the shade under the crowns, which every lit shader reads.
+ * What is made once the world stands is not among them.
+ */
+const WHOLE_CEILING_MS = 6500;
 /** A pipeline over its ceiling is made this many times in all and its best counts: a busy machine only adds. */
 const TRIES = 3;
 /** Where the eye stands: the shore of a plain world, its land, sea and plants in view. */

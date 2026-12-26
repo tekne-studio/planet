@@ -28,6 +28,7 @@ pub fn run(
         None => Client::new(recipe),
     }
     .map_err(|e| e.to_string())?;
+    client.lend_timer(crate::flora::now_ms);
     for plugin in plugins_client::all() {
         client.plug(plugin);
     }

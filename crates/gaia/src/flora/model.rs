@@ -14,8 +14,8 @@ use scene::PLANT_SPAN_M;
 /// Bytes before the columns.
 pub(super) const HEADER: usize = 56;
 
-/// The files, the trees by [`super::Tree::kind`], then the bushes by
-/// [`super::Bush::kind`].
+/// The files, by [`super::Grown::kind`]: the trees, a broad, a slim and a
+/// bent, then the bushes, a round, a low and an arching.
 pub(super) const FILES: [&[u8]; 6] = [
     include_bytes!("models/broad.bin"),
     include_bytes!("models/slim.bin"),
@@ -42,13 +42,11 @@ pub struct Model {
     trunk: Vec<Ring>,
 }
 
-/// Every tree's model, by [`super::Tree::kind`].
-pub(crate) static TREES: LazyLock<[Model; 3]> =
-    LazyLock::new(|| [0, 1, 2].map(|kind| Model::read(FILES[kind])));
+/// How many of the models are trees: the first of them.
+pub(crate) const TREES: usize = 3;
 
-/// Every bush's model, by [`super::Bush::kind`].
-pub(crate) static BUSHES: LazyLock<[Model; 3]> =
-    LazyLock::new(|| [3, 4, 5].map(|kind| Model::read(FILES[kind])));
+/// Every model, as [`FILES`] has them.
+pub(crate) static MODELS: LazyLock<[Model; 6]> = LazyLock::new(|| FILES.map(Model::read));
 
 /// A number of a file's header, by its place among them.
 pub(super) fn float(file: &[u8], k: usize) -> f32 {
@@ -176,7 +174,7 @@ mod tests {
     /// head, thinner as it goes, and never leaves its crown.
     #[test]
     fn a_trunk_rises_from_under_the_ground() {
-        for model in TREES.iter() {
+        for model in &MODELS[..TREES] {
             assert!(model.trunk[0].middle[1] < -1.0, "its foot is in the ground");
             assert!(model.trunk_at(4.0).is_some(), "it stands over a head");
             assert!(model.trunk_at(model.top).is_none(), "it ends in its crown");

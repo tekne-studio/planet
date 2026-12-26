@@ -130,7 +130,7 @@ impl Pictures {
             format,
             PipelineSpec {
                 label: "pictures",
-                source: include_str!("shaders/picture.wgsl"),
+                source: crate::wgsl!("picture"),
                 layouts: &[view_layout, &texture_layout],
                 buffers,
                 surface: Surface::Solid,
@@ -141,7 +141,7 @@ impl Pictures {
             format,
             PipelineSpec {
                 label: "pictures",
-                source: include_str!("shaders/picture.wgsl"),
+                source: crate::wgsl!("picture"),
                 layouts: &[shadow_layout, &texture_layout],
                 buffers,
                 surface: Surface::ShadowCutout,

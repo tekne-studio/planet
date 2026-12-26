@@ -88,7 +88,7 @@ impl Skinned {
             format,
             PipelineSpec {
                 label: "skinned",
-                source: include_str!("shaders/skinned.wgsl"),
+                source: crate::wgsl!("skinned"),
                 layouts: &[view_layout, &instance_layout, &texture_layout],
                 buffers,
                 surface: Surface::Solid,
@@ -99,7 +99,7 @@ impl Skinned {
             format,
             PipelineSpec {
                 label: "skinned",
-                source: include_str!("shaders/skinned.wgsl"),
+                source: crate::wgsl!("skinned"),
                 layouts: &[shadow_layout, &instance_layout, &texture_layout],
                 buffers,
                 surface: Surface::ShadowCutout,

@@ -58,7 +58,7 @@ impl Boxes {
                 format,
                 PipelineSpec {
                     label: "boxes",
-                    source: include_str!("shaders/boxes.wgsl"),
+                    source: crate::wgsl!("boxes"),
                     layouts: &[view_layout],
                     buffers,
                     surface,
@@ -71,7 +71,7 @@ impl Boxes {
             format,
             PipelineSpec {
                 label: "boxes",
-                source: include_str!("shaders/boxes.wgsl"),
+                source: crate::wgsl!("boxes"),
                 layouts: &[shadow_layout],
                 buffers,
                 surface: Surface::Shadow,

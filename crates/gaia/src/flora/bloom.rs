@@ -7,7 +7,7 @@
 use topology::Sector;
 
 use super::field::{Field, Place};
-use super::kinds::{self, Tissue};
+use super::kinds::{self, Petals};
 use super::stream::Stream;
 use worldgen::Generator;
 use worldgen::noise::smoothstep;
@@ -29,7 +29,7 @@ pub struct Bed {
     pub middle: [f64; 2],
     pub radius: f64,
     /// What its flowers' petals are made of.
-    pub petals: Tissue,
+    pub petals: Petals,
 }
 
 impl Bed {

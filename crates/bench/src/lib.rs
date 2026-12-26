@@ -201,6 +201,48 @@ pub fn descent_frame() {
     });
 }
 
+/// A wood that runs to the horizon, seen from over its crowns.
+const WOOD_AT: &str = "0-5N5F9BG@620,130,-10,6";
+
+/// Stands a flier over a wood with everything it draws there, and sets it
+/// off at full speed: every kind of patch arrives with the plants rooted in
+/// it. Returns how many plants were listed to stand it.
+#[wasm_bindgen]
+pub fn wood_start() -> u32 {
+    let mut client = Client::new(Recipe::new(1)).expect("the current generator version");
+    client.rehearse(Level::Admin);
+    client.go_to(WOOD_AT).expect("a place code");
+    client.settled_frame();
+    client.drain_events();
+    let listed = listed(&client.drain_terrain_changes());
+    let mut input = Input::default();
+    input.key(Key::Forward, true);
+    input.key(Key::Sprint, true);
+    DESCENT.with(|descent| *descent.borrow_mut() = Some((client, input)));
+    listed
+}
+
+/// One frame of the flight, and how many plants it listed. The host times
+/// the call.
+#[wasm_bindgen]
+pub fn wood_frame() -> u32 {
+    DESCENT.with(|descent| {
+        let mut descent = descent.borrow_mut();
+        let (client, input) = descent.as_mut().expect("wood_start comes first");
+        client.update(1.0 / 60.0, input);
+        client.drain_events();
+        listed(&client.drain_terrain_changes())
+    })
+}
+
+fn listed(changes: &[scene::TerrainChange]) -> u32 {
+    let plants = changes.iter().map(|change| match change {
+        scene::TerrainChange::Grow(_, Some(plants)) => plants.len() as u32,
+        _ => 0,
+    });
+    plants.sum()
+}
+
 thread_local! {
     static LAY: RefCell<Option<Client>> = const { RefCell::new(None) };
 }

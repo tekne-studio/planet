@@ -6,9 +6,8 @@
 //! view, each form of it there, and in each cascade, is priced by what the
 //! frame saves without it, the frames with and without taken in turn so a
 //! drift of the clock falls on all alike. It says the CPU's time placing
-//! the foliage, and counts what no GPU changes: the instances and triangles
-//! of each pass by form, its draws, and the fragments its leaves
-//! rasterize, keep and cover. A picture of each,
+//! the foliage, and counts what no GPU changes: the plants and triangles of
+//! each pass by form, and its draws. A picture of each,
 //! `<view>-<preset>-<W>x<H>.png`, and every number in `flora.json`; the
 //! tables are printed.
 
@@ -44,14 +43,14 @@ fn presets() -> [(&'static str, Effects); 3] {
     ]
 }
 
-/// Milliseconds since the measure began: the clock it lends the renderer.
-fn now_ms() -> f64 {
+/// Milliseconds since it was first asked: the timer a measure and a window lend.
+pub(crate) fn now_ms() -> f64 {
     static START: OnceLock<Instant> = OnceLock::new();
     START.get_or_init(Instant::now).elapsed().as_secs_f64() * 1000.0
 }
 
 /// The draws of foliage a row leaves out, one at a time, and all at once.
-fn priced() -> [(&'static str, Without); 8] {
+fn priced() -> [(&'static str, Without); 9] {
     let cascade = |at: usize| Without {
         cascades: core::array::from_fn(|k| k == at),
         ..Without::default()
@@ -68,9 +67,10 @@ fn priced() -> [(&'static str, Without); 8] {
                 ..Without::default()
             },
         ),
-        ("near", form(0)),
-        ("mid", form(1)),
-        ("far", form(2)),
+        ("whole", form(0)),
+        ("close", form(1)),
+        ("middle", form(2)),
+        ("far", form(3)),
         ("cascade 0", cascade(0)),
         ("cascade 1", cascade(1)),
         ("cascade 2", cascade(2)),
@@ -99,7 +99,6 @@ struct Row {
     saved: Vec<(&'static str, f64)>,
     /// The CPU's median milliseconds placing the foliage.
     gather_ms: f64,
-    sort_ms: f64,
     write_ms: f64,
     measured: Measured,
 }
@@ -150,7 +149,7 @@ fn measure(
     let mut whole = Vec::new();
     let mut without = vec![Vec::new(); priced.len()];
     let mut passes: Vec<(&'static str, Vec<f64>)> = Vec::new();
-    let (mut gather, mut sort, mut write) = (Vec::new(), Vec::new(), Vec::new());
+    let (mut gather, mut write) = (Vec::new(), Vec::new());
     for round in 0..WARM + TIMED {
         headless.renderer.measure_without(Without::default());
         headless.draw(frame);
@@ -165,7 +164,6 @@ fn measure(
                 }
             }
             gather.push(measured.spent.gather_ms);
-            sort.push(measured.spent.sort_ms);
             write.push(measured.spent.write_ms);
         }
         for ((_, leaving), times) in priced.iter().zip(&mut without) {
@@ -178,7 +176,6 @@ fn measure(
         }
     }
     headless.renderer.measure_without(Without::default());
-    headless.renderer.count_foliage();
     headless.draw(frame);
     let measured = headless.renderer.measured().unwrap_or_default();
     Row {
@@ -196,7 +193,6 @@ fn measure(
             .map(|((label, _), times)| (*label, median(times)))
             .collect(),
         gather_ms: median(gather),
-        sort_ms: median(sort),
         write_ms: median(write),
         measured,
     }
@@ -225,19 +221,20 @@ fn tables(rows: &[Row]) -> String {
         out,
         "\nGPU, ms (median of {TIMED}): the frame, first pass to last, and what it saves \
          without each draw of foliage: in view all of it, then each form\n\n\
-         | view | frame | view foliage | near | mid | far | cascade 0 | cascade 1 | cascade 2 | all foliage | share |\n\
-         |---|---|---|---|---|---|---|---|---|---|---|"
+         | view | frame | view foliage | whole | close | middle | far | cascade 0 | cascade 1 | cascade 2 | all foliage | share |\n\
+         |---|---|---|---|---|---|---|---|---|---|---|---|"
     );
     for row in rows {
         let all = row.saved("all");
         let _ = writeln!(
             out,
-            "| {} | {:.2} | {:.2} | {:.2} | {:.2} | {:.2} | {:.2} | {:.2} | {:.2} | {:.2} | {:.0}% |",
+            "| {} | {:.2} | {:.2} | {:.2} | {:.2} | {:.2} | {:.2} | {:.2} | {:.2} | {:.2} | {:.2} | {:.0}% |",
             row.name(),
             row.frame_ms,
             row.saved("view"),
-            row.saved("near"),
-            row.saved("mid"),
+            row.saved("whole"),
+            row.saved("close"),
+            row.saved("middle"),
             row.saved("far"),
             row.saved("cascade 0"),
             row.saved("cascade 1"),
@@ -249,27 +246,24 @@ fn tables(rows: &[Row]) -> String {
     let _ = writeln!(
         out,
         "\nCPU placing the foliage, ms (median of {TIMED})\n\n\
-         | view | gather | sort | write | all |\n|---|---|---|---|---|"
+         | view | gather | write | all |\n|---|---|---|---|"
     );
     for row in rows.iter().filter(|row| row.size == SIZES[0]) {
         let _ = writeln!(
             out,
-            "| {} {} | {:.3} | {:.3} | {:.3} | {:.3} |",
+            "| {} {} | {:.3} | {:.3} | {:.3} |",
             row.view,
             row.preset,
             row.gather_ms,
-            row.sort_ms,
             row.write_ms,
-            row.gather_ms + row.sort_ms + row.write_ms
+            row.gather_ms + row.write_ms
         );
     }
     let _ = writeln!(
         out,
-        "\nCounts, the same at every size: instances and triangles by form (near, mid, \
-         far), draws; fragments per pixel of the pass, rasterized (in view, by form), kept \
-         past the cut, before the ground and covered, and rasterized per pixel covered\n\n\
-         | view | pass | instances | triangles | draws | rasterized | by form | kept | before | covered | per covered |\n\
-         |---|---|---|---|---|---|---|---|---|---|---|"
+        "\nCounts, the same at every size: plants and triangles by form (whole, close, \
+         middle, far), and draws\n\n\
+         | view | pass | plants | triangles | draws |\n|---|---|---|---|---|"
     );
     for row in rows.iter().filter(|row| row.size == SIZES[0]) {
         let passes = ["view", "cascade 0", "cascade 1", "cascade 2"];
@@ -278,24 +272,9 @@ fn tables(rows: &[Row]) -> String {
             if counted.draws == 0 {
                 continue;
             }
-            let cells = row.measured.fragments.map(|all| all[at]).map(|f| {
-                let share = |count: u64| format!("{:.2}", count as f64 / f.pixels.max(1) as f64);
-                let forms = f
-                    .forms
-                    .map_or("-".to_owned(), |forms| forms.map(share).join(", "));
-                [
-                    share(f.rasterized),
-                    forms,
-                    share(f.kept),
-                    f.before.map_or("-".to_owned(), share),
-                    share(f.covered),
-                    format!("{:.1}", f.rasterized as f64 / f.covered.max(1) as f64),
-                ]
-            });
-            let [rasterized, forms, kept, before, covered, per] = cells.unwrap_or_default();
             let _ = writeln!(
                 out,
-                "| {} {} | {pass} | {:?} | {:?} | {} | {rasterized} | {forms} | {kept} | {before} | {covered} | {per} |",
+                "| {} {} | {pass} | {:?} | {:?} | {} |",
                 row.view, row.preset, counted.forms, counted.triangles, counted.draws,
             );
         }
@@ -317,7 +296,7 @@ fn json(adapter: &render::wgpu::AdapterInfo, rows: &[Row]) -> String {
             format!(
                 "    {{\"view\": {:?}, \"preset\": {:?}, \"size\": {:?}, \"frame_ms\": {:.4}, \
                  \"saved_ms\": {{{}}}, \"passes_ms\": {{{}}}, \
-                 \"cpu_ms\": {{\"gather\": {:.4}, \"sort\": {:.4}, \"write\": {:.4}}}, \"counted\": {}}}",
+                 \"cpu_ms\": {{\"gather\": {:.4}, \"write\": {:.4}}}, \"counted\": {}}}",
                 row.view,
                 row.preset,
                 row.size,
@@ -325,7 +304,6 @@ fn json(adapter: &render::wgpu::AdapterInfo, rows: &[Row]) -> String {
                 entries(&row.saved),
                 entries(&row.passes),
                 row.gather_ms,
-                row.sort_ms,
                 row.write_ms,
                 row.measured.json(),
             )

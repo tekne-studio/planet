@@ -9,6 +9,14 @@
 //!   passes one [`View`], a headset will pass two. The world past a portal
 //!   is a sight of its own, drawn before them into a slot of its own.
 
+/// A shader by its name, bare as the build leaves it (`build.rs`).
+macro_rules! wgsl {
+    ($name:literal) => {
+        include_str!(concat!(env!("OUT_DIR"), "/", $name, ".wgsl"))
+    };
+}
+use wgsl;
+
 mod boxes;
 mod clouds;
 mod compose;
@@ -26,7 +34,7 @@ mod panes;
 mod pictures;
 
 pub use foliage::{Counted as FoliageCounted, Spent as FoliageSpent};
-pub use measure::{Fragments, Measured, Without};
+pub use measure::{Measured, Without};
 mod shadow;
 mod skinned;
 mod terrain;
@@ -56,6 +64,8 @@ struct Sight<'a> {
     camera: Camera,
     size: [u32; 2],
     patches: &'a [PatchDraw],
+    /// How far off its patches carry their trees and their bushes, metres.
+    plants_m: [f32; 2],
     whole: bool,
     /// The picture laid whole over this view (`Frame::overlay`): not drawn
     /// in the world too, or its glow would ring what is laid.
@@ -100,9 +110,13 @@ struct ViewUniform {
     /// `x`: how far off its line the lens sees at the pane's rim, radians.
     lens: [f32; 4],
     /// `x`: how far foliage is drawn, metres. `y`: the share of the
-    /// flowers drawn, none with them off. `z`: how deep the band it grows
-    /// over at the edge of it is, metres.
+    /// flowers drawn, none with them off. `z`: how deep the band it goes
+    /// over at the edge of it is, metres. `w`: in the sun's passes, 1 where
+    /// the nearest plants cast by themselves.
     foliage: [f32; 4],
+    /// The level the crowns are seen from over along; `w` of the first: how
+    /// much they shade.
+    canopy: [[f32; 4]; 2],
 }
 
 /// GPU state owned by one view slot.
@@ -182,7 +196,7 @@ impl Renderer {
                 },
                 wgpu::BindGroupLayoutEntry {
                     binding: 1,
-                    visibility: wgpu::ShaderStages::FRAGMENT,
+                    visibility: wgpu::ShaderStages::VERTEX_FRAGMENT,
                     ty: wgpu::BindingType::Texture {
                         sample_type: wgpu::TextureSampleType::Depth,
                         view_dimension: wgpu::TextureViewDimension::D2Array,
@@ -192,13 +206,13 @@ impl Renderer {
                 },
                 wgpu::BindGroupLayoutEntry {
                     binding: 2,
-                    visibility: wgpu::ShaderStages::FRAGMENT,
+                    visibility: wgpu::ShaderStages::VERTEX_FRAGMENT,
                     ty: wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Comparison),
                     count: None,
                 },
                 wgpu::BindGroupLayoutEntry {
                     binding: 3,
-                    visibility: wgpu::ShaderStages::FRAGMENT,
+                    visibility: wgpu::ShaderStages::VERTEX_FRAGMENT,
                     ty: wgpu::BindingType::Texture {
                         sample_type: wgpu::TextureSampleType::Float { filterable: true },
                         view_dimension: wgpu::TextureViewDimension::D3,
@@ -208,8 +222,18 @@ impl Renderer {
                 },
                 wgpu::BindGroupLayoutEntry {
                     binding: 4,
-                    visibility: wgpu::ShaderStages::FRAGMENT,
+                    visibility: wgpu::ShaderStages::VERTEX_FRAGMENT,
                     ty: wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering),
+                    count: None,
+                },
+                wgpu::BindGroupLayoutEntry {
+                    binding: 5,
+                    visibility: wgpu::ShaderStages::FRAGMENT,
+                    ty: wgpu::BindingType::Texture {
+                        sample_type: wgpu::TextureSampleType::Float { filterable: true },
+                        view_dimension: wgpu::TextureViewDimension::D2Array,
+                        multisampled: false,
+                    },
                     count: None,
                 },
             ],
@@ -302,35 +326,32 @@ impl Renderer {
         }
     }
 
-    /// Counts the foliage's fragments in the next frame drawn, in view and
-    /// in each cascade: a measure's, started if none is.
-    pub fn count_foliage(&mut self) {
-        let measure = self
-            .measure
-            .get_or_insert_with(|| measure::Measure::new(&self.device, &self.queue, None));
-        measure.count_next = true;
-    }
-
     /// What the measure has read so far; none without one.
     pub fn measured(&self) -> Option<Measured> {
         let measure = self.measure.as_ref()?;
         Some(measure.measured.lock().expect("unpoisoned").clone())
     }
 
-    /// Uploads and drops patch meshes and takes a world's foliage shapes, in
+    /// Uploads and drops patch meshes and takes the meshes of the plants, in
     /// the order the client produced them.
     pub fn apply(&mut self, changes: Vec<TerrainChange>) {
         for change in changes {
             match change {
                 TerrainChange::Add(id, mesh) => {
-                    let plants_m = self.foliage.reach_m(&mesh.foliage);
+                    let plants_m = self.foliage.drawn_m(id);
                     self.terrain.add(&self.device, id, mesh, plants_m);
                 }
-                TerrainChange::Remove(id) => self.terrain.remove(id),
-                TerrainChange::Paint(index, shape) => {
-                    self.foliage.paint(&self.device, index, &shape);
+                TerrainChange::Remove(id) => {
+                    self.terrain.remove(id);
+                    self.foliage.grow(&self.device, &self.queue, id, None);
                 }
-                TerrainChange::Unpaint => self.foliage.unpaint(),
+                TerrainChange::Grow(id, plants) => {
+                    self.foliage.grow(&self.device, &self.queue, id, plants);
+                    self.terrain.grow(id, self.foliage.drawn_m(id));
+                }
+                TerrainChange::Plants(meshes) => {
+                    self.foliage.plants(&self.device, &self.queue, &meshes);
+                }
             }
         }
     }
@@ -371,9 +392,6 @@ impl Renderer {
         }
     }
 
-    /// Draws the frame once per view and submits. The world past a portal
-    /// is drawn first, by the wide lens carried through it, at a fraction of the
-    /// first view's height: every view's panes sample it.
     /// What the first view drew of the foliage, the last frame.
     pub fn foliage_counted(&self) -> FoliageCounted {
         self.views
@@ -381,6 +399,30 @@ impl Renderer {
             .map_or_else(Default::default, |view| view.foliage.counted[0])
     }
 
+    /// Makes all that a wood is drawn with, and opens it out: for a frame
+    /// that is looked at alone, where the frames before it would have.
+    pub fn finish(&mut self, frame: &Frame) {
+        loop {
+            let mut encoder = self.device.create_command_encoder(&Default::default());
+            let made = self.foliage.prepare(
+                &self.device,
+                &self.queue,
+                &mut encoder,
+                &frame.effects,
+                frame.clock_s,
+                true,
+            );
+            self.queue.submit([encoder.finish()]);
+            if made {
+                break;
+            }
+        }
+        self.foliage.open();
+    }
+
+    /// Draws the frame once per view and submits. The world past a portal
+    /// is drawn first, by the wide lens carried through it, at a fraction of the
+    /// first view's height: every view's panes sample it.
     pub fn render(&mut self, frame: &Frame, views: &[View<'_>]) {
         while self.views.len() < views.len() {
             let resources = self.view_resources();
@@ -391,6 +433,14 @@ impl Renderer {
             .create_command_encoder(&wgpu::CommandEncoderDescriptor {
                 label: Some("frame"),
             });
+        self.foliage.prepare(
+            &self.device,
+            &self.queue,
+            &mut encoder,
+            &frame.effects,
+            frame.clock_s,
+            frame.stands,
+        );
         // Once a frame, not once a view: both eyes see one sky.
         let weather = self
             .weather
@@ -415,13 +465,6 @@ impl Renderer {
             if let Some(timer) = &mut measure.timer {
                 timer.begin(frames, measure.without);
             }
-            if let Some(view) = views.first().filter(|_| measure.count_next) {
-                measure.count_next = false;
-                let counter = measure.counter.get_or_insert_with(|| {
-                    measure::Counter::new(&self.device, &self.view_layout, &self.shadow_layout)
-                });
-                counter.arm(&self.device, drawn(view.size, resolution));
-            }
         }
         let through = frame
             .through
@@ -433,6 +476,8 @@ impl Renderer {
                     camera: through.camera,
                     size: drawn(view.size, resolution * through.size),
                     patches: &through.patches,
+                    // As coarse as it is small.
+                    plants_m: frame.plants_m.map(|m| m * through.size),
                     whole: false,
                     hidden: None,
                 };
@@ -454,6 +499,7 @@ impl Renderer {
                 camera: view.camera,
                 size: drawn(view.size, resolution),
                 patches: &frame.patches,
+                plants_m: frame.plants_m,
                 whole: true,
                 hidden: laid
                     .filter(|(overlay, _)| overlay.opacity >= 1.0)
@@ -515,9 +561,6 @@ impl Renderer {
             if let Some(timer) = &mut measure.timer {
                 timer.read(&measure.measured);
             }
-            if let Some(counter) = &mut measure.counter {
-                counter.read(&self.device, &self.queue, &measure.measured);
-            }
         }
         self.measure = measure;
     }
@@ -526,7 +569,7 @@ impl Renderer {
     /// the stages that finish a picture: the sun's shadows, the opaque
     /// world and the sky, then the sea and the clouds, then what goes over
     /// them. Returns where the picture so far is. A `measure` times its
-    /// passes and counts what it asks.
+    /// passes.
     #[expect(
         clippy::too_many_arguments,
         reason = "one sight drawn, and what measures it"
@@ -541,22 +584,16 @@ impl Renderer {
         through: Option<&wgpu::BindGroup>,
         mut measure: Option<&mut measure::Measure>,
     ) -> compose::Cursor {
-        // A count draws the foliage in passes of its own; a measure may
-        // leave some of it out.
-        let apart = measure.as_ref().is_some_and(|measure| measure.apart());
+        // A measure may leave some of the foliage out.
         let without = measure
             .as_ref()
             .map_or_else(Default::default, |measure| measure.without);
         let [width, height] = sight.size.map(|n| n.max(1));
         let camera = &sight.camera;
         let shadows = sight.whole && frame.effects.shadows;
-        let uniform = self.view_uniform(
-            frame,
-            weather,
-            camera,
-            width as f32 / height as f32,
-            shadows,
-        );
+        // The shadows of what grows follow the trees.
+        let foliage_casts = shadows && frame.effects.trees && frame.effects.foliage_shadows;
+        let uniform = self.view_uniform(frame, weather, sight, shadows, foliage_casts);
         self.queue
             .write_buffer(&resources.uniform, 0, bytemuck::bytes_of(&uniform));
         let drawn = resources.patches.write(
@@ -606,11 +643,6 @@ impl Renderer {
         });
 
         let layers = shadow::drawn(frame);
-        // Plants switched off are skipped here too, so they go the frame
-        // they are switched off, before the streamer has built its patches
-        // bare. Their shadows follow the trees.
-        let foliage_drawn = frame.effects.trees || frame.effects.shrubs;
-        let foliage_casts = frame.effects.trees && frame.effects.foliage_shadows;
         let casting = shadows.then(|| {
             let matrices = shadow::matrices(frame, camera);
             let drawn = &matrices[..layers];
@@ -641,34 +673,45 @@ impl Renderer {
             &self.queue,
             &mut resources.foliage,
             &frame.effects,
-            self.terrain
-                .foliage(&resources.patches, &drawn, frame.effects.foliage_reach_m)
-                .filter(|_| foliage_drawn),
+            &foliage::Sight {
+                height: height as f32,
+                fov_y: camera.fov_y,
+                near: camera.near,
+                plants_m: sight.plants_m,
+                clock_s: frame.clock_s,
+                clip: Mat4::from_cols_array_2d(&uniform.clip_from_relative),
+            },
+            self.terrain.placed(&resources.patches, &drawn),
             casting
                 .as_ref()
                 .filter(|_| foliage_casts)
                 .map(|(matrices, casters, seen)| {
-                    let reach_m = frame.effects.foliage_reach_m;
-                    (
-                        self.terrain.foliage(&resources.casters, casters, reach_m),
-                        &matrices[..layers],
-                        seen,
-                    )
+                    let casters = self.terrain.placed(&resources.casters, casters);
+                    (casters, &matrices[..layers], seen)
                 }),
             measure.as_ref().and_then(|measure| measure.clock),
         );
 
         if let Some((matrices, casters, _)) = &casting {
             let (boxes, skinned, models) = placed.as_ref().expect("whole");
+            if foliage_casts {
+                // Any group of the uniform alone does: only the level the
+                // crowns lie along is read.
+                let group = &resources.shadows.groups[0];
+                let measure = measure.as_deref_mut();
+                self.foliage
+                    .draw_crowns(encoder, group, &resources.foliage, &foliage, measure);
+            }
             for (layer, matrix) in matrices[..layers].iter().enumerate() {
                 let mut light = uniform;
                 light.clip_from_relative = matrix.to_cols_array_2d();
+                let cascade = shadow::cascade_of(layer);
+                light.foliage[3] = f32::from(u8::from(cascade == 0));
                 self.queue.write_buffer(
                     &resources.shadows.uniforms[layer],
                     0,
                     bytemuck::bytes_of(&light),
                 );
-                let cascade = shadow::cascade_of(layer);
                 let map = &resources.shadows.layers[layer];
                 let group = &resources.shadows.groups[layer];
                 // A cascade faded between two steps of the sun is two
@@ -676,12 +719,11 @@ impl Renderer {
                 let writes = measure
                     .as_deref_mut()
                     .and_then(|measure| measure.writes(measure::CASCADE[cascade]));
-                let mut pass = depth_pass(encoder, map, wgpu::LoadOp::Clear(0.0), writes);
+                let mut pass = depth_pass(encoder, map, writes);
                 pass.set_bind_group(0, group, &[]);
                 self.terrain
                     .draw_shadow(&mut pass, &resources.casters, casters, *matrix);
-                let drawn = !without.cascades[cascade];
-                if drawn && !apart {
+                if !without.cascades[cascade] {
                     self.foliage
                         .draw_shadow(&mut pass, &resources.foliage, &foliage, layer);
                 }
@@ -699,25 +741,6 @@ impl Renderer {
                     *matrix,
                     &self.pictures,
                 );
-                drop(pass);
-                if drawn && apart {
-                    let mut pass = depth_pass(encoder, map, wgpu::LoadOp::Load, None);
-                    pass.set_bind_group(0, group, &[]);
-                    self.foliage
-                        .draw_shadow(&mut pass, &resources.foliage, &foliage, layer);
-                }
-                // A cascade's fragments are counted in its first picture, as
-                // what it draws is.
-                let first = layer < shadow::CASCADES;
-                if let Some(counter) = counting(measure.as_deref()).filter(|_| first) {
-                    counter.cascade(encoder, cascade, map, &|pass, pipeline| {
-                        pass.set_bind_group(0, group, &[]);
-                        let instances = &resources.foliage;
-                        let gathering = Some(layer);
-                        self.foliage
-                            .draw_by(pass, pipeline, instances, &foliage, gathering, None);
-                    });
-                }
             }
         }
 
@@ -730,40 +753,17 @@ impl Renderer {
         }
         let targets = resources.targets.as_ref().expect("just ensured");
         let group = &resources.bind_group;
-        // What the counts draw in view: the foliage of this frame, or one
-        // form of it.
-        let counted = |pass: &mut wgpu::RenderPass<'_>,
-                       pipeline: &wgpu::RenderPipeline,
-                       form: Option<usize>| {
-            pass.set_bind_group(0, group, &[]);
-            self.foliage
-                .draw_by(pass, pipeline, &resources.foliage, &foliage, None, form);
-        };
-
-        let writes = measure
-            .as_deref_mut()
-            .and_then(|measure| measure.writes(measure::VIEW));
-        let mut pass = world_pass(encoder, targets, true, writes);
+        let writes = measure.and_then(|measure| measure.writes(measure::VIEW));
+        let mut pass = world_pass(encoder, targets, writes);
         pass.set_bind_group(0, group, &[]);
-        self.terrain.draw(&mut pass, &resources.patches, &drawn);
         self.volumes.draw(&mut pass, &resources.volumes, &volumes);
-        if apart {
-            drop(pass);
-            if let Some(counter) = counting(measure.as_deref()) {
-                counter.view_before(encoder, &targets.depth, &counted);
-            }
-            if !without.view {
-                let mut leaves = world_pass(encoder, targets, false, None);
-                leaves.set_bind_group(0, group, &[]);
-                self.foliage
-                    .draw_without(&mut leaves, &resources.foliage, &foliage, without.forms);
-            }
-            pass = world_pass(encoder, targets, false, None);
-            pass.set_bind_group(0, group, &[]);
-        } else if !without.view {
+        if !without.view {
             self.foliage
-                .draw_without(&mut pass, &resources.foliage, &foliage, without.forms);
+                .draw(&mut pass, &resources.foliage, &foliage, without.forms);
         }
+        // Under a wood's crowns the ground is hidden: drawn after them, it is
+        // shaded only where it is seen.
+        self.terrain.draw(&mut pass, &resources.patches, &drawn);
         if let Some((boxes, skinned, models)) = &placed {
             if frame.effects.grass {
                 self.terrain
@@ -783,9 +783,6 @@ impl Renderer {
         pass.set_pipeline(&self.sky);
         pass.draw(0..3, 0..1);
         drop(pass);
-        if let Some(counter) = counting(measure.as_deref()) {
-            counter.view_after(encoder, &targets.depth, &counted);
-        }
 
         // Then the sea and the clouds, the nearer last: a camera under the
         // sea sees the clouds through its surface, any other sees them over it.
@@ -917,10 +914,13 @@ impl Renderer {
         &self,
         frame: &Frame,
         weather: &clouds::WeatherNow,
-        camera: &Camera,
-        aspect: f32,
+        sight: &Sight<'_>,
         shadows: bool,
+        crowns: bool,
     ) -> ViewUniform {
+        let camera = &sight.camera;
+        let [width, height] = sight.size.map(|n| n.max(1) as f32);
+        let aspect = width / height;
         let projection = Mat4::perspective_infinite_reverse_rh(camera.fov_y, aspect, camera.near);
         let view_from_relative = Mat4::from_quat(camera.rotation.inverse().as_quat());
         let clip_from_relative = projection * view_from_relative;
@@ -985,13 +985,33 @@ impl Renderer {
                 0.0,
             ],
             foliage: {
-                let reach = frame.effects.foliage_reach_m.max(0.0);
+                let seen = foliage::Sight {
+                    height,
+                    fov_y: camera.fov_y,
+                    near: camera.near,
+                    plants_m: sight.plants_m,
+                    clock_s: frame.clock_s,
+                    clip: clip_from_relative,
+                };
+                let [goes, gone] = self.foliage.reach_m(&frame.effects, &seen)[0];
+                let gone = gone.max(1.0);
                 let flowers = if frame.effects.flowers {
                     frame.effects.undergrowth
                 } else {
                     0.0
                 };
-                [reach, flowers, reach * foliage::GROWING, 0.0]
+                [gone, flowers, (gone - goes).max(0.1), 0.0]
+            },
+            canopy: {
+                let up = camera.position.normalize();
+                let u = up.cross(DVec3::new(0.37, 0.81, 0.45)).normalize();
+                // `up` is `v` cross `u`, so both are the level's.
+                let v = u.cross(up);
+                let shade = if crowns { self.foliage.opened() } else { 0.0 };
+                [
+                    u.as_vec3().extend(shade).to_array(),
+                    v.as_vec3().extend(0.0).to_array(),
+                ]
             },
             bloom: {
                 // The threshold is of exposed light, as in a lens.
@@ -1046,6 +1066,10 @@ impl Renderer {
                     binding: 4,
                     resource: wgpu::BindingResource::Sampler(&self.clouds.sampler),
                 },
+                wgpu::BindGroupEntry {
+                    binding: 5,
+                    resource: wgpu::BindingResource::TextureView(self.foliage.canopy()),
+                },
             ],
         });
         ViewResources {
@@ -1066,19 +1090,10 @@ impl Renderer {
     }
 }
 
-/// The counter of a measure, when this frame counts.
-fn counting(measure: Option<&measure::Measure>) -> Option<&measure::Counter> {
-    measure?
-        .counter
-        .as_ref()
-        .filter(|counter| counter.counting())
-}
-
 /// A pass of the sun's into one cascade's map.
 fn depth_pass<'e>(
     encoder: &'e mut wgpu::CommandEncoder,
     layer: &wgpu::TextureView,
-    load: wgpu::LoadOp<f32>,
     timestamp_writes: Option<wgpu::RenderPassTimestampWrites<'_>>,
 ) -> wgpu::RenderPass<'e> {
     encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
@@ -1087,7 +1102,7 @@ fn depth_pass<'e>(
         depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment {
             view: layer,
             depth_ops: Some(wgpu::Operations {
-                load,
+                load: wgpu::LoadOp::Clear(0.0),
                 store: wgpu::StoreOp::Store,
             }),
             stencil_ops: None,
@@ -1103,7 +1118,6 @@ fn depth_pass<'e>(
 fn world_pass<'e>(
     encoder: &'e mut wgpu::CommandEncoder,
     targets: &compose::Targets,
-    first: bool,
     timestamp_writes: Option<wgpu::RenderPassTimestampWrites<'_>>,
 ) -> wgpu::RenderPass<'e> {
     encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
@@ -1112,11 +1126,7 @@ fn world_pass<'e>(
             view: &targets.color[0],
             resolve_target: None,
             ops: wgpu::Operations {
-                load: if first {
-                    wgpu::LoadOp::Clear(wgpu::Color::BLACK)
-                } else {
-                    wgpu::LoadOp::Load
-                },
+                load: wgpu::LoadOp::Clear(wgpu::Color::BLACK),
                 store: wgpu::StoreOp::Store,
             },
             depth_slice: None,
@@ -1125,11 +1135,7 @@ fn world_pass<'e>(
             view: &targets.depth,
             depth_ops: Some(wgpu::Operations {
                 // Reversed depth: far is 0. Kept: the stages read it.
-                load: if first {
-                    wgpu::LoadOp::Clear(0.0)
-                } else {
-                    wgpu::LoadOp::Load
-                },
+                load: wgpu::LoadOp::Clear(0.0),
                 store: wgpu::StoreOp::Store,
             }),
             stencil_ops: None,
@@ -1156,13 +1162,14 @@ fn shader(device: &wgpu::Device, label: &str, source: &str) -> wgpu::ShaderModul
 /// `source` with the shared prelude in front: every module but the mips'.
 fn with_prelude(source: &str) -> String {
     format!(
-        "{}{}{}{}{}\n{}\n{source}",
+        "{}{}{}{}{}{}\n{}\n{source}",
         shadow::prelude(),
+        foliage::prelude(),
         clouds::prelude(),
         compose::prelude(),
         volumes::prelude(),
-        include_str!("shaders/common.wgsl"),
-        include_str!("shaders/cloud_field.wgsl")
+        crate::wgsl!("common"),
+        crate::wgsl!("cloud_field")
     )
 }
 
@@ -1309,7 +1316,7 @@ fn sky_pipeline(
         format,
         PipelineSpec {
             label: "sky",
-            source: include_str!("shaders/sky.wgsl"),
+            source: crate::wgsl!("sky"),
             layouts: &[view_layout],
             buffers: &[],
             surface: Surface::Backdrop,

@@ -7,11 +7,12 @@
 //! - [`kinds`]: what may grow, as data;
 //! - [`bloom`]: where flowers bloom, in beds;
 //! - [`lsystem`]: how a kind branches;
-//! - [`shape`]: its blocks, carved from its branches;
+//! - [`shape`]: the room it takes, carved from its branches;
 //! - [`spot`]: where each plant stands;
 //! - [`grove`]: how a wood is grouped, and where bushes gather;
+//! - [`tree`]: which tree a seedling grows into, how big and which way turned;
 //! - [`bush`]: where each bush stands;
-//! - [`tree`]: which tree a plant is, how big and which way turned;
+//! - [`grown`]: a tree or a bush, and the trunk a body meets;
 //! - [`model`]: the models trees are drawn from, and their trunks;
 //!   [`mesh`]: the meshes they are drawn with.
 //!
@@ -23,6 +24,7 @@ mod bloom;
 mod bush;
 mod field;
 mod grove;
+mod grown;
 mod kinds;
 mod lsystem;
 mod mesh;
@@ -32,21 +34,17 @@ mod spot;
 mod stream;
 mod tree;
 
-use core::ops::Range;
+use topology::Sector;
 
-use topology::{Address, Sector};
-
+use spot::Placing;
 use stream::Stream;
 use worldgen::{Direction, Generator, Sample};
 
 pub use bloom::{Bed, Beds};
-pub use bush::Bush;
-pub use kinds::Tissue;
-pub use lsystem::Segment;
+pub use grown::{Grown, SUNK_M, TRUNK_REACH};
+pub use kinds::Petals;
 pub use mesh::meshes;
-pub use shape::{Puff, Shape, TALLEST};
-pub use spot::Seedling;
-pub use tree::{SUNK_M, Tree};
+pub use shape::{Shape, TALLEST};
 
 /// Shapes grown of each kind.
 pub const VARIANTS: u16 = 16;
@@ -54,30 +52,6 @@ const VARIANT: u64 = 0x5_3000;
 const ELDER: u64 = 0x5_3100;
 /// The share of the ground crowns cover where every spot holds a plant.
 const CROWNS: f64 = 0.6;
-
-/// A plant nature grows.
-#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
-pub struct Plant {
-    /// The block its trunk rises from: the one the ground runs through.
-    pub root: Address,
-    /// Which of [`Flora::shapes`] it has.
-    pub shape: u16,
-    /// Quarter turns about its root, from `u` toward `v`.
-    pub turn: u8,
-}
-
-impl Plant {
-    /// Where a block of its shape stands, as an offset from its root block in
-    /// address space: turned about the root block's middle.
-    pub fn turned(self, [x, y, z]: [i32; 3]) -> [i32; 3] {
-        match self.turn % 4 {
-            0 => [x, y, z],
-            1 => [-y, x, z],
-            2 => [-x, -y, z],
-            _ => [y, -x, z],
-        }
-    }
-}
 
 /// How much of the ground the crowns cover over a square of it
 /// ([`Flora::canopy`]), at the points a reader samples it. The field turns
@@ -198,61 +172,47 @@ impl Flora {
         &self.shapes
     }
 
-    /// The blocks of a plant where they stand: offsets from its root block
-    /// in address space, turned, with what each is made of.
-    pub fn blocks(&self, plant: Plant) -> impl Iterator<Item = ([i32; 3], Tissue)> + '_ {
-        self.shapes[usize::from(plant.shape)]
-            .blocks()
-            .map(move |(p, tissue)| (plant.turned(p), tissue))
-    }
-
-    /// The trunk of a plant where it stands: each column of it as an offset
-    /// from its root block in address space, turned, with the layers its
-    /// wood fills, from the root block's.
-    pub fn trunk(&self, plant: Plant) -> impl Iterator<Item = ([i32; 2], Range<i32>)> + '_ {
-        let trunk = self.shapes[usize::from(plant.shape)].trunk().iter();
-        trunk.map(move |([x, y], layers)| {
-            let [u, v, _] = plant.turned([*x, *y, 0]);
-            ([u, v], layers.clone())
-        })
-    }
-
-    /// The tree a plant is, whatever its ground: `None` for one whose wood
-    /// hides in its leaves, a shrub.
-    pub fn tree(&self, generator: &Generator, plant: Plant) -> Option<Tree> {
-        let shape = &self.shapes[usize::from(plant.shape)];
-        (shape.wood_shows()).then(|| Tree::of(generator, shape, plant))
-    }
-
-    /// Every plant whose root stands in a square of a sector, `side` blocks
-    /// from `corner`, in the order of their spots. The same square asks the
-    /// same plants of every machine, and two squares agree where they
-    /// overlap.
-    pub fn plants(
+    /// Every tree sown in a square of a sector, `side` blocks from `corner`,
+    /// before the ground under it has a say, in the order of their spots:
+    /// the seedlings that have a trunk, but those a clearing takes. Two
+    /// squares agree where they overlap.
+    pub fn trees(
         &self,
         generator: &Generator,
         sector: Sector,
         corner: [u32; 2],
         side: u32,
-    ) -> Vec<Plant> {
-        let seedlings = self.seedlings(generator, sector, corner, side);
-        seedlings
-            .into_iter()
-            .filter_map(|seedling| spot::stand(generator, &seedling))
+    ) -> Vec<Grown> {
+        self.trees_of(&mut Placing::new(generator, self, sector, corner, side))
+    }
+
+    /// Every tree of a square, then every bush, as [`Flora::trees`] and
+    /// [`Flora::bushes`] have them: asked together, the trees a bush keeps
+    /// off are sown once.
+    pub fn wood(
+        &self,
+        generator: &Generator,
+        sector: Sector,
+        corner: [u32; 2],
+        side: u32,
+    ) -> Vec<Grown> {
+        let mut placing = Placing::new(generator, self, sector, corner, side);
+        let mut wood = self.trees_of(&mut placing);
+        wood.extend(bush::sown(&mut placing));
+        wood
+    }
+
+    fn trees_of(&self, placing: &mut Placing<'_>) -> Vec<Grown> {
+        spot::seedlings(placing)
+            .iter()
+            .filter_map(|seedling| {
+                let shape = &self.shapes[usize::from(seedling.shape)];
+                shape
+                    .tree
+                    .then(|| tree::grown(placing.generator, shape, seedling))
+                    .flatten()
+            })
             .collect()
-    }
-
-    /// Every seedling whose root stands in a square of a sector, as
-    /// [`Flora::plants`] asks of them before the ground: for a reader that
-    /// holds the ground itself.
-    pub fn seedlings(
-        &self,
-        generator: &Generator,
-        sector: Sector,
-        corner: [u32; 2],
-        side: u32,
-    ) -> Vec<Seedling> {
-        spot::seedlings(generator, self, sector, corner, side)
     }
 
     /// Every bush sown in a square of a sector, `side` blocks from `corner`,
@@ -265,8 +225,8 @@ impl Flora {
         sector: Sector,
         corner: [u32; 2],
         side: u32,
-    ) -> Vec<Bush> {
-        bush::sown(generator, self, sector, corner, side)
+    ) -> Vec<Grown> {
+        bush::sown(&mut Placing::new(generator, self, sector, corner, side))
     }
 
     /// How much of the ground the crowns cover over a square of it,
@@ -295,8 +255,10 @@ impl Flora {
 mod tests {
     use super::field::Field;
     use super::shape::MAX_REACH;
-    use super::spot::density;
+    use super::spot::{Seedling, density};
     use super::*;
+    use std::collections::{BTreeMap, BTreeSet};
+    use topology::{Column, Dir};
     use worldgen::{Params, Recipe};
 
     /// The canopy over a square is the field itself at the points its
@@ -383,38 +345,114 @@ mod tests {
         }
     }
 
-    /// Every shape rises from its root block, in wood, and no block of it
-    /// stands past its reach, nor its reach past what placement keeps apart.
-    /// One whose wood hides stands on its leaves: no mass of them sinks
-    /// deeper than its kind's share of its height, and one sinks that deep.
+    /// No shape reaches past what placement keeps apart, nor over the
+    /// tallest, and one whose wood hides sinks into the ground its kind's
+    /// share of its height: the room it takes is a tree's or a shrub's.
     #[test]
-    fn every_shape_stands_on_its_root_within_its_reach() {
+    fn every_shape_stands_within_its_reach() {
         for seed in [0, 1, 0xdead_beef, u64::MAX] {
             let generator = Generator::new(Recipe::new(seed)).unwrap();
-            for (index, shape) in Flora::grow(&generator).shapes().iter().enumerate() {
+            for (index, shape) in Flora::grow(&generator).shapes.iter().enumerate() {
                 let kind = &kinds::KINDS[index / usize::from(VARIANTS)];
-                assert!(shape.reach() <= MAX_REACH);
-                assert!(shape.low()[2] + shape.size()[2] as i32 <= TALLEST as i32);
-                if let Some(sunk) = kind.look.sunk {
-                    let deepest = shape
-                        .crown()
-                        .iter()
-                        .map(|puff| (puff.radii[1] - puff.middle[2]) / puff.radii[1])
-                        .fold(f64::NEG_INFINITY, f64::max);
-                    assert!(
-                        (deepest - sunk).abs() < 1e-9,
-                        "its masses sink {deepest} deep"
-                    );
-                }
-                assert!(matches!(
-                    shape.at([0, 0, 0]),
-                    Some(Tissue::Wood | Tissue::Bark)
-                ));
-                let reach = shape.reach() as i32;
-                for ([x, y, _], _) in shape.blocks() {
-                    assert!(x * x + y * y <= reach * reach);
+                assert!(shape.reach <= MAX_REACH);
+                assert!((1..=TALLEST as i32).contains(&shape.top), "{shape:?}");
+                assert!((1..=2 * MAX_REACH + 1).contains(&shape.wide), "{shape:?}");
+                assert_eq!(shape.tree, kind.look.sunk.is_none());
+            }
+        }
+    }
+
+    fn sown(
+        flora: &Flora,
+        generator: &Generator,
+        at: (Sector, [u32; 2]),
+        side: u32,
+    ) -> Vec<Seedling> {
+        spot::seedlings(&mut Placing::new(generator, flora, at.0, at.1, side))
+    }
+
+    /// Along every edge of the first sector, the plants on its two sides keep
+    /// as far apart as plants anywhere do.
+    #[test]
+    fn plants_keep_apart_across_a_seam() {
+        let generator = Generator::new(Recipe::new(1)).unwrap();
+        let flora = Flora::grow(&generator);
+        let blocks = generator.sphere().blocks();
+        let side = blocks.side();
+        let home = Sector::ALL[0];
+        let reach = |s: &Seedling| u64::from(flora.shapes[usize::from(s.shape)].reach);
+        let mut pairs = 0;
+        for k in (64..side - 64).step_by(side as usize / 24) {
+            let (far, along) = ((side - 1) as u16, k as u16);
+            for (corner, [u, v], dir) in [
+                ([side - 32, k], [far, along], Dir::UPos),
+                ([0, k], [0, along], Dir::UNeg),
+                ([k, side - 32], [along, far], Dir::VPos),
+                ([k, 0], [along, 0], Dir::VNeg),
+            ] {
+                let here = sown(&flora, &generator, (home, corner), 32);
+                let over = blocks.step(Column::new(home, u, v), dir).column;
+                let low = |x: u16| u32::from(x).saturating_sub(32).min(side - 64);
+                let beyond = (over.sector, [low(over.u), low(over.v)]);
+                let there = sown(&flora, &generator, beyond, 64);
+                for (a, b) in here.iter().flat_map(|a| there.iter().map(move |b| (a, b))) {
+                    let apart = blocks.distance_squared(a.root, b.root).unwrap();
+                    let reach = reach(a) + reach(b);
+                    assert!(apart > reach * reach, "{a:?} and {b:?} meet over the seam");
+                    pairs += 1;
                 }
             }
         }
+        assert!(pairs > 100, "only {pairs} pairs faced over a seam");
+    }
+
+    /// How many of the seedlings of a wood stand as trees, a hectare of it at a
+    /// time, by where it is; and none stands where no seedling was sown.
+    fn hectares(seed: u64) -> BTreeMap<(usize, u32), f64> {
+        let generator = Generator::new(Recipe::new(seed)).unwrap();
+        let flora = Flora::grow(&generator);
+        let side = generator.sphere().blocks().side();
+        let mut shares = BTreeMap::new();
+        for sector in Sector::ALL {
+            for step in 0..576 {
+                let corner = [step % 24, step / 24].map(|n| (n + 4) * side / 32);
+                let trees = flora.trees(&generator, sector, corner, 200);
+                let roots: BTreeSet<Column> = (sown(&flora, &generator, (sector, corner), 200)
+                    .iter())
+                .filter(|seedling| flora.shapes[usize::from(seedling.shape)].tree)
+                .map(|seedling| seedling.root)
+                .collect();
+                assert!(trees.iter().all(|tree| roots.contains(&tree.root)));
+                if roots.len() > 30 {
+                    let share = trees.len() as f64 / roots.len() as f64;
+                    shares.insert((sector.index(), step), share);
+                }
+            }
+        }
+        shares
+    }
+
+    const THICK: f64 = 0.8;
+    const OPEN: f64 = 0.4;
+
+    /// A tree stands only where a seedling was sown, so what a world has built
+    /// keeps the ground it was built on, and a wood opens into clearings: most
+    /// of its seedlings stand in one hectare and hardly any in another.
+    #[test]
+    fn a_tree_stands_where_a_seedling_was_sown() {
+        let shares = hectares(1);
+        assert!(shares.values().any(|&share| share > THICK), "no wood");
+        assert!(shares.values().any(|&share| share < OPEN), "no clearing");
+    }
+
+    /// The seed says where a wood opens: what is a clearing of one world is
+    /// thick wood in another.
+    #[test]
+    fn two_seeds_open_their_clearings_in_different_places() {
+        let [one, other] = [1, 2].map(hectares);
+        let parts = |a: &BTreeMap<_, f64>, b: &BTreeMap<_, f64>| {
+            (a.iter()).any(|(at, &share)| share < OPEN && b.get(at).is_some_and(|&b| b > THICK))
+        };
+        assert!(parts(&one, &other) && parts(&other, &one));
     }
 }

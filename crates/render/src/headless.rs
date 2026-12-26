@@ -70,6 +70,7 @@ impl Headless {
     /// Renders the frame and waits for the GPU to finish it, and for what a
     /// measure reads back of it.
     pub fn draw(&mut self, frame: &Frame) {
+        self.renderer.finish(frame);
         let target = self
             .texture
             .create_view(&wgpu::TextureViewDescriptor::default());
@@ -103,6 +104,7 @@ impl Headless {
     /// The same, with something painted over the picture before it is read: a
     /// native UI is looked at the way the world is.
     pub fn render_under(&mut self, frame: &Frame, over: impl FnOnce(Over<'_>)) -> Vec<u8> {
+        self.renderer.finish(frame);
         let [width, height] = self.size;
         let target = self
             .texture

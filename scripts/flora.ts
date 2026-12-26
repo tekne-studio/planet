@@ -26,7 +26,7 @@ interface Row {
 	frame_ms: number;
 	saved_ms: Record<string, number>;
 	saved_in_pass_ms: Record<string, number>;
-	cpu_ms: { gather: number; sort: number; write: number };
+	cpu_ms: { gather: number; write: number };
 	counted: { timed: boolean; counted: { forms: number[] }[] };
 }
 
@@ -67,9 +67,10 @@ async function inPage(asked: Asked) {
 	// A draw left out: of the view, its forms near to far, and the cascades.
 	const priced: [string, boolean, number[], number[]][] = [
 		['view', true, [], []],
-		['near', false, [], [0]],
-		['mid', false, [], [1]],
-		['far', false, [], [2]],
+		['whole', false, [], [0]],
+		['close', false, [], [1]],
+		['middle', false, [], [2]],
+		['far', false, [], [3]],
 		['cascade 0', false, [0], []],
 		['cascade 1', false, [1], []],
 		['cascade 2', false, [2], []],
@@ -104,7 +105,7 @@ async function inPage(asked: Asked) {
 					label === 'all'
 						? passes.reduce((sum, pass) => sum + (reading[pass] ?? 0), 0)
 						: (reading[passOf(label)] ?? 0);
-				const spent = { gather: [] as number[], sort: [] as number[], write: [] as number[] };
+				const spent = { gather: [] as number[], write: [] as number[] };
 				for (let round = 0; round < asked.rounds; round++) {
 					const blocks: number[][] = [];
 					const readings: Record<string, number>[][] = [];
@@ -124,7 +125,6 @@ async function inPage(asked: Asked) {
 							if (at < 0 && measured.drawn > drawn) {
 								drawn = measured.drawn;
 								spent.gather.push(measured.spent_ms.gather);
-								spent.sort.push(measured.spent_ms.sort);
 								spent.write.push(measured.spent_ms.write);
 							}
 							if (measured.read > seen && measured.passes_ms.frame !== undefined) {
@@ -145,7 +145,6 @@ async function inPage(asked: Asked) {
 					});
 				}
 				engine.measure_without(false, new Uint8Array(), new Uint8Array());
-				engine.count_foliage();
 				await frames(30);
 				const frameMs = median(whole);
 				rows.push({
@@ -157,7 +156,7 @@ async function inPage(asked: Asked) {
 					saved_in_pass_ms: Object.fromEntries(
 						priced.map(([label], at) => [label, median(inPass[at])])
 					),
-					cpu_ms: { gather: mean(spent.gather), sort: mean(spent.sort), write: mean(spent.write) },
+					cpu_ms: { gather: mean(spent.gather), write: mean(spent.write) },
 					counted: read()
 				});
 			}
@@ -219,8 +218,8 @@ function tables(adapter: string, rows: Row[]): string {
 		'',
 		'GPU, ms (median): the frame, first pass to last, and what it saves without each draw of foliage',
 		'',
-		'| view | frame | view foliage | near | mid | far | cascade 0 | cascade 1 | cascade 2 | all foliage | share |',
-		'|---|---|---|---|---|---|---|---|---|---|---|'
+		'| view | frame | view foliage | whole | close | middle | far | cascade 0 | cascade 1 | cascade 2 | all foliage | share |',
+		'|---|---|---|---|---|---|---|---|---|---|---|---|'
 	];
 	if (!rows.some((row) => row.counted.timed))
 		lines.push('(this browser writes no timestamps: no GPU times)');
@@ -229,7 +228,7 @@ function tables(adapter: string, rows: Row[]): string {
 			const saved = pick(row);
 			const share = (100 * (saved.all ?? 0)) / Math.max(row.frame_ms, 1e-9);
 			lines.push(
-				`| ${name(row)} | ${ms(row.frame_ms)} | ${ms(saved.view)} | ${ms(saved.near)} | ${ms(saved.mid)} | ${ms(saved.far)} | ${ms(saved['cascade 0'])} | ${ms(saved['cascade 1'])} | ${ms(saved['cascade 2'])} | ${ms(saved.all)} | ${share.toFixed(0)}% |`
+				`| ${name(row)} | ${ms(row.frame_ms)} | ${ms(saved.view)} | ${ms(saved.whole)} | ${ms(saved.close)} | ${ms(saved.middle)} | ${ms(saved.far)} | ${ms(saved['cascade 0'])} | ${ms(saved['cascade 1'])} | ${ms(saved['cascade 2'])} | ${ms(saved.all)} | ${share.toFixed(0)}% |`
 			);
 		}
 	};
@@ -238,22 +237,22 @@ function tables(adapter: string, rows: Row[]): string {
 		'',
 		'The same, each draw priced by its own pass alone: the view, for a form too, a cascade, or those four for all foliage',
 		'',
-		'| view | frame | view foliage | near | mid | far | cascade 0 | cascade 1 | cascade 2 | all foliage | share |',
-		'|---|---|---|---|---|---|---|---|---|---|---|'
+		'| view | frame | view foliage | whole | close | middle | far | cascade 0 | cascade 1 | cascade 2 | all foliage | share |',
+		'|---|---|---|---|---|---|---|---|---|---|---|---|'
 	);
 	priced((row) => row.saved_in_pass_ms);
 	lines.push(
 		'',
-		'WASM placing the foliage, ms (mean), and the instances in view by form, to match the desktop',
+		'WASM placing the foliage, ms (mean), and the plants in view by form, to match the desktop',
 		'',
-		'| view | gather | sort | write | all | instances |',
-		'|---|---|---|---|---|---|'
+		'| view | gather | write | all | plants |',
+		'|---|---|---|---|---|'
 	);
 	for (const row of rows.filter((row) => row.size.join() === rows[0].size.join())) {
-		const { gather, sort, write } = row.cpu_ms;
+		const { gather, write } = row.cpu_ms;
 		const forms = row.counted.counted[0]?.forms ?? [];
 		lines.push(
-			`| ${row.view} ${row.preset} | ${gather.toFixed(3)} | ${sort.toFixed(3)} | ${write.toFixed(3)} | ${(gather + sort + write).toFixed(3)} | ${forms.join(', ')} |`
+			`| ${row.view} ${row.preset} | ${gather.toFixed(3)} | ${write.toFixed(3)} | ${(gather + write).toFixed(3)} | ${forms.join(', ')} |`
 		);
 	}
 	return lines.join('\n');

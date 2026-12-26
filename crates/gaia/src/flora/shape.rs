@@ -1,10 +1,7 @@
-//! A plant's blocks, carved from the wood and leaves its rule grew, and its
-//! crown, gathered from those leaves into the few round masses it is
-//! painted as.
+//! The room a plant takes: the box about the wood and leaves its rule grew,
+//! carved block by block, and how far that reaches, which keeps plants apart.
 
-use core::ops::Range;
-
-use super::kinds::{Look, Tissue};
+use super::kinds::Look;
 use super::lsystem::{Growth, Segment};
 use super::stream::Stream;
 
@@ -18,7 +15,7 @@ pub const TALLEST: u32 = 80;
 /// Layers of trunk under the ground, so a tree on a slope never stands on
 /// air on its low side.
 pub(crate) const ROOTS: i32 = 2;
-/// The fewest and the most puffs a crown is painted as, and how many of the
+/// The fewest and the most puffs a crown is gathered into, and how many of the
 /// leaves' gatherings make one, as many as a crown has.
 const PUFFS: [usize; 2] = [3, 8];
 const GATHERINGS_A_PUFF: usize = 4;
@@ -28,34 +25,28 @@ const ROUNDS: usize = 4;
 /// is a few masses with hollows between them, never one ball.
 const HUG: f64 = 0.9;
 
-/// A round mass of leaves, in blocks: a crown is painted as a few of them,
-/// each the leaves of the boughs about it.
+/// A round mass of leaves, in blocks: a crown is a few of them, each the
+/// leaves of the boughs about it.
 #[derive(Clone, Copy, PartialEq, Debug)]
-pub struct Puff {
+pub(crate) struct Puff {
     pub middle: [f64; 3],
     /// How far it reaches from its middle, across and up.
     pub radii: [f64; 2],
 }
 
-/// A plant's blocks, and the branches they were carved from, in blocks: the
-/// root block spans `0..1` on each axis, `z` is up, and the ground runs
-/// through layer `0`. Its blocks say how far it reaches, which keeps plants
-/// apart, and its trunk, which alone stops a body; a client paints it from
-/// its branches and its crown.
-#[derive(Clone, PartialEq, Debug)]
+/// The room a plant takes, in blocks about its root's.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub struct Shape {
-    /// The lowest block of the grid.
-    low: [i32; 3],
-    size: [u32; 3],
-    /// `x` fastest, then `y`, then `z`.
-    blocks: Vec<Option<Tissue>>,
-    segments: Vec<Segment>,
-    crown: Vec<Puff>,
-    trunk: Vec<([i32; 2], Range<i32>)>,
-    reach: u32,
-    wood: Tissue,
-    wood_shows: bool,
-    leaves: Tissue,
+    /// How high its box ends over its root block's foot.
+    pub top: i32,
+    /// How wide its box is, the wider way.
+    pub wide: u32,
+    /// How far its farthest block stands from the root block, across,
+    /// rounded up.
+    pub reach: u32,
+    /// Whether it is a tree, whose wood shows, or a shrub, whose wood is
+    /// hidden in its leaves.
+    pub tree: bool,
 }
 
 impl Shape {
@@ -67,7 +58,7 @@ impl Shape {
         // A block's draws are its own, whichever leaves reach it: it takes
         // if the nearest of them reaches it past its ragged edge. So each
         // block keeps its nearest reach, and is drawn for once.
-        let mut nearest = vec![f64::INFINITY; grid.blocks.len()];
+        let mut nearest = vec![f64::INFINITY; grid.filled.len()];
         for &(centre, radius) in &growth.leaves {
             let radii = [radius, radius, radius * look.squash];
             for p in grid.span(centre, radii) {
@@ -89,8 +80,7 @@ impl Shape {
             let p = grid.point(i);
             let mut block = Stream::new(&[key, p[0] as u64, p[1] as u64, p[2] as u64]);
             if reach <= 1.0 - look.ragged * block.unit() {
-                let tissue = look.leaves[usize::from(block.unit() < look.dapple)];
-                grid.set(p, tissue);
+                grid.fill(p);
             }
         }
         for segment in &growth.segments {
@@ -101,7 +91,7 @@ impl Shape {
             for k in 0..=steps {
                 let t = f64::from(k) / f64::from(steps);
                 let at = [0, 1, 2].map(|i| segment.from[i] + (segment.to[i] - segment.from[i]) * t);
-                grid.set(at.map(|x| libm::floor(x) as i32), look.wood);
+                grid.fill(at.map(|x| libm::floor(x) as i32));
             }
             let radius = segment.radius;
             let low = [0, 1, 2].map(|i| segment.from[i].min(segment.to[i]) - radius);
@@ -109,86 +99,11 @@ impl Shape {
             for p in grid.between(low, high) {
                 let middle = p.map(|x| f64::from(x) + 0.5);
                 if off_segment2(middle, segment) <= radius * radius {
-                    grid.set(p, look.wood);
+                    grid.fill(p);
                 }
             }
         }
-        let mut shape = grid.into_shape(growth.segments.clone(), look.wood);
-        shape.crown = crown(&growth.leaves, look.squash);
-        shape.leaves = look.leaves[0];
-        shape.wood_shows = look.sunk.is_none();
-        // Wood hidden in leaves is undergrowth, walked through as leaves
-        // are: what a viewer may thin out never stops a body.
-        if !shape.wood_shows {
-            shape.trunk.clear();
-        }
-        shape
-    }
-
-    /// The lowest block of the shape's box.
-    pub fn low(&self) -> [i32; 3] {
-        self.low
-    }
-
-    /// Blocks across, along and up its box.
-    pub fn size(&self) -> [u32; 3] {
-        self.size
-    }
-
-    /// What the block at a point is made of, or `None` for air.
-    pub fn at(&self, p: [i32; 3]) -> Option<Tissue> {
-        let local = [0, 1, 2].map(|i| p[i] - self.low[i]);
-        let inside = (0..3).all(|i| 0 <= local[i] && (local[i] as u32) < self.size[i]);
-        inside
-            .then(|| self.blocks[index(self.size, local.map(|x| x as u32))])
-            .flatten()
-    }
-
-    /// Every block of it, with what it is made of.
-    pub fn blocks(&self) -> impl Iterator<Item = ([i32; 3], Tissue)> + '_ {
-        let [sx, sy, _] = self.size;
-        self.blocks
-            .iter()
-            .enumerate()
-            .filter_map(move |(i, tissue)| {
-                let i = i as u32;
-                let local = [i % sx, i / sx % sy, i / (sx * sy)];
-                let p = [0, 1, 2].map(|k| self.low[k] + local[k] as i32);
-                tissue.map(|tissue| (p, tissue))
-            })
-    }
-
-    /// The branches it was carved from.
-    pub fn segments(&self) -> &[Segment] {
-        &self.segments
-    }
-
-    /// Its crown, as the round masses of leaves it is painted as.
-    pub fn crown(&self) -> &[Puff] {
-        &self.crown
-    }
-
-    /// What its wood is made of, and its leaves where the sun reaches them.
-    pub fn tissues(&self) -> [Tissue; 2] {
-        [self.wood, self.leaves]
-    }
-
-    /// Whether its wood shows, or is hidden in its leaves.
-    pub fn wood_shows(&self) -> bool {
-        self.wood_shows
-    }
-
-    /// Its trunk: the wood the ground runs through. Each column whose block
-    /// in layer `0` is wood, with the layers of the run of wood through it;
-    /// none where the wood hides in the leaves.
-    pub fn trunk(&self) -> &[([i32; 2], Range<i32>)] {
-        &self.trunk
-    }
-
-    /// How far its farthest block stands from the root block, across, in
-    /// blocks, rounded up.
-    pub fn reach(&self) -> u32 {
-        self.reach
+        grid.shape(look.sunk.is_none())
     }
 }
 
@@ -197,7 +112,8 @@ impl Shape {
 struct Grid {
     low: [i32; 3],
     size: [u32; 3],
-    blocks: Vec<Option<Tissue>>,
+    /// `x` fastest, then `y`, then `z`.
+    filled: Vec<bool>,
 }
 
 impl Grid {
@@ -230,16 +146,16 @@ impl Grid {
         Grid {
             low,
             size,
-            blocks: vec![None; (size[0] * size[1] * size[2]) as usize],
+            filled: vec![false; (size[0] * size[1] * size[2]) as usize],
         }
     }
 
-    /// Where a point of the box is kept in `blocks`.
+    /// Where a point of the box is kept in `filled`.
     fn index(&self, p: [i32; 3]) -> usize {
         index(self.size, [0, 1, 2].map(|i| (p[i] - self.low[i]) as u32))
     }
 
-    /// The point kept at an index of `blocks`.
+    /// The point kept at an index of `filled`.
     fn point(&self, i: usize) -> [i32; 3] {
         let [sx, sy, _] = self.size;
         let i = i as u32;
@@ -247,15 +163,15 @@ impl Grid {
         [0, 1, 2].map(|k| self.low[k] + local[k] as i32)
     }
 
-    /// Sets a block, unless it is out of the box or out of reach.
-    fn set(&mut self, p: [i32; 3], tissue: Tissue) {
+    /// Fills a block, unless it is out of the box or out of reach.
+    fn fill(&mut self, p: [i32; 3]) {
         let reach = MAX_REACH as i32;
         if p[0] * p[0] + p[1] * p[1] > reach * reach {
             return;
         }
         let local = [0, 1, 2].map(|i| p[i] - self.low[i]);
         if (0..3).all(|i| 0 <= local[i] && (local[i] as u32) < self.size[i]) {
-            self.blocks[index(self.size, local.map(|x| x as u32))] = Some(tissue);
+            self.filled[index(self.size, local.map(|x| x as u32))] = true;
         }
     }
 
@@ -276,87 +192,33 @@ impl Grid {
         })
     }
 
-    /// The shape: the box trimmed to the blocks there are, and its trunk
-    /// found in them.
-    fn into_shape(self, segments: Vec<Segment>, wood: Tissue) -> Shape {
-        let mut low = [i32::MAX; 3];
+    /// The shape: the box trimmed to the blocks there are.
+    fn shape(&self, tree: bool) -> Shape {
+        let mut low = [i32::MAX; 2];
         let mut high = [i32::MIN; 3];
         let mut reach2 = 0;
-        let solid = Shape {
-            low: self.low,
-            size: self.size,
-            blocks: self.blocks,
-            segments: Vec::new(),
-            crown: Vec::new(),
-            trunk: Vec::new(),
-            reach: 0,
-            wood,
-            wood_shows: true,
-            leaves: wood,
-        };
-        for (p, _) in solid.blocks() {
-            for i in 0..3 {
-                low[i] = low[i].min(p[i]);
-                high[i] = high[i].max(p[i]);
-            }
+        for (i, _) in self
+            .filled
+            .iter()
+            .enumerate()
+            .filter(|&(_, &filled)| filled)
+        {
+            let p = self.point(i);
+            low = [0, 1].map(|k| low[k].min(p[k]));
+            high = [0, 1, 2].map(|k| high[k].max(p[k] + 1));
             reach2 = reach2.max(p[0] * p[0] + p[1] * p[1]);
-        }
-        if low[0] > high[0] {
-            return Shape {
-                low: [0; 3],
-                size: [0; 3],
-                blocks: Vec::new(),
-                segments,
-                crown: Vec::new(),
-                trunk: Vec::new(),
-                reach: 0,
-                wood,
-                wood_shows: true,
-                leaves: wood,
-            };
-        }
-        let size = [0, 1, 2].map(|i| (high[i] - low[i] + 1) as u32);
-        let mut blocks = vec![None; (size[0] * size[1] * size[2]) as usize];
-        for (p, tissue) in solid.blocks() {
-            let local = [0, 1, 2].map(|i| (p[i] - low[i]) as u32);
-            blocks[index(size, local)] = Some(tissue);
         }
         let mut reach = 0;
         while reach * reach < reach2 {
             reach += 1;
         }
-        let mut shape = Shape {
-            low,
-            size,
-            blocks,
-            segments,
-            crown: Vec::new(),
-            trunk: Vec::new(),
+        Shape {
+            top: high[2],
+            wide: (high[0] - low[0]).max(high[1] - low[1]) as u32,
             reach: reach as u32,
-            wood,
-            wood_shows: true,
-            leaves: wood,
-        };
-        shape.trunk = trunk(&shape, wood);
-        shape
+            tree,
+        }
     }
-}
-
-/// The columns of a shape whose block in layer `0` is wood, each with the
-/// run of wood through that block, `y` then `x`.
-fn trunk(shape: &Shape, wood: Tissue) -> Vec<([i32; 2], Range<i32>)> {
-    let [low, size] = [shape.low, shape.size.map(|n| n as i32)];
-    let columns =
-        (low[1]..low[1] + size[1]).flat_map(|y| (low[0]..low[0] + size[0]).map(move |x| [x, y]));
-    columns
-        .filter(|&[x, y]| shape.at([x, y, 0]) == Some(wood))
-        .map(|[x, y]| {
-            let wooden = |z: &i32| shape.at([x, y, *z]) == Some(wood);
-            let bottom = (low[2]..=0).rev().take_while(wooden).last().unwrap_or(0);
-            let top = (0..low[2] + size[2]).take_while(wooden).last().unwrap_or(0);
-            ([x, y], bottom..top + 1)
-        })
-        .collect()
 }
 
 /// The leaves' gatherings, each a middle and a radius, gathered into the

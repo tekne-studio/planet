@@ -13,8 +13,11 @@
 //! and what is built over it leaves it as it is: only the grass and the
 //! plants give way, and the patches that grow them are built again where
 //! what stands over them changes (`Terrain::regrow`). The finest patches of
-//! the planet and the few over them carry the plants rooted in them, each
-//! stood on the patch's own ground (`plants`).
+//! the planet and those over them out to where plants are drawn carry the
+//! plants rooted in them, each stood on the patch's own ground (`plants`).
+//! They are listed after the ground, a square of it at a time: a coarse
+//! patch holds thousands. Until its own are, a patch that stands in for
+//! others that carry theirs leaves them drawn.
 //!
 //! Everything here is relative to the centre of the body: the planet sits at
 //! the world origin, the moon moves, and whoever draws a patch adds the body's
@@ -25,8 +28,8 @@ use std::collections::{HashMap, HashSet};
 use gaia::flora::{Beds, Flora};
 use glam::{DVec3, Vec3};
 use scene::{
-    Camera, Effects, FoliageInstance, PATCH_GRID, PATCH_VERTICES, PatchId, TerrainChange,
-    TerrainMesh, TerrainVertex, WaterVertex,
+    Camera, Effects, PATCH_GRID, PATCH_VERTICES, PatchId, PlantRecord, TerrainChange, TerrainMesh,
+    TerrainVertex, WaterVertex,
 };
 use topology::{Grid, QuadSphere, Sector, SurfacePoint};
 use worldgen::{Generator, MOON_RADIUS_M, Material, Sample};
@@ -54,26 +57,43 @@ const BUILDS_PER_UPDATE: usize = 6;
 /// changed. Grass is cosmetic: it gives way a patch an update, first so a
 /// walk never starves it, and never takes a frame from the ground.
 const REGROWS_PER_UPDATE: usize = 1;
+/// Squares of [`TILE_M`] whose plants are listed per frame, every body's
+/// together, the nearest patch's first, where no timer tells how long they
+/// take.
+const TILES_PER_UPDATE: usize = 8;
+/// Milliseconds a frame lists plants for where one does, once the world
+/// stands: the woods far off come as fast as a machine can take them.
+const LISTING_MS: f64 = 2.0;
+/// And as it opens, when nobody minds a long frame and everybody the wait:
+/// beside the ground being built, and once only plants are waited for.
+const OPENING_MS: [f64; 2] = [12.0, 48.0];
+/// How wide a square of a patch its plants are listed over at once, metres.
+const TILE_M: f64 = 64.0;
 /// Patches kept before the least recently used ones are dropped.
 const CACHE_PATCHES: usize = 1400;
 
 const G: i32 = PATCH_GRID as i32;
 
 /// Patches left to build: in all, and of those, built again for their
-/// grass. A frame's is shared by every body's streamer, each taking what it
-/// builds.
+/// grass; and squares of plants left to list. A frame's is shared by every
+/// body's streamer, each taking what it builds.
 #[derive(Clone, Copy, Debug)]
 pub struct Budget {
     builds: usize,
     regrows: usize,
+    tiles: usize,
+    /// The machine's timer, milliseconds, where it lent one.
+    timer: Option<fn() -> f64>,
 }
 
 impl Budget {
     /// What one frame builds, every body's together.
-    pub fn frame() -> Budget {
+    pub fn frame(timer: Option<fn() -> f64>) -> Budget {
         Budget {
+            timer,
             builds: BUILDS_PER_UPDATE,
             regrows: REGROWS_PER_UPDATE,
+            tiles: TILES_PER_UPDATE,
         }
     }
 }
@@ -167,6 +187,21 @@ struct Node {
 }
 
 impl Node {
+    /// The node of a depth whose ground a point is on.
+    fn over(body: Body, point: SurfacePoint, depth: u32) -> Node {
+        let side = f64::from(body.grid().side());
+        let cells = f64::from(1u32 << depth);
+        let [x, y] =
+            [point.u, point.v].map(|t| ((t / side).clamp(0.0, 1.0 - 1e-12) * cells) as u32);
+        Node {
+            body,
+            sector: point.sector,
+            depth,
+            x,
+            y,
+        }
+    }
+
     fn id(self) -> PatchId {
         let bits = u64::from(self.body.kind == Kind::Moon) << 63
             | (self.sector.index() as u64) << 59
@@ -220,33 +255,195 @@ impl Node {
     }
 }
 
-/// What stands over the ground, as the grass asks: whether anything covers a
-/// column of a sector, `u` and `v` in blocks, between two heights in metres
-/// over the datum.
-pub type Cover<'a> = &'a dyn Fn(Sector, [f64; 2], [f64; 2]) -> bool;
+/// What stands over the ground, as what grows on it asks.
+pub trait Covers {
+    /// Whether anything covers a column of a sector, `u` and `v` in blocks,
+    /// between two heights in metres over the datum.
+    fn covered(&self, sector: Sector, column: [f64; 2], heights: [f64; 2]) -> bool;
+
+    /// Whether anything may within this many blocks of the column: quick to
+    /// answer, since most of a world is bare.
+    fn about(&self, sector: Sector, column: [f64; 2], blocks: i32) -> bool;
+}
+
+pub type Cover<'a> = &'a dyn Covers;
+
+/// Ground nothing is built on.
+pub struct Bare;
+
+impl Covers for Bare {
+    fn covered(&self, _: Sector, _: [f64; 2], _: [f64; 2]) -> bool {
+        false
+    }
+
+    fn about(&self, _: Sector, _: [f64; 2], _: i32) -> bool {
+        false
+    }
+}
 
 /// What the streamer remembers about a built patch.
 struct Built {
     center: DVec3,
     /// Bounding sphere radius of its ground and sea around `center`, metres.
     radius_m: f64,
-    /// That of all it draws, its plants as painted: what a view culls it
-    /// by, metres.
-    seen_m: f64,
+    /// The plants it was listed with are drawn: none for a patch that never
+    /// carried any, which wears its wood's colour.
+    planted: Option<Planted>,
     last_used: u64,
     /// The last update it was visited in, split or drawn: the ground drawn
     /// over a point is the deepest node visited by the last update.
     visited: u64,
-    /// Whether the patch is near enough the ground to grow grass or
-    /// plants, covered or not.
-    grows: bool,
     /// The height of its ground over the datum at each vertex of its grid,
     /// row by row, metres: what it draws, so a line of sight meets the
     /// ground the eye sees.
     heights: Box<[f32]>,
+    /// How closed the wood is at each of them, as its plants keep it.
+    dense: Box<[u8]>,
+}
+
+/// The plants a built patch is drawn with.
+#[derive(Clone, Copy)]
+struct Planted {
+    /// Whether bushes are among them.
+    bushes: bool,
+    /// Whether what stands over them, or how they grow, has changed since.
+    stale: bool,
+}
+
+/// The plants of a patch, as far as they are listed.
+struct Planting {
+    node: Node,
+    /// Its ground at each vertex of its grid, from its origin.
+    points: Vec<Vec3>,
+    bushes: bool,
+    /// Squares listed, of `across` a side.
+    tile: u32,
+    plants: Vec<PlantRecord>,
+}
+
+impl Planting {
+    fn new(node: Node, built: &Built, bushes: bool) -> Planting {
+        Planting {
+            node,
+            points: built.points(node),
+            bushes,
+            tile: 0,
+            plants: Vec::new(),
+        }
+    }
+
+    /// Lists one square more; whether every one is.
+    fn step(
+        &mut self,
+        dense: &[u8],
+        sown: &mut super::plants::Sown,
+        generator: &Generator,
+        flora: &Flora,
+        cover: Cover,
+    ) -> bool {
+        let node = self.node;
+        let side = node.body.grid().side() >> node.depth;
+        let corner = [node.x, node.y].map(|n| n * side);
+        let across = tiles(node);
+        let wide = side / across;
+        let tile = [self.tile % across, self.tile / across];
+        let tile = [0, 1].map(|k| corner[k] + tile[k] * wide);
+        let ground = super::plants::Ground {
+            sector: node.sector,
+            corner,
+            side,
+            points: &self.points,
+            dense,
+        };
+        let square = (tile, wide);
+        let plants =
+            super::plants::standing(sown, generator, flora, &ground, square, self.bushes, cover);
+        self.plants.extend(plants);
+        self.tile += 1;
+        self.tile == across * across
+    }
+}
+
+/// Squares a side a patch's plants are listed by.
+fn tiles(node: Node) -> u32 {
+    ((node.side_m() / TILE_M).round() as u32)
+        .max(1)
+        .next_power_of_two()
+}
+
+/// The most subdivisions short of the finest whose plants the world stands
+/// with, a 64 m patch: those within some 300 m. Farther ones are drawn by
+/// their pictures alone, which are taken only once it stands.
+const STANDS_AFAR: u32 = 2;
+
+/// Whether a node's plants are the far ones, which come once the world
+/// stands.
+fn far(node: Node) -> bool {
+    node.depth + STANDS_AFAR < node.body.max_depth()
 }
 
 impl Built {
+    /// What is kept of a patch once its mesh is built.
+    fn of(body: Body, mesh: &TerrainMesh) -> Built {
+        // The sea counts: over deep water the ground is far below the surface
+        // that is actually in view.
+        let seen = mesh.vertices.iter().map(|v| v.position);
+        let sea = mesh.water.iter().flatten().map(|v| v.position);
+        let radius_m = seen
+            .chain(sea)
+            .map(|position| Vec3::from(position).length())
+            .fold(0.0, f32::max);
+        let ground = &mesh.vertices[..((G + 1) * (G + 1)) as usize];
+        let height = |vertex: &TerrainVertex| {
+            let position = mesh.origin + Vec3::from(vertex.position).as_dvec3();
+            (position.length() - body.radius_m()) as f32
+        };
+        Built {
+            center: mesh.origin,
+            radius_m: f64::from(radius_m),
+            planted: None,
+            last_used: 0,
+            visited: 0,
+            heights: ground.iter().map(height).collect(),
+            dense: (ground.iter().map(|v| super::plants::dense(v.canopy))).collect(),
+        }
+    }
+
+    /// Bounding sphere radius of all it draws, its plants too: what a view
+    /// culls it by, metres.
+    fn seen_m(&self) -> f64 {
+        match self.planted {
+            Some(_) => self.radius_m + f64::from(gaia::flora::TALLEST) * topology::BLOCK_M,
+            None => self.radius_m,
+        }
+    }
+
+    /// The plants it is drawn with.
+    fn held(&self) -> Wanted {
+        match self.planted {
+            None => Wanted::Nothing,
+            Some(Planted { bushes: false, .. }) => Wanted::Trees,
+            Some(_) => Wanted::All,
+        }
+    }
+
+    /// Whether it is drawn with all the plants it is to carry.
+    fn holds(&self, wanted: Wanted) -> bool {
+        self.held() >= wanted
+    }
+
+    /// The ground it draws at each vertex of its grid, from its centre.
+    fn points(&self, node: Node) -> Vec<Vec3> {
+        let radius_m = node.body.radius_m();
+        let point = |(id, &height_m): (usize, &f32)| {
+            let [i, j] = [id as i32 % (G + 1), id as i32 / (G + 1)];
+            let [s, t] = [i, j].map(|n| f64::from(n) / f64::from(G));
+            let up = DVec3::from(node.direction(s, t));
+            (up * (radius_m + f64::from(height_m)) - self.center).as_vec3()
+        };
+        self.heights.iter().enumerate().map(point).collect()
+    }
+
     /// The height of the ground it draws under a point of its node,
     /// metres over the datum: on the triangle that draws it.
     fn ground_m(&self, node: Node, point: SurfacePoint) -> f64 {
@@ -269,14 +466,24 @@ pub struct Terrain {
     changes: Vec<TerrainChange>,
     frame: u64,
     casters: Vec<PatchId>,
-    /// Whether the last update found nothing to build.
+    /// Whether the last update found no ground to build, nor plants to list
+    /// that stand near.
     settled: bool,
-    /// Of each of this world's plant shapes, by index, how far from its
-    /// root it is painted, blocks, once the renderer holds it.
-    painted: Vec<Option<f32>>,
-    /// Depths short of the finest whose patches carry their plants, for
-    /// the reach they are drawn to; none while no foliage is drawn.
-    afar: Option<u32>,
+    /// Whether it found nothing at all to do.
+    finished: bool,
+    /// Whether the renderer has the meshes plants are drawn with.
+    meshed: bool,
+    /// The patch whose plants are being listed, of the near ones and of the
+    /// [far](far).
+    planting: [Option<Planting>; 2],
+    sown: super::plants::Sown,
+    /// How far plants are drawn, metres; none while no foliage is.
+    reach_m: Option<f32>,
+    /// The same, as the last update drew it: none with nothing alive.
+    carried_m: Option<f32>,
+    /// Whether the world has stood once since it was last emptied: the far
+    /// plants wait for that.
+    stood: bool,
 }
 
 impl Terrain {
@@ -289,8 +496,13 @@ impl Terrain {
             frame: 0,
             casters: Vec::new(),
             settled: false,
-            painted: Vec::new(),
-            afar: Some(afar(body, Effects::default().foliage_reach_m)),
+            finished: false,
+            meshed: false,
+            planting: [None, None],
+            sown: super::plants::Sown::default(),
+            reach_m: Some(Effects::default().plants_reach_m),
+            carried_m: None,
+            stood: false,
         }
     }
 
@@ -306,70 +518,65 @@ impl Terrain {
         self.built.clear();
         self.stale.clear();
         self.casters.clear();
-        self.unpaint();
+        self.planting = [None, None];
+        self.sown.forget();
+        self.stood = false;
     }
 
     /// What stands over the ground changed within `angle` radians of
     /// `middle` (unit, from the body's centre): every patch that grows grass
-    /// there is built again. Nothing comes down first, so there is never a
-    /// hole.
+    /// there is built again, and the plants of every one that carries any
+    /// are listed again. Nothing comes down first, so there is never a hole.
     pub fn regrow(&mut self, middle: DVec3, angle: f64) {
         let radius_m = self.body.radius_m();
-        for (node, built) in self.built.iter().filter(|(_, built)| built.grows) {
-            let reach = (angle + built.radius_m / radius_m).min(core::f64::consts::PI);
-            if built.center.normalize().dot(middle) >= reach.cos() {
+        let near = |built: &Built, more_m: f64| {
+            let reach = angle + (built.radius_m + more_m) / radius_m;
+            built.center.normalize().dot(middle) >= reach.min(core::f64::consts::PI).cos()
+        };
+        for (node, built) in &mut self.built {
+            // A trunk stands in columns its root is not in.
+            if !near(
+                built,
+                f64::from(gaia::flora::TRUNK_REACH) * topology::BLOCK_M,
+            ) {
+                continue;
+            }
+            if near(built, 0.0) && grows(*node) {
                 self.stale.insert(*node);
+            }
+            if let Some(planted) = &mut built.planted {
+                planted.stale = true;
+            }
+            for begun in &mut self.planting {
+                begun.take_if(|begun| begun.node == *node);
             }
         }
     }
 
     /// How far plants are drawn, metres, or `None` for none drawn: a patch
-    /// carries its plants only where some of them would be drawn grown,
-    /// and the patches built again where that changes.
+    /// carries its plants only where some of them would be drawn.
     pub fn set_reach(&mut self, reach_m: Option<f32>) {
-        let afar = reach_m.map(|reach_m| afar(self.body, reach_m));
-        if afar != self.afar {
-            self.afar = afar;
-            self.replant();
-        }
+        self.reach_m = reach_m;
     }
 
-    /// What grows on the body changed: every patch is built again, each
-    /// plant shape painted anew with the first patch that draws it. Nothing
-    /// comes down first, so there is never a hole.
+    /// How far off every patch drawn carries its trees, and its bushes,
+    /// metres: past it some do not, so a renderer lets them go before.
+    pub fn carries_m(&self) -> [f32; 2] {
+        let [trees_m, bushes_m] =
+            [PLANTS_AFAR, BUSHES_AFAR].map(|afar| nearest_m(self.body, afar + 1) as f32);
+        [trees_m, bushes_m.min(BUSHES_M)]
+    }
+
+    /// What grows on the body changed: every patch is built again, and its
+    /// plants listed again. Nothing comes down first, so there is never a
+    /// hole.
     pub fn replant(&mut self) {
         self.stale.extend(self.built.keys().copied());
-        self.unpaint();
-    }
-
-    /// Lets the renderer drop every plant shape it holds.
-    fn unpaint(&mut self) {
-        if !self.painted.is_empty() {
-            self.changes.push(TerrainChange::Unpaint);
+        for planted in self.built.values_mut().filter_map(|b| b.planted.as_mut()) {
+            planted.stale = true;
         }
-        self.painted.clear();
-    }
-
-    /// Sends the renderer each shape a patch's plants name that it does not
-    /// hold yet: a shape is painted when the first patch to draw it comes,
-    /// never all at once. Says how far from the patch's origin its plants
-    /// are painted, metres.
-    fn paint(&mut self, flora: &Flora, plants: &[FoliageInstance]) -> f32 {
-        if self.painted.is_empty() {
-            self.painted = vec![None; flora.shapes().len()];
-        }
-        let mut seen_m = 0.0f32;
-        for plant in plants {
-            let reach = *self.painted[plant.shape as usize].get_or_insert_with(|| {
-                let shape = super::plants::shape(flora, plant.shape);
-                let reach = shape.reach();
-                self.changes.push(TerrainChange::Paint(plant.shape, shape));
-                reach
-            });
-            let origin_m = Vec3::from(plant.origin).length();
-            seen_m = seen_m.max(origin_m + plant.reach_m(reach, 1.0));
-        }
-        seen_m
+        self.planting = [None, None];
+        self.sown.forget();
     }
 
     /// Mesh uploads and removals since the last call, in order.
@@ -407,17 +614,20 @@ impl Terrain {
             let mut everything = Budget {
                 builds: usize::MAX,
                 regrows: usize::MAX,
+                tiles: usize::MAX,
+                timer: None,
             };
             let patches = self.select(generator, flora, cover, eyes, aspect, &mut everything);
-            if self.settled {
+            if self.finished {
                 return patches;
             }
         }
     }
 
-    /// Whether the last update found nothing to build: what is drawn is the
-    /// view at the detail it is meant to have. A step, a leap or a new recipe
-    /// unsettle it until the streamer catches up.
+    /// Whether the last update found nothing to build but plants far off:
+    /// what is drawn is the view at the detail it is meant to have, its
+    /// farthest woods still the colour of their ground. A step, a leap or a
+    /// new recipe unsettle it until the streamer catches up.
     pub fn settled(&self) -> bool {
         self.settled
     }
@@ -443,6 +653,20 @@ impl Terrain {
         };
         let mut missing: Vec<(f64, Node)> = Vec::new();
         let mut regrown: Vec<(f64, Node)> = Vec::new();
+        let mut unplanted: Vec<(f64, Node, bool)> = Vec::new();
+        let reach_m = self.reach_m.filter(|_| flora.is_some());
+        let wants = |node: Node, built: &Built| {
+            wanted(node, nearness(built.center) - built.radius_m, reach_m)
+        };
+        if reach_m != self.carried_m {
+            self.carried_m = reach_m;
+            self.sown.keep(reach_m.unwrap_or_default());
+            for (&node, built) in &mut self.built {
+                if wants(node, built) == Wanted::Nothing && built.planted.take().is_some() {
+                    self.changes.push(TerrainChange::Grow(node.id(), None));
+                }
+            }
+        }
 
         let body = self.body;
         let mut stack: Vec<Node> = Sector::ALL
@@ -463,29 +687,57 @@ impl Terrain {
             };
             built.last_used = self.frame;
             built.visited = self.frame;
-            let (center, seen_m) = (built.center, built.seen_m);
+            let (center, seen_m) = (built.center, built.seen_m());
+            let own = wants(node, built);
+            let (held, waits) = (built.held(), !built.holds(own));
 
             let distance = nearness(center);
             if self.stale.contains(&node) {
                 regrown.push((distance, node));
             }
-            if node.depth < body.max_depth() && distance < node.side_m() * SPLIT_DISTANCE {
+            // A patch gives way to those that take its place only once they
+            // carry the plants it is drawn with, whichever is the finer.
+            let near = distance < node.side_m() * SPLIT_DISTANCE;
+            if node.depth < body.max_depth() && (near || waits) {
                 let children = node.children();
                 let mut ready = true;
+                let mut wait: Vec<(Node, bool)> = Vec::new();
                 for child in children {
+                    let own = self.built.get(&child).map(|built| wants(child, built));
+                    let clothed = own.is_some_and(|own| self.clothed(child, own.min(held)));
                     match self.built.get_mut(&child) {
-                        // Siblings of a drawn node must not age out under it.
-                        Some(built) => built.last_used = self.frame,
+                        Some(built) => {
+                            // Siblings of a drawn node must not age out under it.
+                            if near {
+                                built.last_used = self.frame;
+                            }
+                            if !clothed {
+                                wait.push((child, own == Some(Wanted::All)));
+                            }
+                        }
                         None => {
                             ready = false;
-                            missing.push((distance, child));
+                            if near {
+                                missing.push((distance, child));
+                            }
                         }
                     }
                 }
-                if ready {
+                let split = ready && wait.is_empty();
+                if near && !split {
+                    unplanted.extend(wait.into_iter().map(|(child, all)| (distance, child, all)));
+                }
+                if split {
+                    if !near {
+                        unplanted.push((distance, node, own == Wanted::All));
+                    }
                     stack.extend(children);
                     continue;
                 }
+            }
+            let stale = |planted: Planted| planted.stale && own != Wanted::Nothing;
+            if waits || self.built[&node].planted.is_some_and(stale) {
+                unplanted.push((distance, node, own == Wanted::All));
             }
             for (eye, drawn) in eyes.iter().zip(&mut draw) {
                 if visible(body, &eye.camera, aspect, center, seen_m) {
@@ -494,7 +746,10 @@ impl Terrain {
             }
         }
 
-        self.settled = missing.is_empty() && regrown.is_empty();
+        let ground = missing.is_empty() && regrown.is_empty();
+        self.finished = ground && unplanted.is_empty();
+        self.settled = ground && unplanted.iter().all(|&(_, node, _)| far(node));
+        self.stood |= self.settled;
         // Near before far for grass, then coarse before fine, near before
         // far, for ground: the picture sharpens evenly.
         regrown.sort_by(|a, b| a.0.total_cmp(&b.0));
@@ -505,37 +760,24 @@ impl Terrain {
         budget.regrows -= regrow.len();
         budget.builds -= regrow.len() + fill.len();
         for (_, node) in regrow.chain(fill) {
-            let mesh = build(generator, flora, node, self.afar, cover);
-            // The sea counts: over deep water the ground is far below the surface
-            // that is actually in view.
-            let ground = mesh.vertices.iter().map(|v| v.position);
-            let sea = mesh.water.iter().flatten().map(|v| v.position);
-            let radius_m = ground
-                .chain(sea)
-                .map(|position| Vec3::from(position).length())
-                .fold(0.0, f32::max);
-            let plants_m = flora.map_or(0.0, |flora| self.paint(flora, &mesh.foliage));
-            let heights = mesh.vertices[..((G + 1) * (G + 1)) as usize]
-                .iter()
-                .map(|vertex| {
-                    let position = mesh.origin + Vec3::from(vertex.position).as_dvec3();
-                    (position.length() - body.radius_m()) as f32
-                })
-                .collect();
-            self.built.insert(
-                node,
-                Built {
-                    center: mesh.origin,
-                    radius_m: f64::from(radius_m),
-                    seen_m: f64::from(radius_m.max(plants_m)),
-                    last_used: self.frame,
-                    visited: 0,
-                    grows: grows(node) || plants(node, self.afar),
-                    heights,
-                },
-            );
+            let samples = samples(generator, node);
+            let mesh = build(generator, flora, node, &samples, cover);
+            let planted = self.built.get(&node).and_then(|built| built.planted);
+            let built = Built {
+                planted,
+                last_used: self.frame,
+                ..Built::of(body, &mesh)
+            };
+            self.built.insert(node, built);
             self.stale.remove(&node);
             self.changes.push(TerrainChange::Add(node.id(), mesh));
+        }
+        if let Some(flora) = flora {
+            let listing_ms = match (self.stood, ground) {
+                (true, _) => LISTING_MS,
+                (false, ground) => OPENING_MS[usize::from(ground)],
+            };
+            self.list(generator, flora, cover, unplanted, budget, listing_ms);
         }
         // The sun's shadows are the view's own.
         if let Some(eye) = eyes.first() {
@@ -543,6 +785,83 @@ impl Terrain {
         }
         self.evict();
         draw
+    }
+
+    /// Whether the plants of a node's ground are there to be drawn: its own,
+    /// or, where it was never drawn itself, those of the finer that cover it.
+    fn clothed(&self, node: Node, wanted: Wanted) -> bool {
+        self.built.get(&node).is_some_and(|built| {
+            built.holds(wanted)
+                || node.depth < self.body.max_depth()
+                    && (node.children().into_iter()).all(|child| self.clothed(child, wanted))
+        })
+    }
+
+    /// Lists the plants of the patches that wait for theirs, a square at a
+    /// time: the near before the far, the nearest first, but one begun
+    /// before the rest of its own.
+    fn list(
+        &mut self,
+        generator: &Generator,
+        flora: &Flora,
+        cover: Cover,
+        mut waiting: Vec<(f64, Node, bool)>,
+        budget: &mut Budget,
+        listing_ms: f64,
+    ) {
+        if !self.stood {
+            waiting.retain(|&(_, node, _)| !far(node));
+        }
+        for begun in &mut self.planting {
+            begun.take_if(|begun| !waiting.iter().any(|&(_, node, _)| node == begun.node));
+        }
+        let begun = |planting: &[Option<Planting>; 2], node: Node| {
+            let own = &planting[usize::from(far(node))];
+            own.as_ref().is_some_and(|own| own.node == node)
+        };
+        waiting.sort_by(|&(a_m, a, _), &(b_m, b, _)| {
+            let rank = |node| (far(node), !begun(&self.planting, node));
+            rank(a).cmp(&rank(b)).then(a_m.total_cmp(&b_m))
+        });
+        let ends = (budget.timer).map(|now| (now, now() + listing_ms));
+        let spent = |tiles: usize| match ends {
+            Some((now, end)) => now() >= end,
+            None => tiles == 0,
+        };
+        for (_, node, bushes) in waiting {
+            if spent(budget.tiles) {
+                return;
+            }
+            let slot = usize::from(far(node));
+            let built = &self.built[&node];
+            let mut planting =
+                (self.planting[slot].take()).unwrap_or_else(|| Planting::new(node, built, bushes));
+            let mut whole = false;
+            while !whole && !spent(budget.tiles) {
+                whole = planting.step(&built.dense, &mut self.sown, generator, flora, cover);
+                budget.tiles = budget.tiles.saturating_sub(1);
+            }
+            if !whole {
+                self.planting[slot] = Some(planting);
+                return;
+            }
+            if !self.meshed {
+                self.meshed = true;
+                let meshes = gaia::flora::meshes();
+                self.changes.push(TerrainChange::Plants(meshes.into()));
+            }
+            let Planting {
+                bushes, mut plants, ..
+            } = planting;
+            let built = self.built.get_mut(&node).expect("a patch waits built");
+            super::plants::beside(&mut plants, built.radius_m as f32);
+            built.planted = Some(Planted {
+                bushes,
+                stale: false,
+            });
+            let change = TerrainChange::Grow(node.id(), Some(plants));
+            self.changes.push(change);
+        }
     }
 
     /// Shadows reuse built ancestors, never schedule extra generation. Nearby
@@ -565,15 +884,28 @@ impl Terrain {
             let distance = (built.center - eye).length() - built.radius_m;
             let target = if distance < 250.0 {
                 0.0
-            } else if distance < 350.0 {
+            } else if distance < f64::from(BUSHES_M) {
+                // The coarsest that carry bushes, as far as any is drawn.
                 4.0
             } else {
                 16.0
             };
             let children = node.children();
+            // Where it lacks plants those that stand in for it have theirs;
+            // and it gives way to them only once they carry those it casts,
+            // as the view has it, or a wood would blink between its light
+            // and its shade.
+            let waits = !built.holds(wanted(node, distance, self.carried_m));
+            let held = built.held();
+            let clothed = |child: Node| {
+                self.built.get(&child).is_some_and(|built| {
+                    let away_m = (built.center - eye).length() - built.radius_m;
+                    self.clothed(child, wanted(child, away_m, self.carried_m).min(held))
+                })
+            };
             if node.depth < self.body.max_depth()
-                && node.side_m() / f64::from(PATCH_GRID) > target
-                && children.iter().all(|child| self.built.contains_key(child))
+                && (waits || node.side_m() / f64::from(PATCH_GRID) > target)
+                && children.into_iter().all(clothed)
             {
                 stack.extend(children);
             } else {
@@ -583,8 +915,9 @@ impl Terrain {
                 // lift, so every one of them fails its own depth test and turns
                 // black. Nothing is lost by leaving it out, because ground seen
                 // from that far is lit by the angle of the sun, which is what
-                // lights a body from space anyway.
-                if node.side_m() / f64::from(PATCH_GRID) > scene::SHADOW_CASTER_CELL_M {
+                // lights a body from space anyway. The trees that stand on it
+                // cast still.
+                if coarse(node) && built.planted.is_none() {
                     continue;
                 }
                 self.casters.push(node.id());
@@ -599,21 +932,7 @@ impl Terrain {
     /// The node whose ground the last update drew over a point, and what it
     /// keeps: the deepest one it visited there. None where it drew nothing.
     fn drawn_over(&self, point: SurfacePoint) -> Option<(Node, &Built)> {
-        let side = f64::from(self.body.grid().side());
-        let (s, t) = (
-            (point.u / side).clamp(0.0, 1.0 - 1e-12),
-            (point.v / side).clamp(0.0, 1.0 - 1e-12),
-        );
-        let at = |depth: u32| {
-            let cells = f64::from(1u32 << depth);
-            Node {
-                body: self.body,
-                sector: point.sector,
-                depth,
-                x: (s * cells) as u32,
-                y: (t * cells) as u32,
-            }
-        };
+        let at = |depth: u32| Node::over(self.body, point, depth);
         let visited = |node: Node| {
             let built = self.built.get(&node)?;
             (built.visited == self.frame).then_some((node, built))
@@ -766,39 +1085,60 @@ fn grows(node: Node) -> bool {
     node.body.kind == Kind::Planet && super::grass::grows(side)
 }
 
+/// Whether a node's ground is too coarse to be in a shadow map.
+fn coarse(node: Node) -> bool {
+    node.side_m() / f64::from(PATCH_GRID) > scene::SHADOW_CASTER_CELL_M
+}
+
 /// The most subdivisions short of the finest a patch still carries the
-/// plants rooted in it, afar: a 128 m patch, drawn to about 600 m.
-const PLANTS_AFAR: u32 = 3;
+/// trees rooted in it, a 2 km patch, and its bushes, a 128 m one: coarser
+/// ones are drawn only from past where either is.
+const PLANTS_AFAR: u32 = 7;
+const BUSHES_AFAR: u32 = 3;
+/// How far off a bush is drawn at most, metres: a few pixels.
+const BUSHES_M: f32 = 400.0;
+/// A patch is given its plants before any of them is near enough to be
+/// drawn: from this many times as far.
+const AHEAD: f64 = 1.15;
+/// How far a patch's farthest corner stands from its middle, of its side:
+/// at a sector's middle, where its patches are the widest.
+const HALF_DIAGONAL: f64 = 0.82;
 
 /// How far a viewer may have plants drawn, metres: never short of the
 /// trunks that stop a body, kept a few finest patches about it, and never
 /// past the coarsest patches that carry plants.
-pub const PLANTS_M: [f32; 2] = [128.0, 600.0];
+pub const PLANTS_M: [f32; 2] = [100.0, 4100.0];
 
-/// Depths short of the finest whose patches carry the plants rooted in
-/// them, for a reach: those whose nearest root, drawn, can stand nearer
-/// than where plants come in grown, and never past [`PLANTS_AFAR`]. A patch
-/// is drawn while its middle is [`SPLIT_DISTANCE`] of its sides away, so
-/// its nearest root is that less half its diagonal; past it, the patch
-/// wears its wood's colour instead.
-fn afar(body: Body, reach_m: f32) -> u32 {
-    let grown_m = f64::from(reach_m * (1.0 - scene::FOLIAGE_GROWING));
+/// How near an eye the ground of a patch `afar` depths short of the finest
+/// is drawn at all, metres: nearer, those finer stand in its place.
+fn nearest_m(body: Body, afar: u32) -> f64 {
     let finest_m =
         body.radius_m() * core::f64::consts::FRAC_PI_2 / f64::from(1u32 << body.max_depth());
-    let nearest_m = |afar: u32| {
-        finest_m * f64::from(1u32 << afar) * (SPLIT_DISTANCE - core::f64::consts::FRAC_1_SQRT_2)
-    };
-    (1..=PLANTS_AFAR)
-        .take_while(|&afar| nearest_m(afar) < grown_m)
-        .last()
-        .unwrap_or(0)
+    finest_m * f64::from(1u32 << afar) * (SPLIT_DISTANCE - HALF_DIAGONAL)
 }
 
-/// Whether a node carries the plants rooted in it: on a body that grows
-/// them, the finest block by block and the next `afar` depths; none
-/// without.
-fn plants(node: Node, afar: Option<u32>) -> bool {
-    afar.is_some_and(|afar| node.body.has_plants() && node.depth + afar >= node.body.max_depth())
+/// The plants a patch is to carry.
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Debug)]
+enum Wanted {
+    Nothing,
+    Trees,
+    /// Its bushes too.
+    All,
+}
+
+/// What a node is to carry of the plants rooted in it where they are drawn
+/// as far as `reach_m`, its nearest ground `away_m` from an eye.
+fn wanted(node: Node, away_m: f64, reach_m: Option<f32>) -> Wanted {
+    let Some(reach_m) = reach_m.filter(|_| node.body.has_plants()) else {
+        return Wanted::Nothing;
+    };
+    let afar = node.body.max_depth() - node.depth;
+    let within = |m: f32| away_m < f64::from(m) * AHEAD;
+    match () {
+        _ if afar <= BUSHES_AFAR && within(reach_m.min(BUSHES_M)) => Wanted::All,
+        _ if afar <= PLANTS_AFAR && within(reach_m) => Wanted::Trees,
+        _ => Wanted::Nothing,
+    }
 }
 
 /// The ground of a node at its grid of samples, row by row, each with
@@ -828,53 +1168,17 @@ fn build(
     generator: &Generator,
     flora: Option<&Flora>,
     node: Node,
-    afar: Option<u32>,
+    samples: &[(DVec3, Sample)],
     cover: Cover,
 ) -> TerrainMesh {
     let body = node.body;
     let radius = body.radius_m();
     let stride = (G + 3) as usize;
     let spacing_m = node.side_m() / f64::from(G);
-    let samples = samples(generator, node);
     let at = |i: i32, j: i32| &samples[(j + 1) as usize * stride + (i + 1) as usize];
 
-    let origin = at(G / 2, G / 2).0;
-    // Past the plants drawn, a patch wears the wood's colour where they
-    // would stand, so a forest stays one past them.
-    let canopy = flora.filter(|_| node.body.has_plants()).map(|flora| {
-        let direction = |[i, j]: [u32; 2]| at(i as i32, j as i32).0.normalize().to_array();
-        flora.canopy(generator, node.side_m(), G as u32, direction)
-    });
-    let mut vertices = Vec::with_capacity(PATCH_VERTICES as usize);
-    for j in 0..=G {
-        for i in 0..=G {
-            let (position, sample) = *at(i, j);
-            let along_u = at(i + 1, j).0 - at(i - 1, j).0;
-            let along_v = at(i, j + 1).0 - at(i, j - 1).0;
-            let normal = along_u.cross(along_v).normalize();
-            // A vertex under the shore wears the cover of the highest land
-            // beside it, so no beach bleeds uphill across a coarse triangle.
-            let cover = if shore(sample) {
-                let around = (-1..=1).flat_map(|dj| (-1..=1).map(move |di| (di, dj)));
-                around
-                    .map(|(di, dj)| at(i + di, j + dj).1)
-                    .filter(|beside| !shore(*beside))
-                    .max_by(|a, b| a.height_m.total_cmp(&b.height_m))
-                    .unwrap_or(sample)
-            } else {
-                sample
-            };
-            let canopy = canopy
-                .as_ref()
-                .map_or(0.0, |canopy| canopy.at([i as u32, j as u32], sample));
-            vertices.push(TerrainVertex {
-                position: (position - origin).as_vec3().to_array(),
-                normal: normal.as_vec3().to_array(),
-                color: color(cover),
-                canopy: canopy as f32,
-            });
-        }
-    }
+    let origin = middle(samples);
+    let mut vertices = vertices(generator, flora, node, samples);
 
     // The square of the sector the patch spans, in blocks.
     let side = body.grid().side() >> node.depth;
@@ -930,42 +1234,16 @@ fn build(
             },
             origin,
             &vertices,
-            &samples,
-            &|column, heights| cover(node.sector, column, heights),
+            samples,
+            &|column, heights| cover.covered(node.sector, column, heights),
             &beds,
         )
     } else {
         Vec::new()
     };
-    let carries = plants(node, afar);
-    let plants = match flora.filter(|_| carries) {
-        None => Vec::new(),
-        Some(flora) if node.depth == body.max_depth() => super::plants::rooted(
-            generator,
-            flora,
-            node.sector,
-            corner,
-            side,
-            origin,
-            &vertices,
-            cover,
-        ),
-        Some(flora) => super::plants::standing(
-            generator,
-            flora,
-            node.sector,
-            corner,
-            side,
-            origin,
-            &vertices,
-            &samples,
-            cover,
-        ),
-    };
     TerrainMesh {
         grass,
-        foliage: plants,
-        bare: !carries,
+        coarse: coarse(node),
         origin,
         vertices,
         // A heightfield patch is a regular grid, so it shares one index buffer
@@ -973,6 +1251,62 @@ fn build(
         indices: Vec::new(),
         water,
     }
+}
+
+/// Where a node's samples have their middle, from the body's centre: what
+/// everything a patch draws is placed from.
+fn middle(samples: &[(DVec3, Sample)]) -> DVec3 {
+    let stride = (G + 3) as usize;
+    samples[(G / 2 + 1) as usize * stride + (G / 2 + 1) as usize].0
+}
+
+/// The ground of a node at its grid, row by row, without its skirts.
+fn vertices(
+    generator: &Generator,
+    flora: Option<&Flora>,
+    node: Node,
+    samples: &[(DVec3, Sample)],
+) -> Vec<TerrainVertex> {
+    let stride = (G + 3) as usize;
+    let at = |i: i32, j: i32| &samples[(j + 1) as usize * stride + (i + 1) as usize];
+    let origin = middle(samples);
+    // Past the plants drawn, a patch wears the wood's colour where they
+    // would stand, so a forest stays one past them.
+    let canopy = flora.filter(|_| node.body.has_plants()).map(|flora| {
+        let direction = |[i, j]: [u32; 2]| at(i as i32, j as i32).0.normalize().to_array();
+        flora.canopy(generator, node.side_m(), G as u32, direction)
+    });
+    let mut vertices = Vec::with_capacity(PATCH_VERTICES as usize);
+    for j in 0..=G {
+        for i in 0..=G {
+            let (position, sample) = *at(i, j);
+            let along_u = at(i + 1, j).0 - at(i - 1, j).0;
+            let along_v = at(i, j + 1).0 - at(i, j - 1).0;
+            let normal = along_u.cross(along_v).normalize();
+            // A vertex under the shore wears the cover of the highest land
+            // beside it, so no beach bleeds uphill across a coarse triangle.
+            let cover = if shore(sample) {
+                let around = (-1..=1).flat_map(|dj| (-1..=1).map(move |di| (di, dj)));
+                around
+                    .map(|(di, dj)| at(i + di, j + dj).1)
+                    .filter(|beside| !shore(*beside))
+                    .max_by(|a, b| a.height_m.total_cmp(&b.height_m))
+                    .unwrap_or(sample)
+            } else {
+                sample
+            };
+            let canopy = canopy
+                .as_ref()
+                .map_or(0.0, |canopy| canopy.at([i as u32, j as u32], sample));
+            vertices.push(TerrainVertex {
+                position: (position - origin).as_vec3().to_array(),
+                normal: normal.as_vec3().to_array(),
+                color: color(cover),
+                canopy: canopy as f32,
+            });
+        }
+    }
+    vertices
 }
 
 /// Ground the renderer paints by height over the sea, never by vertex.
@@ -1005,22 +1339,14 @@ fn color(sample: Sample) -> [u8; 4] {
 
 #[cfg(test)]
 mod tests {
-    use topology::{Address, Column};
+    use topology::Column;
     use worldgen::Recipe;
 
     use super::*;
 
-    /// How far a card of leaves is drawn from its middle, a share of its
-    /// half side: the rim of the shader's cut (`inside`, foliage.wgsl)
-    /// before the leaves rag it.
-    const CUT: f32 = 0.82;
-    /// How far over the ground drawn at its root a plant's lowest point may
+    /// How far over the ground drawn at its foot a plant's lowest point may
     /// stand, metres: a hair, never a gap.
-    const HAIR_M: f64 = 0.02;
-    /// How deep under the ground drawn beneath it the deepest mass of a
-    /// plant that stands on its leaves sinks, the least and the most, a
-    /// share of its height: in the grass, never on it nor buried.
-    const SUNK: [f64; 2] = [0.2, 0.5];
+    const HAIR_M: f32 = 0.02;
 
     struct Planet {
         generator: Generator,
@@ -1052,15 +1378,28 @@ mod tests {
             }
         }
 
-        fn build(&self, node: Node) -> TerrainMesh {
-            let nothing = |_: Sector, _: [f64; 2], _: [f64; 2]| false;
-            build(
-                &self.generator,
-                Some(&self.flora),
-                node,
-                Some(PLANTS_AFAR),
-                &nothing,
-            )
+        /// A patch, and the plants it carries.
+        fn grown(&self, node: Node) -> (TerrainMesh, Vec<PlantRecord>) {
+            let samples = samples(&self.generator, node);
+            let flora = Some(&self.flora);
+            let mesh = build(&self.generator, flora, node, &samples, &Bare);
+            let built = Built::of(node.body, &mesh);
+            let bushes = node.depth + BUSHES_AFAR >= node.body.max_depth();
+            let mut planting = Planting::new(node, &built, bushes);
+            let sown = &mut crate::plants::Sown::default();
+            while !planting.step(&built.dense, sown, &self.generator, &self.flora, &Bare) {}
+            (mesh, planting.plants)
+        }
+
+        /// Where the default place's wood is, the ground under it, metres
+        /// from the body's centre, and the way north of it, all but.
+        fn wood(&self) -> (Column, DVec3, f64, DVec3) {
+            let grid = self.body.grid();
+            let wood = topology::place(grid, "0-9AR0000").unwrap().column;
+            let up = DVec3::from(grid.column_direction(wood));
+            let sample = self.body.sample(&self.generator, up.to_array(), 1.0);
+            let ground_m = self.body.radius_m() + sample.height_m;
+            (wood, up, ground_m, up.any_orthonormal_vector())
         }
 
         /// The ground a patch draws under a point, metres from the body's
@@ -1080,179 +1419,158 @@ mod tests {
         }
     }
 
-    /// With no foliage drawn a patch of a wood carries no plant, is built
-    /// bare and wears the wood's colour, as it does past the foliage drawn.
-    #[test]
-    fn with_no_foliage_drawn_a_wood_is_built_bare() {
-        let planet = Planet::new(1);
-        let wood = topology::place(planet.body.grid(), "0-9AR0000")
-            .unwrap()
-            .column;
-        let node = planet.node(wood, planet.body.max_depth());
-        let nothing = |_: Sector, _: [f64; 2], _: [f64; 2]| false;
-        let carried = |afar| build(&planet.generator, Some(&planet.flora), node, afar, &nothing);
-        let drawn = carried(Some(PLANTS_AFAR));
-        assert!(!drawn.foliage.is_empty() && !drawn.bare);
-        let none = carried(None);
-        assert!(none.foliage.is_empty() && none.bare);
-        assert_eq!(none.vertices.len(), drawn.vertices.len());
-        assert!(!plants(node, None));
+    /// The corners of a plant's mesh, metres about its foot.
+    fn corners(mesh: &scene::PlantMesh) -> impl Iterator<Item = (Vec3, bool)> + '_ {
+        let unit = |n: i16| f32::from(n) / f32::from(i16::MAX) * scene::PLANT_SPAN_M;
+        (mesh.vertices.iter()).map(move |v| (Vec3::from(v.position.map(unit)), v.stroke[1] > 0))
     }
 
-    /// A coarse patch stands a plant only where the ground it draws there
-    /// takes one: the same wood, its samples turned to rock, carries none.
-    #[test]
-    fn a_coarse_patch_stands_plants_only_where_its_ground_takes_them() {
-        let planet = Planet::new(1);
-        let wood = topology::place(planet.body.grid(), "0-9AR0000")
-            .unwrap()
-            .column;
-        let node = planet.node(wood, planet.body.max_depth() - 2);
-        let mesh = planet.build(node);
-        let side = planet.body.grid().side() >> node.depth;
-        let corner = [node.x, node.y].map(|n| n * side);
-        let nothing = |_: Sector, _: [f64; 2], _: [f64; 2]| false;
-        let stand = |samples: &[(DVec3, Sample)]| {
-            super::super::plants::standing(
-                &planet.generator,
-                &planet.flora,
-                node.sector,
-                corner,
-                side,
-                mesh.origin,
-                &mesh.vertices,
-                samples,
-                &nothing,
-            )
-            .len()
-        };
-        let drawn = samples(&planet.generator, node);
-        assert!(stand(&drawn) > 50, "{} plants in the wood", stand(&drawn));
-        let rock: Vec<_> = drawn
-            .iter()
-            .map(|&(at, sample)| {
-                (
-                    at,
-                    Sample {
-                        material: worldgen::Material::Rock,
-                        ..sample
-                    },
-                )
-            })
-            .collect();
-        assert_eq!(stand(&rock), 0, "plants stand on rock");
+    /// Where a point of its mesh is drawn, from its patch's origin.
+    fn drawn_at(plant: &PlantRecord, up: Vec3, at: Vec3) -> Vec3 {
+        let [x, y, z, _] = plant.forward.map(|n| f32::from(n) / f32::from(i16::MAX));
+        let x = Vec3::new(x, y, z).normalize();
+        let turned = x * at.x + up * at.y + x.cross(up) * at.z;
+        Vec3::from(plant.position) + turned * plant.scale
     }
 
-    /// A preset that draws plants nearer carries them on fewer depths: at
-    /// Light the 128 m patches stay bare, as no plant of theirs would be
-    /// drawn grown, and at Medium and Full they carry them.
-    #[test]
-    fn the_reach_says_how_far_patches_carry_plants() {
-        let planet = Planet::new(1);
-        let afar = |effects: Effects| afar(planet.body, effects.foliage_reach_m);
-        assert_eq!(afar(Effects::light()), 2);
-        assert_eq!(afar(Effects::medium()), PLANTS_AFAR);
-        assert_eq!(afar(Effects::default()), PLANTS_AFAR);
+    fn looking(position: DVec3, forward: DVec3, fov_y: f32) -> Viewpoint {
+        let up = position.normalize();
+        let back = -forward.normalize();
+        let right = up.cross(back).normalize_or(up.any_orthonormal_vector());
+        let rotation =
+            glam::DQuat::from_mat3(&glam::DMat3::from_cols(right, back.cross(right), back));
+        Viewpoint {
+            camera: Camera {
+                position,
+                rotation,
+                fov_y,
+                near: 0.1,
+            },
+            coarseness: 1.0,
+        }
     }
 
-    /// Every plant of every form, at every level that draws plants, stands
-    /// on the ground drawn under it: its lowest point is at or under that
-    /// ground at its root, and never more than a hair over it, on a slope
-    /// too. Its lowest point is its lowest wood drawn or the bottom of its
-    /// lowest card of leaves.
+    /// Patches carry plants only while they are drawn: none come while the
+    /// reach says none, those carried go as it stops or life does, and with
+    /// them goes the bigger ball a view culls a patch by.
+    #[test]
+    fn a_wood_carries_plants_only_while_they_are_drawn() {
+        let planet = Planet::new(1);
+        let (_, up, ground_m, north) = planet.wood();
+        let eyes = [looking(up * (ground_m + 1.7), north, 1.0)];
+        let reach = Some(Effects::light().plants_reach_m);
+        let mut terrain = Terrain::new(planet.body);
+        let mut carried: HashMap<PatchId, usize> = HashMap::new();
+        for (flora, reach, grows) in [
+            (Some(&planet.flora), None, false),
+            (Some(&planet.flora), reach, true),
+            (None, reach, false),
+            (Some(&planet.flora), reach, true),
+            (Some(&planet.flora), None, false),
+        ] {
+            terrain.set_reach(reach);
+            terrain.settle(&planet.generator, flora, &Bare, &eyes, 1.0);
+            for change in terrain.drain_changes() {
+                match change {
+                    TerrainChange::Grow(id, Some(plants)) => {
+                        carried.insert(id, plants.len());
+                    }
+                    TerrainChange::Grow(id, None) | TerrainChange::Remove(id) => {
+                        carried.remove(&id);
+                    }
+                    _ => {}
+                }
+            }
+            let plants: usize = carried.values().sum();
+            assert_eq!(plants > 100, grows, "{plants} plants at {reach:?}");
+            assert_eq!(!carried.is_empty(), grows, "{} patches", carried.len());
+            let planted = terrain.built.values().filter(|b| b.planted.is_some());
+            assert_eq!(planted.count(), carried.len());
+        }
+    }
+
+    /// However far plants are drawn, every patch drawn with ground nearer
+    /// than that is to carry them, and none past it lists any: a coarser one
+    /// than carries them is never drawn so near.
+    #[test]
+    fn every_patch_within_the_reach_carries_plants() {
+        let planet = Planet::new(1);
+        let finest = planet.body.max_depth();
+        for effects in [Effects::light(), Effects::medium(), Effects::default()] {
+            let reach = Some(effects.plants_reach_m);
+            let reach_m = f64::from(effects.plants_reach_m);
+            for afar in 0..finest {
+                let node = planet.node(planet.wood().0, finest - afar);
+                let drawn_m = if afar == 0 {
+                    0.0
+                } else {
+                    nearest_m(planet.body, afar)
+                };
+                for away_m in (0..60).map(|k| drawn_m + f64::from(k) * 100.0) {
+                    let own = wanted(node, away_m, reach);
+                    let bushes_m = reach_m.min(f64::from(BUSHES_M));
+                    assert!(
+                        away_m > reach_m || own != Wanted::Nothing,
+                        "{afar} at {away_m}"
+                    );
+                    assert!(
+                        away_m > bushes_m || own == Wanted::All,
+                        "{afar} at {away_m}"
+                    );
+                    assert!(away_m < reach_m * AHEAD || own == Wanted::Nothing);
+                }
+            }
+        }
+    }
+
+    /// Every plant, at every level that draws plants, stands on the ground
+    /// drawn under it, on a slope too: so none jumps as its patch splits,
+    /// and the lowest point of its mesh is never more than a hair over it.
     #[test]
     fn every_plant_stands_on_the_ground_drawn_under_it() {
+        let meshes = gaia::flora::meshes();
+        let lowest = meshes.each_ref().map(|mesh| {
+            let low = corners(mesh).map(|(at, _)| at.y);
+            low.fold(f32::INFINITY, f32::min)
+        });
+        let sunk_m = gaia::flora::SUNK_M as f32;
         let mut steepest = 1.0f32;
-        // Trees and undergrowth stood.
-        let mut stood = [0; 2];
+        let mut stood = [0; scene::PLANTS];
         for seed in [0x8d7e_6661_1e10_84c0, 1, 0xdead_beef] {
             let planet = Planet::new(seed);
-            let shapes = 0..planet.flora.shapes().len() as u32;
-            let forms: Vec<_> = shapes
-                .map(|index| super::super::plants::shape(&planet.flora, index))
-                .collect();
             let finest = planet.body.max_depth();
             let side = planet.body.grid().side();
             let woods = Sector::ALL
                 .into_iter()
                 .flat_map(|sector| (1..48).map(move |k| (sector, k)))
                 .map(|(sector, k)| Column::new(sector, (k * side / 48) as u16, (side / 3) as u16))
-                .filter(|column| {
-                    let node = planet.node(*column, finest);
-                    let corner = [node.x, node.y].map(|n| n * (side >> finest));
-                    let plants = planet.flora.plants(
-                        &planet.generator,
-                        column.sector,
-                        corner,
-                        side >> finest,
-                    );
-                    plants.len() >= 2
-                })
+                .filter(|&column| planet.grown(planet.node(column, finest)).1.len() >= 2)
                 .take(6);
             for column in woods {
                 for depth in finest - PLANTS_AFAR..=finest {
                     let node = planet.node(column, depth);
-                    let mesh = planet.build(node);
-                    for instance in &mesh.foliage {
-                        let axes = instance.axes.map(Vec3::from);
-                        let origin = Vec3::from(instance.origin);
-                        let up = axes[2].normalize();
-                        let (root_m, normal) = planet.ground(node, &mesh, origin);
+                    let (mesh, plants) = planet.grown(node);
+                    // A kilometre of wood tells no more by all its trees.
+                    let every = plants.len() / 400 + 1;
+                    for plant in plants.iter().step_by(every) {
+                        let foot = Vec3::from(plant.position);
+                        let up = (mesh.origin + foot.as_dvec3()).normalize().as_vec3();
+                        let (ground_m, normal) = planet.ground(node, &mesh, foot);
                         steepest = steepest.min(normal.dot(up));
-                        // On the ground its patch draws, whatever the
-                        // level: so it never jumps over the ground as its
-                        // patch splits.
-                        let origin_m = (mesh.origin + origin.as_dvec3()).length();
+                        let foot_m = (mesh.origin + foot.as_dvec3()).length();
+                        let off_m = foot_m - (ground_m - f64::from(sunk_m));
+                        // Read back along the up, the ground of a wide cell
+                        // is off by the square of its side.
+                        let cell_m = node.side_m() / f64::from(G);
                         assert!(
-                            (origin_m - root_m).abs() < 0.01,
-                            "seed {seed:x} depth {depth}: a plant stands {:.2} m off its ground",
-                            origin_m - root_m
+                            off_m.abs() < 0.01f64.max(cell_m * cell_m * 2e-5),
+                            "seed {seed:x} depth {depth}: a plant stands {off_m:.2} m off its ground"
                         );
-                        stood[usize::from(forms[instance.shape as usize].undergrowth)] += 1;
-                        let shape = &planet.flora.shapes()[instance.shape as usize];
-                        if !shape.wood_shows() {
-                            let sinks = shape.crown().iter().map(|puff| {
-                                let [x, y, z] = puff.middle.map(|p| p as f32);
-                                let middle = origin
-                                    + axes[0] * (x - 0.5)
-                                    + axes[1] * (y - 0.5)
-                                    + axes[2] * z;
-                                let height_m = f64::from(axes[2].length()) * puff.radii[1];
-                                let bottom_m =
-                                    (mesh.origin + middle.as_dvec3()).length() - height_m;
-                                let (ground_m, _) = planet.ground(node, &mesh, middle);
-                                (ground_m - bottom_m) / height_m
-                            });
-                            let deepest = sinks.fold(f64::NEG_INFINITY, f64::max);
-                            assert!(
-                                (SUNK[0]..=SUNK[1]).contains(&deepest),
-                                "seed {seed:x} depth {depth}: shape {} sinks {deepest:.2} of its lowest mass at {column:?}",
-                                instance.shape,
-                            );
-                        }
-                        for (form, mesh_of) in
-                            forms[instance.shape as usize].forms.iter().enumerate()
-                        {
-                            let drawn = &mesh_of.indices
-                                [mesh_of.drawn.start as usize..mesh_of.drawn.end as usize];
-                            let lowest_m = drawn
-                                .iter()
-                                .map(|&k| {
-                                    let vertex = &mesh_of.vertices[k as usize];
-                                    let [x, y, z] = vertex.position;
-                                    let card = vertex.card[2] * axes[2].length() * CUT;
-                                    let at = origin + axes[0] * x + axes[1] * y + axes[2] * z
-                                        - up * card;
-                                    (mesh.origin + at.as_dvec3()).length()
-                                })
-                                .fold(f64::INFINITY, f64::min);
-                            let over_m = lowest_m - root_m;
-                            assert!(
-                                over_m <= HAIR_M,
-                                "seed {seed:x} depth {depth}: shape {} in form {form} stands {over_m:.2} m over the ground at {column:?}",
-                                instance.shape,
-                            );
-                        }
+                        let kind = usize::from(plant.kind);
+                        stood[kind] += 1;
+                        let over_m = lowest[kind] * plant.scale - sunk_m;
+                        assert!(over_m <= HAIR_M, "kind {kind} stands {over_m:.2} m over");
+                        assert!(depth + BUSHES_AFAR >= finest || kind < scene::TREES);
                     }
                 }
             }
@@ -1263,117 +1581,199 @@ mod tests {
             steepest < 0.9,
             "the steepest ground under a plant: {steepest}"
         );
+        assert!(stood.iter().all(|&n| n >= 30), "of each kind: {stood:?}");
+    }
+
+    /// Which trees stand is the world's to say, never the patch's that draws
+    /// them: a square of wood holds the same ones at every level.
+    #[test]
+    fn the_same_trees_stand_at_every_level() {
+        let planet = Planet::new(1);
+        let grid = planet.body.grid();
+        let finest = planet.body.max_depth();
+        let (wood, ..) = planet.wood();
+        let whole = planet.node(wood, finest - 4);
+        let side = grid.side() >> whole.depth;
+        let corner = [whole.x, whole.y].map(|n| n * side);
+        let standing = |depth: u32| {
+            let own = grid.side() >> depth;
+            let nodes = (0..side.div_ceil(own).pow(2)).map(|k| {
+                let across = side.div_ceil(own);
+                let at = [k % across, k / across].map(|n| n * own);
+                let [u, v] = [corner[0] + at[0], corner[1] + at[1]];
+                planet.node(Column::new(whole.sector, u as u16, v as u16), depth)
+            });
+            let mut trees: Vec<[u16; 2]> = nodes
+                .flat_map(|node| {
+                    let (mesh, plants) = planet.grown(node);
+                    let trees = plants
+                        .into_iter()
+                        .filter(|p| usize::from(p.kind) < scene::TREES);
+                    trees.map(move |plant| {
+                        let foot = mesh.origin + Vec3::from(plant.position).as_dvec3();
+                        let root = grid.column_of(grid.surface_point(foot.normalize().to_array()));
+                        [root.u, root.v]
+                    })
+                })
+                .filter(|&[u, v]| {
+                    let inside = |n: u16, from: u32| (from..from + side).contains(&u32::from(n));
+                    inside(u, corner[0]) && inside(v, corner[1])
+                })
+                .collect();
+            trees.sort_unstable();
+            trees
+        };
+        let fine = standing(finest);
+        assert!(fine.len() > 100, "{} trees", fine.len());
+        for depth in finest - PLANTS_AFAR..finest {
+            assert!(standing(depth) == fine, "other trees at depth {depth}");
+        }
+    }
+
+    /// The finest patches draw each tree the flora roots there, in its own
+    /// column, its wood where its trunk stops a body, bent the same way.
+    #[test]
+    fn a_tree_is_drawn_where_its_trunk_stops_a_body() {
+        let planet = Planet::new(1);
+        let (sphere, grid) = (planet.generator.sphere(), planet.body.grid());
+        let meshes = gaia::flora::meshes();
+        let finest = planet.body.max_depth();
+        let side = grid.side() >> finest;
+        let (root, ..) = planet.wood();
+        let near = |k: u32| (-6i32..=6).map(move |d| (k as i32 + d) as u32);
+        let middle = planet.node(root, finest);
+        let (mut trees, mut leaning) = (0, 0);
+        for node in
+            near(middle.y).flat_map(|y| near(middle.x).map(move |x| Node { x, y, ..middle }))
+        {
+            let (mesh, plants) = planet.grown(node);
+            let corner = [node.x, node.y].map(|n| n * side);
+            let sown = planet
+                .flora
+                .trees(&planet.generator, node.sector, corner, side);
+            let rooted = |tree: gaia::flora::Grown| Some((tree, tree.rooted(&planet.generator)?));
+            let sown: Vec<_> = sown.into_iter().filter_map(rooted).collect();
+            let drawn = plants.iter().filter(|p| usize::from(p.kind) < scene::TREES);
+            assert_eq!(drawn.clone().count(), sown.len());
+            for ((tree, root), plant) in sown.iter().zip(drawn) {
+                trees += 1;
+                let foot = mesh.origin + Vec3::from(plant.position).as_dvec3();
+                let column = grid.column_of(grid.surface_point(foot.normalize().to_array()));
+                assert_eq!(column, root.column);
+                let up = foot.normalize().as_vec3();
+                let wood: Vec<Vec3> = corners(&meshes[usize::from(plant.kind)])
+                    .filter(|&(_, wood)| wood)
+                    .map(|(at, _)| drawn_at(plant, up, at))
+                    .collect();
+                for ([du, dv], layers) in tree.trunk(sphere) {
+                    // Over the roots, which spread past the trunk.
+                    for layer in layers.filter(|&layer| layer >= 3) {
+                        let column = Column::new(
+                            node.sector,
+                            (i32::from(root.column.u) + du) as u16,
+                            (i32::from(root.column.v) + dv) as u16,
+                        );
+                        let block = topology::Address::new(column, root.h + layer as i16);
+                        let block = DVec3::from(sphere.block_centre(block)) - mesh.origin;
+                        let block = block.as_vec3();
+                        // Its rings stand up to two metres apart along it.
+                        let apart = |at: &Vec3| {
+                            let off = *at - block;
+                            let over = off.dot(up);
+                            match over.abs() < 2.0 {
+                                true => (off - up * over).length(),
+                                false => f32::INFINITY,
+                            }
+                        };
+                        let away_m = wood.iter().map(apart).fold(f32::INFINITY, f32::min);
+                        assert!(
+                            away_m < 0.8,
+                            "{tree:?} layer {layer}: {away_m} m off its wood"
+                        );
+                        let off = block - Vec3::from(plant.position);
+                        leaning += usize::from((off - up * off.dot(up)).length() > 1.5);
+                    }
+                }
+            }
+        }
         assert!(
-            stood.iter().all(|&n| n >= 100),
-            "trees and undergrowth: {stood:?}"
+            trees >= 50 && leaning >= 50,
+            "{trees} trees, {leaning} leaning blocks"
         );
     }
 
-    /// The finest patches draw a tree in the blocks it fills: each block's
-    /// middle in its own column, at its own layer over the root's, all of
-    /// them lifted alike onto the ground drawn at the root, within the root
-    /// block. Undergrowth leans with the ground, and stops no body.
+    /// Once the world stands, a body going through it at speed sees no wood
+    /// blink out: a patch drawn without the plants it would carry never
+    /// takes the place of one that had them, and those near never stand
+    /// bare.
     #[test]
-    fn a_tree_is_drawn_in_the_blocks_it_fills() {
+    fn no_patch_gives_way_to_one_whose_plants_are_not_listed() {
         let planet = Planet::new(1);
-        let sphere = planet.generator.sphere();
-        let side = sphere.blocks().side();
-        let sector = Sector::ALL[0];
+        let (_, up, ground_m, north) = planet.wood();
+        let mut terrain = Terrain::new(planet.body);
+        let mut held: HashSet<PatchId> = HashSet::new();
         let finest = planet.body.max_depth();
-        let node = (1..30)
-            .map(|k| {
-                planet.node(
-                    Column::new(sector, (k * side / 32) as u16, (side / 2) as u16),
-                    finest,
-                )
-            })
-            .find(|node| {
-                let corner = [node.x, node.y].map(|n| n * (side >> finest));
-                let plants = planet
-                    .flora
-                    .plants(&planet.generator, sector, corner, side >> finest);
-                let shapes = planet.flora.shapes();
-                let trees = plants
-                    .iter()
-                    .filter(|plant| shapes[usize::from(plant.shape)].wood_shows());
-                trees.count() >= 2
-            })
-            .expect("a wood");
-        let corner = [node.x, node.y].map(|n| n * (side >> finest));
-        let mesh = planet.build(node);
-        let plants = planet
-            .flora
-            .plants(&planet.generator, sector, corner, side >> finest);
-        assert_eq!(mesh.foliage.len(), plants.len());
-        let mut trees = 0;
-        for (plant, instance) in plants.iter().zip(&mesh.foliage) {
-            let shape = &planet.flora.shapes()[usize::from(plant.shape)];
-            if !shape.wood_shows() {
-                continue;
+        for frame in 0..240 {
+            let ahead = (up + north * (f64::from(frame) * 1.5 / ground_m)).normalize();
+            let eyes = [looking(ahead * (ground_m + 40.0), north - up * 0.3, 1.0)];
+            let flora = Some(&planet.flora);
+            let drawn = match frame {
+                0 => terrain.settle(&planet.generator, flora, &Bare, &eyes, 1.8),
+                _ => {
+                    let budget = &mut Budget::frame(None);
+                    terrain.update(&planet.generator, flora, &Bare, &eyes, 1.8, budget)
+                }
+            };
+            let had = held.clone();
+            for change in terrain.drain_changes() {
+                match change {
+                    TerrainChange::Grow(id, Some(_)) => {
+                        held.insert(id);
+                    }
+                    TerrainChange::Grow(id, None) | TerrainChange::Remove(id) => {
+                        held.remove(&id);
+                    }
+                    _ => {}
+                }
             }
-            trees += 1;
-            let axes = instance.axes.map(Vec3::from);
-            let up = axes[2].normalize();
-            let placed = |p: [i32; 3]| {
-                let middle = [p[0] as f32, p[1] as f32, p[2] as f32 + 0.5];
-                Vec3::from(instance.origin)
-                    + axes[0] * middle[0]
-                    + axes[1] * middle[1]
-                    + axes[2] * middle[2]
-            };
-            let lift = |p: [i32; 3], turned: [i32; 3]| {
-                let root = plant.root;
-                let column = Column::new(
-                    sector,
-                    (i32::from(root.column.u) + turned[0]) as u16,
-                    (i32::from(root.column.v) + turned[1]) as u16,
-                );
-                let block = Address::new(column, root.h + turned[2] as i16);
-                let exact = (DVec3::from(sphere.block_centre(block)) - mesh.origin).as_vec3();
-                let off = placed(p) - exact;
-                let across = (off - up * off.dot(up)).length();
-                assert!(
-                    across < 0.01,
-                    "{plant:?} block {p:?} is {across} m off its column"
-                );
-                off.dot(up)
-            };
-            let mut blocks = shape.blocks().zip(planet.flora.blocks(*plant));
-            let ((p, _), (turned, _)) = blocks.next().expect("a plant has blocks");
-            let lifted = lift(p, turned);
-            let block_m = topology::BLOCK_M as f32;
-            assert!(
-                (-0.01..block_m + 0.01).contains(&lifted),
-                "{plant:?} lifted {lifted} m"
-            );
-            for ((p, _), (turned, _)) in blocks {
-                let off = lift(p, turned) - lifted;
-                assert!(
-                    off.abs() < 0.01,
-                    "{plant:?} block {p:?} is {off} m off its layer"
-                );
+            let bare =
+                |node: &Node| node.depth + PLANTS_AFAR >= finest && !had.contains(&node.id());
+            let drawn: HashSet<PatchId> = drawn.into_iter().flatten().collect();
+            for node in terrain
+                .built
+                .keys()
+                .filter(|node| drawn.contains(&node.id()))
+            {
+                if frame == 0 || !bare(node) {
+                    continue;
+                }
+                assert!(far(*node), "frame {frame}: {:?} is bare", node.id());
+                let over = (1..=node.depth).map(|up| Node {
+                    depth: node.depth - up,
+                    x: node.x >> up,
+                    y: node.y >> up,
+                    ..*node
+                });
+                for over in over {
+                    assert!(
+                        !had.contains(&over.id()),
+                        "frame {frame}: {:?} blinks",
+                        over.id()
+                    );
+                }
             }
         }
-        assert!(trees >= 2, "{trees} trees");
     }
 
-    /// A plant whose painted shape meets the view is drawn: from an eye low
+    /// A plant that meets the view is drawn: from an eye low
     /// in a wood and walking through it, turned through a full circle and
     /// from the feet to overhead, at each preset's reach, every patch with
-    /// a mass of leaves or a piece of wood of its plants in the view, past
-    /// the near plane and within the reach, is among the patches drawn.
+    /// an end of one of its plants in the view, past the near plane and
+    /// within the reach, is among the patches drawn.
     #[test]
     fn every_plant_in_view_is_drawn() {
         let planet = Planet::new(1);
-        let grid = planet.body.grid();
-        let wood = topology::place(grid, "0-9AR0000").unwrap().column;
-        let up = DVec3::from(grid.column_direction(wood));
-        let ground_m = planet.body.radius_m()
-            + planet
-                .body
-                .sample(&planet.generator, up.to_array(), 1.0)
-                .height_m;
-        let north = up.any_orthonormal_vector();
+        let (_, up, ground_m, north) = planet.wood();
         let east = up.cross(north);
         // The eye stands low, then higher as a boom hangs it, stepping
         // forward through the trunks.
@@ -1381,55 +1781,46 @@ mod tests {
             .into_iter()
             .map(|(ahead_m, over_m)| up * (ground_m + over_m) + north * ahead_m)
             .collect();
-        let camera = |position: DVec3, forward: DVec3, fov_y: f32| {
-            let up = position.normalize();
-            let back = -forward.normalize();
-            let right = up.cross(back).normalize_or(north);
-            let rotation =
-                glam::DQuat::from_mat3(&glam::DMat3::from_cols(right, back.cross(right), back));
-            Viewpoint {
-                camera: Camera {
-                    position,
-                    rotation,
-                    fov_y,
-                    near: 0.1,
-                },
-                coarseness: 1.0,
-            }
-        };
         let aspect = 16.0 / 9.0;
-        let nothing = |_: Sector, _: [f64; 2], _: [f64; 2]| false;
+        // The ends of each mesh, the way of every corner and side of a cube.
+        let ways: Vec<Vec3> = (0..27)
+            .map(|k| Vec3::new((k % 3) as f32, (k / 3 % 3) as f32, (k / 9) as f32) - Vec3::ONE)
+            .collect();
+        let ends = gaia::flora::meshes().map(|mesh| {
+            let far = |way: &Vec3| {
+                let along = |a: &Vec3, b: &Vec3| a.dot(*way).total_cmp(&b.dot(*way));
+                corners(&mesh).map(|(at, _)| at).max_by(along).unwrap()
+            };
+            ways.iter().map(far).collect::<Vec<Vec3>>()
+        });
         let mut missed = Vec::new();
         for effects in [Effects::light(), Effects::medium(), Effects::default()] {
-            let reach_m = f64::from(effects.foliage_reach_m);
+            let reach_m = f64::from(effects.plants_reach_m);
             let mut terrain = Terrain::new(planet.body);
-            terrain.set_reach(Some(effects.foliage_reach_m));
-            let mut meshes: HashMap<PatchId, TerrainMesh> = HashMap::new();
-            // Each shape's points as painted, blocks about its root: every
-            // mass's middle and every corner of its wood.
-            let mut shapes: HashMap<u32, Vec<Vec3>> = HashMap::new();
+            terrain.set_reach(Some(effects.plants_reach_m));
+            let mut origins: HashMap<PatchId, DVec3> = HashMap::new();
+            let mut plants: HashMap<PatchId, Vec<PlantRecord>> = HashMap::new();
             for &eye in &eyes {
-                let ahead = camera(eye, north, 1.0);
+                let ahead = looking(eye, north, 1.0);
                 terrain.settle(
                     &planet.generator,
                     Some(&planet.flora),
-                    &nothing,
+                    &Bare,
                     &[ahead],
                     aspect,
                 );
                 for change in terrain.drain_changes() {
                     match change {
                         TerrainChange::Add(id, mesh) => {
-                            meshes.insert(id, mesh);
+                            origins.insert(id, mesh.origin);
                         }
-                        TerrainChange::Remove(id) => {
-                            meshes.remove(&id);
+                        TerrainChange::Grow(id, Some(own)) => {
+                            plants.insert(id, own);
                         }
-                        TerrainChange::Paint(index, shape) => {
-                            let points = shape.forms[0].vertices.iter().map(|v| Vec3::from(v.mass));
-                            shapes.insert(index, points.collect());
+                        TerrainChange::Grow(id, None) | TerrainChange::Remove(id) => {
+                            plants.remove(&id);
                         }
-                        TerrainChange::Unpaint => shapes.clear(),
+                        TerrainChange::Plants(_) => {}
                     }
                 }
                 // The patches drawn from here, whichever way the eye turns:
@@ -1437,14 +1828,14 @@ mod tests {
                 let around: HashSet<PatchId> = [up, -up, north, -north, east, -east]
                     .into_iter()
                     .flat_map(|axis| {
-                        let wide = camera(eye, axis + north * 1e-3, 2.4);
+                        let wide = looking(eye, axis + north * 1e-3, 2.4);
                         terrain.update(
                             &planet.generator,
                             Some(&planet.flora),
-                            &nothing,
+                            &Bare,
                             &[wide],
                             1.0,
-                            &mut Budget::frame(),
+                            &mut Budget::frame(None),
                         )
                     })
                     .flatten()
@@ -1454,15 +1845,15 @@ mod tests {
                         let pitch = pitch_deg.to_radians();
                         let level = north * bearing.cos() + east * bearing.sin();
                         let forward = level * pitch.cos() + up * pitch.sin();
-                        let view = camera(eye, forward, 1.0);
+                        let view = looking(eye, forward, 1.0);
                         let drawn: HashSet<PatchId> = terrain
                             .update(
                                 &planet.generator,
                                 Some(&planet.flora),
-                                &nothing,
+                                &Bare,
                                 &[view],
                                 aspect,
-                                &mut Budget::frame(),
+                                &mut Budget::frame(None),
                             )
                             .into_iter()
                             .flatten()
@@ -1479,18 +1870,17 @@ mod tests {
                                 && at.y.abs() <= depth * half_y.tan()
                         };
                         for id in around.difference(&drawn) {
-                            let Some(mesh) = meshes.get(id) else { continue };
-                            let in_view = mesh.foliage.iter().any(|plant| {
-                                let axes = plant.axes.map(|axis| Vec3::from(axis).as_dvec3());
-                                let root = mesh.origin + Vec3::from(plant.origin).as_dvec3();
-                                shapes[&plant.shape].iter().any(|p| {
-                                    let p = p.as_dvec3();
-                                    seen(root + axes[0] * p.x + axes[1] * p.y + axes[2] * p.z)
+                            let Some(own) = plants.get(id) else { continue };
+                            let in_view = own.iter().any(|plant| {
+                                let foot = origins[id] + Vec3::from(plant.position).as_dvec3();
+                                let up = foot.normalize().as_vec3();
+                                (ends[usize::from(plant.kind)].iter()).any(|&end| {
+                                    seen(origins[id] + drawn_at(plant, up, end).as_dvec3())
                                 })
                             });
                             if in_view {
                                 missed.push((
-                                    effects.foliage_reach_m,
+                                    effects.plants_reach_m,
                                     eye,
                                     bearing.to_degrees(),
                                     pitch_deg,
@@ -1543,8 +1933,7 @@ mod tests {
             },
             coarseness: 1.0,
         };
-        let nothing = |_: Sector, _: [f64; 2], _: [f64; 2]| false;
-        terrain.settle(&planet.generator, None, &nothing, &[ahead], 16.0 / 9.0);
+        terrain.settle(&planet.generator, None, &Bare, &[ahead], 16.0 / 9.0);
         assert_eq!(terrain.ground_run_m(eye, up, 256.0), None, "the sky");
         // From 30 m up, at the ground 10, 50 and 250 m off: in where the
         // line meets the ground drawn, by the generator's ground.
@@ -1568,6 +1957,176 @@ mod tests {
                 (run_m - away_m).abs() < spacing_m * 4.0,
                 "{off_m} m off: in at {run_m} m, the generator's ground at {away_m} m"
             );
+        }
+    }
+
+    /// What an eye that moves a frame at a time is shown of the plants a
+    /// place grows.
+    struct Watch<'a> {
+        planet: &'a Planet,
+        terrain: Terrain,
+        /// By the patch that carries them, the columns they are rooted in.
+        carried: HashMap<PatchId, HashSet<Column>>,
+        origins: HashMap<PatchId, DVec3>,
+        /// Every plant sown, where, and whether it is a tree.
+        standing: Vec<(Column, SurfacePoint, DVec3, bool)>,
+        drawn: Vec<bool>,
+        casting: Vec<bool>,
+        frame: usize,
+    }
+
+    impl<'a> Watch<'a> {
+        /// Over one in a few of the plants about a column, as far as any is
+        /// drawn.
+        fn new(planet: &'a Planet, middle: Column) -> Watch<'a> {
+            let grid = planet.body.grid();
+            let around = (3500.0 / topology::BLOCK_M) as u32;
+            let corner = [middle.u, middle.v].map(|c| u32::from(c) - around);
+            let (generator, side) = (&planet.generator, 2 * around);
+            let mut sown = planet.flora.trees(generator, middle.sector, corner, side);
+            let near = (1400.0 / topology::BLOCK_M) as u32;
+            let inner = corner.map(|c| c + around - near);
+            sown.extend(
+                planet
+                    .flora
+                    .bushes(generator, middle.sector, inner, 2 * near),
+            );
+            let standing = sown.iter().step_by(11).map(|plant| {
+                let up = DVec3::from(grid.column_direction(plant.root));
+                let over_m = planet.body.radius_m() + generator.sample(up.to_array()).height_m;
+                let point = SurfacePoint::center_of(plant.root);
+                (plant.root, point, up * over_m, plant.is_tree())
+            });
+            let standing: Vec<_> = standing.collect();
+            Watch {
+                planet,
+                terrain: Terrain::new(planet.body),
+                carried: HashMap::new(),
+                origins: HashMap::new(),
+                drawn: vec![false; standing.len()],
+                casting: vec![false; standing.len()],
+                standing,
+                frame: 0,
+            }
+        }
+
+        /// Empties the world, to go another way over it.
+        fn begin(&mut self) {
+            self.terrain = Terrain::new(self.planet.body);
+            self.carried.clear();
+            self.drawn.fill(false);
+            self.casting.fill(false);
+            self.frame = 0;
+        }
+
+        /// One frame from an eye; the plants drawn, or casting, the frame
+        /// before and not now, by how far they stand and whether they are
+        /// trees.
+        fn see(&mut self, eye: DVec3, forward: DVec3) -> Vec<(f64, bool)> {
+            let (planet, eyes) = (self.planet, [looking(eye, forward, 1.0)]);
+            let flora = Some(&planet.flora);
+            if self.frame == 0 {
+                self.terrain
+                    .settle(&planet.generator, flora, &Bare, &eyes, 1.8);
+            } else {
+                let budget = &mut Budget::frame(None);
+                self.terrain
+                    .update(&planet.generator, flora, &Bare, &eyes, 1.8, budget);
+            }
+            let grid = planet.body.grid();
+            for change in self.terrain.drain_changes() {
+                match change {
+                    TerrainChange::Add(id, mesh) => {
+                        self.origins.insert(id, mesh.origin);
+                    }
+                    TerrainChange::Grow(id, Some(plants)) => {
+                        let origin = self.origins[&id];
+                        let columns = plants.iter().map(|plant| {
+                            let at = origin + Vec3::from(plant.position).as_dvec3();
+                            grid.column_of(grid.surface_point(at.normalize().to_array()))
+                        });
+                        self.carried.insert(id, columns.collect());
+                    }
+                    TerrainChange::Grow(id, None) | TerrainChange::Remove(id) => {
+                        self.carried.remove(&id);
+                    }
+                    TerrainChange::Plants(_) => {}
+                }
+            }
+            let casters: HashSet<PatchId> = self.terrain.shadow_patches().iter().copied().collect();
+            let mut gone = Vec::new();
+            for (k, &(root, point, at, tree)) in self.standing.iter().enumerate() {
+                let node = self.terrain.drawn_over(point).expect("ground everywhere").0;
+                let carried = self.carried.get(&node.id());
+                let drawn = carried.is_some_and(|columns| columns.contains(&root));
+                let [trees_m, bushes_m] = self.terrain.carries_m().map(f64::from);
+                let away_m = at.distance(eye);
+                let casting = (0..=planet.body.max_depth()).any(|depth| {
+                    let id = Node::over(planet.body, point, depth).id();
+                    casters.contains(&id)
+                        && (self.carried.get(&id)).is_some_and(|columns| columns.contains(&root))
+                });
+                let went = self.drawn[k] && !drawn || self.casting[k] && !casting;
+                if went && away_m < if tree { trees_m } else { bushes_m } {
+                    gone.push((away_m, tree));
+                }
+                (self.drawn[k], self.casting[k]) = (drawn, casting);
+            }
+            self.frame += 1;
+            gone
+        }
+    }
+
+    /// A plant that stands is drawn, and casts its shadow: over a wood,
+    /// however the eye goes, on foot, in flight, away again, up its boom or
+    /// turning about, none there in a frame is missing in the next, as near
+    /// as the patches say they carry them.
+    #[test]
+    fn no_plant_in_reach_ever_goes() {
+        let planet = Planet::new(1);
+        let grid = planet.body.grid();
+        let place = topology::place(grid, "0-5N5F9BG").unwrap().column;
+        let up = DVec3::from(grid.column_direction(place));
+        let ground_m = planet.body.radius_m() + planet.generator.sample(up.to_array()).height_m;
+        let north = up.any_orthonormal_vector();
+        let east = up.cross(north);
+        let at = |ahead_m: f64, over_m: f64| {
+            (up + north * (ahead_m / ground_m)).normalize() * (ground_m + over_m)
+        };
+        let down = north - up * 0.2;
+        type Path<'a> = Box<dyn Fn(f64) -> (DVec3, DVec3) + 'a>;
+        let paths: [(&str, Path); 5] = [
+            ("walks", Box::new(|k| (at(k * 0.15, 3.0), north))),
+            ("flies", Box::new(|k| (at(k * 1.5, 67.0), down))),
+            ("backs", Box::new(|k| (at(900.0 - k * 1.5, 67.0), down))),
+            (
+                "climbs",
+                Box::new(|k| {
+                    let boom_m = 21.0 - 19.0 * (k / 95.0).cos();
+                    (at(0.0, 3.0) + (up * 0.3 - north) * boom_m, north)
+                }),
+            ),
+            (
+                "turns",
+                Box::new(|k| {
+                    let way = north * (k / 95.0).cos() + east * (k / 95.0).sin();
+                    (at(0.0, 3.0) - way * 6.0, way)
+                }),
+            ),
+        ];
+        let mut watch = Watch::new(&planet, place);
+        for (name, path) in paths {
+            watch.begin();
+            for k in 0..600 {
+                let (eye, forward) = path(f64::from(k));
+                let gone = watch.see(eye, forward);
+                assert!(
+                    gone.is_empty(),
+                    "an eye {name}, frame {k}: {} plants go, the first {:?}",
+                    gone.len(),
+                    gone[0]
+                );
+            }
         }
     }
 }

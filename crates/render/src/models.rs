@@ -93,11 +93,7 @@ pub struct Models {
 
 /// The sides of cubes with the vertex stage of a model in front.
 pub(crate) fn source() -> String {
-    format!(
-        "{}\n{}",
-        include_str!("shaders/cubes.wgsl"),
-        include_str!("shaders/model.wgsl")
-    )
+    format!("{}\n{}", crate::wgsl!("cubes"), crate::wgsl!("model"))
 }
 
 impl Models {
@@ -169,7 +165,7 @@ impl Models {
                 format,
                 PipelineSpec {
                     label: "textured model",
-                    source: include_str!("shaders/textured.wgsl"),
+                    source: crate::wgsl!("textured"),
                     layouts: &[layout, &instance_layout, picture_layout, &material_layout],
                     buffers: textured_buffers,
                     surface,

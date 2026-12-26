@@ -251,8 +251,6 @@ export const pt: Messages = {
 	'engine.settings.videoPlay': 'Vídeos tocam até',
 	'engine.settings.pictureReach': 'Imagens desenhadas até',
 	'engine.settings.modelReach': 'Modelos desenhados até',
-	'engine.settings.plantsNear': 'Plantas folha a folha até',
-	'engine.settings.plantsMid': 'Plantas em tufos até',
 	'engine.settings.plantsReach': 'Plantas desenhadas até',
 	'engine.settings.undergrowth': 'Flores e arbustos',
 	'engine.settings.metresABlock': '{n} m por bloco',
