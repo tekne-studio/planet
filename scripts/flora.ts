@@ -52,7 +52,7 @@ async function inPage(asked: Asked) {
 	let settled = false;
 	const engine = await engineModule.Engine.create(canvas, (json: string) => {
 		if (JSON.parse(json).type === 'settled') settled = true;
-	});
+	}, '{}');
 	const frame = () => new Promise((done) => requestAnimationFrame(done));
 	const frames = async (count: number) => {
 		for (let at = 0; at < count; at++) await frame();
