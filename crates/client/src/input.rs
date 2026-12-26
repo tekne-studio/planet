@@ -53,8 +53,6 @@ pub enum Key {
     ToggleMode,
     /// Explore another planet: a fresh random seed.
     NewSeed,
-    /// Wear the next avatar on offer.
-    NextAvatar,
     /// Swing the camera to the eye, or out of it: first person and third.
     FirstPerson,
     /// The pointer's button while a plugin has the pointer: what its hand

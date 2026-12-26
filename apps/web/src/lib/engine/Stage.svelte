@@ -626,8 +626,7 @@
 
 	// Escape closes the panel, as it drops a plugin's hand in the engine. A
 	// field that took the key for itself (a name being edited, the chat) says
-	// so with preventDefault, and keeps its panel. V opens the choice of an
-	// avatar and O opens and closes the
+	// so with preventDefault, and keeps its panel. O opens and closes the
 	// settings, unless typed into a field or the keys are lent to a plugin;
 	// opening them frees the pointer, for the panel to be used.
 	function onKey(event: KeyboardEvent) {
@@ -635,11 +634,6 @@
 		if (event.defaultPrevented || dialog || dressing) return;
 		if (event.key === 'Escape' && opened) return show(null);
 		if (event.repeat || event.ctrlKey || event.metaKey || event.altKey || lent || typing(event.target)) return;
-		// Taken here, so the engine's own V, the next avatar, hears nothing.
-		if (event.code === 'KeyV') {
-			event.preventDefault();
-			return chooseAvatar();
-		}
 		if (event.code !== 'KeyO') return;
 		toggle('settings');
 		if (opened === 'settings') view?.release();
@@ -875,9 +869,6 @@
 					<plugin.Button {...layerOf(plugin.name)} />
 				{/if}
 			{/each}
-			{#if touch.current}
-				<IconButton icon="shirt" label={t('engine.avatars')} onclick={chooseAvatar} />
-			{/if}
 			{#if stats?.calls}
 				<IconButton
 					icon="wind"
@@ -970,6 +961,7 @@
 					onclick={() => toggle('here')}
 				/>
 			{/if}
+			<IconButton icon="person-standing" label={t('engine.avatars')} aria-expanded={dressing} onclick={chooseAvatar} />
 			<IconButton icon="settings" label={t('engine.settings')} aria-expanded={opened === 'settings'} onclick={() => toggle('settings')} />
 			{#if touch.current}
 				<IconButton icon="circle-help" label={t('engine.help')} aria-expanded={opened === 'help'} onclick={() => toggle('help')} />
@@ -989,7 +981,7 @@
 				</span>
 			{/snippet}
 			{#if onsignin}<Button variant="ghost" onclick={onsignin}>{t('door.signIn')}</Button>{/if}
-			<Button variant="ghost" onclick={chooseAvatar}>{t('engine.avatars')}</Button>
+			<Button variant="ghost" onclick={chooseAvatar}><Icon name="person-standing" />{t('engine.avatars')}</Button>
 			<ul class="here">
 				{#if session === 'online'}
 					<li class="you">

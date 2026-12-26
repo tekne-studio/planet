@@ -3,7 +3,7 @@
 use std::sync::Arc;
 use std::time::Instant;
 
-use client::{Client, Event, Field, Input, Key, Tap, WHEEL_PT_A_LINE, keys};
+use client::{Chord, Client, Command, Event, Field, Input, Key, Tap, WHEEL_PT_A_LINE, keys};
 
 use crate::assets;
 use render::{Gpu, Renderer, View, surface_configuration, wgpu};
@@ -458,7 +458,7 @@ impl ApplicationHandler for App {
                 let name = format!("{code:?}");
                 let asked = self.client.asks(&name, chord);
                 let lent = self.client.controls_lent();
-                keys::press(
+                let taken = keys::press(
                     &mut self.input,
                     &name,
                     chord,
@@ -466,6 +466,16 @@ impl ApplicationHandler for App {
                     asked,
                     lent,
                 );
+                // This shell's own key: it has no page to choose an avatar in.
+                // One a game or a plugin has is theirs, and never comes here.
+                if code == KeyCode::KeyV
+                    && down
+                    && !event.repeat
+                    && !taken
+                    && chord == Chord::default()
+                {
+                    self.client.command(Command::NextAvatar);
+                }
             }
             WindowEvent::RedrawRequested => {
                 stage.draw(&mut self.client, &mut self.input);

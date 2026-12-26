@@ -2,7 +2,7 @@
 //! while it does, and every way they come back without the holder asking.
 
 use client::{
-    Chord, Client, Command, Event, Host, Input, Key, KeyAsk, Look, Pad, Plugin, Recipe, Turn, keys,
+    Chord, Client, Event, Host, Input, Key, KeyAsk, Look, Pad, Plugin, Recipe, Turn, keys,
 };
 use glam::{DQuat, DVec3};
 use protocol::server_message;
@@ -317,43 +317,27 @@ fn press_and_leave_are_refused_alike_while_nobody_holds_them() {
     }
 }
 
-/// Serves what the client asked for from the committed assets.
-fn serve(client: &mut Client) {
-    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../assets");
-    for request in client.drain_asset_requests() {
-        let bytes = std::fs::read(root.join(&request.path)).map_err(|e| e.to_string());
-        client.asset_loaded(request.id, bytes);
-    }
-}
-
 #[test]
 fn the_bodys_keys_wait_while_they_are_lent() {
-    // The next avatar's key, heard while a game holds the controls, wears
+    // The key that takes off, heard while a game holds the controls, does
     // nothing: a key of the console's may be one of the body's on foot.
     let mut client = client();
-    client.command(Command::SetAvatar {
-        path: "avatars/Skull.vrm".into(),
-        proof: String::new(),
-    });
-    serve(&mut client);
     play(&mut client, "one");
+    client.drain_events();
     let mut input = Input::default();
     let changed = |client: &mut Client| {
-        serve(client);
-        client
-            .drain_events()
-            .iter()
-            .any(|event| matches!(event, Event::AvatarChanged { .. }))
+        (client.drain_events().iter()).any(|event| matches!(event, Event::ModeChanged { .. }))
     };
-    input.key(Key::NextAvatar, true);
+    input.key(Key::ToggleMode, true);
     run(&mut client, &mut input, 1);
-    assert!(!changed(&mut client), "lent, the body wears what it wore");
-    input.key(Key::NextAvatar, false);
+    assert!(!changed(&mut client), "lent, the body stays on foot");
+    input.key(Key::ToggleMode, false);
     client.command_json(r#"{"type":"leave"}"#);
     run(&mut client, &mut input, 1);
-    input.key(Key::NextAvatar, true);
+    client.drain_events();
+    input.key(Key::ToggleMode, true);
     run(&mut client, &mut input, 1);
-    assert!(changed(&mut client), "back, it wears the next");
+    assert!(changed(&mut client), "back, it takes off");
 }
 
 /// What each player heard the wheel and a drag do, in the events drained.

@@ -2370,7 +2370,6 @@ impl Client {
                     };
                     self.command(Command::SetRecipe { recipe });
                 }
-                Key::NextAvatar => self.next_avatar(),
                 Key::FirstPerson => self.controller.toggle_first_person(),
                 Key::Undo => self.take_back(),
                 Key::Redo => self.put_back(),

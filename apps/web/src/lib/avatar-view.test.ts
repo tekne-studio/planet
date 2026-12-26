@@ -2,13 +2,13 @@ import { describe, expect, test } from 'bun:test';
 import { hello, readView, viewAddress } from './avatar-view';
 
 describe('viewAddress', () => {
-	test('names the world and the language beside what the address says', () => {
-		const address = viewAddress('https://host.example/view?theme=a', 'oficina.example:8443', 'pt');
-		expect(address?.href).toBe('https://host.example/view?theme=a&host=oficina.example%3A8443&lang=pt');
+	test('names the world, the language and the theme beside what the address says', () => {
+		const address = viewAddress('https://host.example/view?a=b', 'oficina.example:8443', 'pt', 'dark');
+		expect(address?.href).toBe('https://host.example/view?a=b&host=oficina.example%3A8443&lang=pt&theme=dark');
 	});
 
 	test('is null for no view and for what no frame opens', () => {
-		for (const view of ['', '/view', 'javascript:alert(1)', 'data:text/html,x']) expect(viewAddress(view, 'h', 'en')).toBeNull();
+		for (const view of ['', '/view', 'javascript:alert(1)', 'data:text/html,x']) expect(viewAddress(view, 'h', 'en', 'dark')).toBeNull();
 	});
 });
 

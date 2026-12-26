@@ -19,7 +19,6 @@ pub fn binding(code: &str) -> Option<Key> {
         "ShiftLeft" | "ShiftRight" => Key::Sprint,
         "KeyF" => Key::ToggleMode,
         "KeyR" => Key::NewSeed,
-        "KeyV" => Key::NextAvatar,
         "KeyP" => Key::FirstPerson,
         "KeyE" => Key::Act,
         "KeyQ" => Key::Whistle,
@@ -43,8 +42,8 @@ pub fn press(
     input.chord = chord;
     // A game's keys stay its once its holder gives the controls back
     // without the person asking, until they press a key or a button that
-    // is not one: what they pressed thinking they played, an avatar's V, a
-    // tool's B or the chat's Enter, does nothing. A person who leaves by Escape or E
+    // is not one: what they pressed thinking they played, a tool's B or the
+    // chat's Enter, does nothing. A person who leaves by Escape or E
     // pressed one that is not.
     let played = lent || input.playing();
     if !down {
@@ -268,7 +267,7 @@ mod tests {
             key(&mut input, "KeyV", true, false, true);
             key(&mut input, "KeyV", false, false, true);
             input.take_frame();
-            // The controls came back unasked: V and B, the body's and a
+            // The controls came back unasked: V and B, a shell's and a
             // plugin's on foot, are the game's still and press nothing.
             assert!(input.playing());
             for code in ["KeyV", "KeyB", "Enter"] {
@@ -281,8 +280,9 @@ mod tests {
             out(&mut input);
             assert!(!input.playing());
             input.take_frame();
-            assert!(key(&mut input, "KeyV", true, false, false));
-            assert_eq!(input.take_frame().pressed, [Key::NextAvatar]);
+            assert!(!key(&mut input, "KeyV", true, false, false));
+            assert!(key(&mut input, "KeyB", true, true, false));
+            assert_eq!(input.take_frame().codes.len(), 1);
         }
     }
 

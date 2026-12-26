@@ -46,7 +46,6 @@ export const zh: Messages = {
 	'engine.hint.down': '下降或潜水',
 	'engine.hint.sprint': '奔跑',
 	'engine.hint.mode': '行走或飞行',
-	'engine.hint.avatar': '选择形象',
 	'engine.hint.eye': '第一或第三人称',
 	'engine.hint.act': '点按或按住提示所示的动作',
 	'engine.hint.whistle': '吹口哨',

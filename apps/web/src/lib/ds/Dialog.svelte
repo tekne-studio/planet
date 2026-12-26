@@ -187,7 +187,6 @@
 	}
 	.flush header {
 		padding: var(--sp-2) var(--sp-2) var(--sp-2) var(--sp-4);
-		border-bottom: var(--bw) solid var(--border);
 	}
 	header {
 		display: flex;

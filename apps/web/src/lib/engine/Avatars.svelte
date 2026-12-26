@@ -4,6 +4,7 @@
 	import { nameOf, offered, pictureOf } from '$lib/avatar';
 	import { hello, readView, viewAddress, type Chosen } from '$lib/avatar-view';
 	import { Alert, Dialog, Spinner } from '$lib/ds';
+	import { theme } from '$lib/ds/theme.svelte';
 	import { t } from '$lib/i18n';
 
 	// Where a person chooses what they wear, from inside the world. When the
@@ -35,7 +36,7 @@
 	});
 
 	// svelte-ignore state_referenced_locally
-	const address = viewAddress(view, location.host, page.data.locale);
+	const address = viewAddress(view, location.host, page.data.locale, theme.value);
 	let frame: HTMLIFrameElement | undefined = $state();
 	let phase = $state<'waiting' | 'framed' | 'failed' | 'none'>(address ? 'waiting' : 'none');
 	const framed = $derived(phase === 'waiting' || phase === 'framed');

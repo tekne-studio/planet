@@ -5,7 +5,7 @@
 	export type IconName =
 		| 'globe'
 		| 'users'
-		| 'shirt'
+		| 'person-standing'
 		| 'send'
 		| 'message-circle'
 		| 'map-pin'
@@ -62,7 +62,8 @@
 
 	const paths: Record<IconName, string> = {
 		globe: 'M12 2a10 10 0 1 0 0 20 10 10 0 0 0 0-20Zm0 0a14.5 14.5 0 0 0 0 20 14.5 14.5 0 0 0 0-20ZM2 12h20',
-		shirt: 'M20.38 3.46 16 2a4 4 0 0 1-8 0L3.62 3.46a2 2 0 0 0-1.34 2.23l.58 3.47a1 1 0 0 0 .99.84H6v10c0 1.1.9 2 2 2h8a2 2 0 0 0 2-2V10h2.15a1 1 0 0 0 .99-.84l.58-3.47a2 2 0 0 0-1.34-2.23z',
+		// Lucide's person-standing, the head spelled as two arcs.
+		'person-standing': 'M12 4a1 1 0 1 0 0 2 1 1 0 0 0 0-2Zm-3 16 3-6 3 6M6 8l6 2 6-2M12 10v4',
 		users: 'M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2M9 3a4 4 0 1 0 0 8 4 4 0 0 0 0-8Zm13 18v-2a4 4 0 0 0-3-3.87M16 3.13a4 4 0 0 1 0 7.75',
 		send: 'm22 2-7 20-4-9-9-4ZM22 2 11 13',
 		'message-circle': 'M7.9 20A9 9 0 1 0 4 16.1L2 22Z',

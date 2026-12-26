@@ -33,7 +33,6 @@
 		{ keys: 'C', does: t('engine.hint.down') },
 		{ keys: 'Shift', does: t('engine.hint.sprint') },
 		{ keys: 'F', does: t('engine.hint.mode') },
-		{ keys: 'V', does: t('engine.hint.avatar') },
 		{ keys: 'E', does: t('engine.hint.act') },
 		{ keys: 'P', does: t('engine.hint.eye') },
 		{ keys: 'Q', does: t('engine.hint.whistle') },
@@ -61,8 +60,7 @@
 		{ icon: 'chevrons-up', does: t('engine.hint.up') },
 		{ icon: 'chevrons-down', does: t('engine.hint.down') },
 		{ icon: 'plane', does: t('engine.hint.mode') },
-		{ icon: 'eye', does: t('engine.hint.eye') },
-		{ icon: 'shirt', does: t('engine.hint.avatar') }
+		{ icon: 'eye', does: t('engine.hint.eye') }
 	]);
 </script>
 

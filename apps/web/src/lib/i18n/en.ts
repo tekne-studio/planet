@@ -49,7 +49,6 @@ export const en = {
 	'engine.hint.down': 'descend or dive',
 	'engine.hint.sprint': 'run',
 	'engine.hint.mode': 'walk or fly',
-	'engine.hint.avatar': 'choose your avatar',
 	'engine.hint.eye': 'first or third person',
 	'engine.hint.act': 'tap or hold what the prompt offers',
 	'engine.hint.whistle': 'whistle',

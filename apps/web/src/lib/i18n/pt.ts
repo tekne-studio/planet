@@ -50,7 +50,6 @@ export const pt: Messages = {
 	'engine.hint.down': 'descer ou mergulhar',
 	'engine.hint.sprint': 'correr',
 	'engine.hint.mode': 'andar ou voar',
-	'engine.hint.avatar': 'escolher o avatar',
 	'engine.hint.eye': 'primeira ou terceira pessoa',
 	'engine.hint.act': 'tocar ou segurar o que o aviso oferece',
 	'engine.hint.whistle': 'assobiar',
