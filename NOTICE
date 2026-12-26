@@ -41,7 +41,8 @@ Studio's permission.
 The default asset set in `assets/` came from elsewhere, each file with its own
 terms:
 
-- `assets/avatars/*.vrm`: CC0.
+- `assets/avatars/*.vrm`: CC0. The pictures beside them, `*.webp`, are drawn
+  from them by `bun run shot --portraits assets/avatars`.
 - `assets/clips/idle.glb`, `walk.glb`, `run.glb`, `jump.glb`, `fall.glb` and
   `fly.glb`: from Hyperfy (https://github.com/hyperfy-xyz/hyperfy),
   GPL-3.0-only, the licence Planet shares. Keyframes on a Mixamo rig, reduced

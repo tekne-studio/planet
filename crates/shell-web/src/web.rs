@@ -175,6 +175,9 @@ pub(crate) struct State {
     /// The part of the canvas the page leaves clear of what it lays over
     /// it, CSS pixels `[left, top, right, bottom]`, as it last said.
     clear: Option<[f64; 4]>,
+    /// The page covers the world with something of its own that draws: a
+    /// picture is drawn only every [`COVERED_MS`].
+    covered: bool,
     /// The pictures that move, playing into the renderer.
     pub(crate) playing: moving::Playing,
     /// The cabinets' games, run by a worker into the renderer.
@@ -284,6 +287,7 @@ impl Engine {
             primary: mouse::Primary::default(),
             fingers: touch::Fingers::default(),
             clear: None,
+            covered: false,
             playing: moving::Playing::default(),
             carts: carts::Carts::default(),
             audio: audio::Audio::default(),
@@ -453,6 +457,12 @@ impl Engine {
     /// round the middle a page with keys wants.
     pub fn set_clear(&self, clear: Option<Box<[f64]>>) {
         self.state.borrow_mut().clear = clear.and_then(|part| <[f64; 4]>::try_from(&*part).ok());
+    }
+
+    /// Whether the page lays over the world something that draws on its own:
+    /// the world then draws ten pictures a second and leaves it the GPU.
+    pub fn set_covered(&self, covered: bool) {
+        self.state.borrow_mut().covered = covered;
     }
 
     /// Closes the link, if one is open.
@@ -774,6 +784,10 @@ impl State {
         if self.lost.load(Ordering::Relaxed) {
             return events;
         }
+        // Everything but the picture goes on: the link, the bodies, the sound.
+        if self.covered && now - self.presented_ms < COVERED_MS {
+            return events;
+        }
         use wgpu::CurrentSurfaceTexture::{Lost, Outdated, Suboptimal, Success};
         let texture = match self.surface.get_current_texture() {
             Success(texture) | Suboptimal(texture) => texture,
@@ -899,6 +913,9 @@ async fn painted() {
     });
     let _ = wasm_bindgen_futures::JsFuture::from(promise).await;
 }
+
+/// How long a covered world's picture stands before the next, milliseconds.
+const COVERED_MS: f64 = 100.0;
 
 /// The loop closure holds a handle to itself so it can reschedule.
 type Tick = Rc<RefCell<Option<Closure<dyn FnMut()>>>>;

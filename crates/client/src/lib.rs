@@ -301,6 +301,9 @@ pub struct Client {
     wants_random_avatar: bool,
     /// The asset reference of the avatar asked for last.
     wanted_avatar: Option<String>,
+    /// The proof it came with, said again on every link: empty for one that
+    /// needs none.
+    wanted_proof: String,
     /// The account's avatar, as the world's welcome says mundos signed it.
     /// While it holds, `V` and a random pick pass: the choice is made in
     /// mundos.
@@ -424,6 +427,7 @@ impl Client {
             manifest: None,
             wants_random_avatar: false,
             wanted_avatar: None,
+            wanted_proof: String::new(),
             account_avatar: None,
             told_avatar: (None, false),
             wanted_name: String::new(),
@@ -744,7 +748,7 @@ impl Client {
                 }),
             },
             Command::SetMode { mode } => self.set_mode(mode),
-            Command::SetAvatar { path } => self.wear(path),
+            Command::SetAvatar { path, proof } => self.wear_proven(path, proof),
             Command::RandomAvatar => self.random_avatar(),
             Command::NextAvatar => self.next_avatar(),
             Command::SetEffects { effects } => self.set_effects(effects),
@@ -1743,10 +1747,31 @@ impl Client {
     /// Asks for the avatar at an asset reference. Every way of choosing an
     /// avatar ends here, whether the reference came from the manifest, the
     /// front end's choice or the account's, as the welcome says it.
-    fn wear(&mut self, path: String) {
-        self.wanted_avatar = Some(path.clone());
-        self.session.wear(&path);
+    fn wear_proven(&mut self, path: String, proof: String) {
+        self.session.wear(&path, &proof);
+        self.wanted_avatar = Some(path);
+        self.wanted_proof = proof;
         self.dress_all();
+    }
+
+    /// Wears one that needs no proof: the version's, or the account's own.
+    fn wear(&mut self, path: String) {
+        self.wear_proven(path, String::new());
+    }
+
+    /// The world refused `refused`: the body goes back to what the world says
+    /// it wears still. A word about an avatar changed since says nothing.
+    fn refused_avatar(&mut self, refused: &str, stands: String) {
+        if self.wanted_avatar.as_deref() == Some(refused) {
+            self.wanted_avatar = Some(stands);
+            self.wanted_proof.clear();
+            self.dress_all();
+        }
+    }
+
+    /// The avatars on offer, by asset reference, once the manifest says them.
+    pub fn offered(&self) -> &[String] {
+        self.manifest.as_ref().map_or(&[], |m| &m.avatars)
     }
 
     /// The default avatar the manifest names, if it names one.
@@ -1987,6 +2012,7 @@ impl Client {
     pub fn link_opened(&mut self) {
         self.session.opened(
             self.wanted_avatar.as_deref().unwrap_or(""),
+            &self.wanted_proof,
             &self.wanted_name,
         );
         self.events.push(Event::Session {
@@ -2083,6 +2109,9 @@ impl Client {
                         self.peers.moved(moved.session, stance, &self.generator);
                     }
                 }
+            }
+            Some(Message::Wearing(wearing)) if !wearing.refused.is_empty() => {
+                self.refused_avatar(&wearing.refused, wearing.avatar);
             }
             Some(Message::Wearing(wearing)) => {
                 self.peers.wearing(wearing.session, &wearing.avatar);

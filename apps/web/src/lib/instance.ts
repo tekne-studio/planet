@@ -19,6 +19,8 @@ export interface About {
 	plugins: { name: string; version: number }[];
 	/** mundos's door, which every load passes through. Empty for a world that runs alone. */
 	door: string;
+	/** The page an avatar is chosen in, to frame ($lib/avatar-view). Empty when the world names none. */
+	avatar_view: string;
 	/** Where the world's files are read from: `asset://x` is `<files>/x` ($lib/files). */
 	files: string;
 }

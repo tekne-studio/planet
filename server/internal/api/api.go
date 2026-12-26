@@ -29,6 +29,9 @@ type Config struct {
 	Name string
 	// MundosURL is mundos's origin, where the door is.
 	MundosURL string
+	// AvatarView is the full URL of the page people choose or make an avatar
+	// in, which the world's page frames. Empty when there is none.
+	AvatarView string
 	// PublicKey checks mundos's tokens. Nil for a world that runs alone, where
 	// every session has DevLevel.
 	PublicKey ed25519.PublicKey
@@ -125,6 +128,9 @@ type description struct {
 	// mundos's door, which every load passes through. Empty for a world that
 	// runs alone.
 	Door string `json:"door"`
+	// The page an avatar is chosen in, to frame. Empty when there is none:
+	// the version's own avatars are then what is offered.
+	AvatarView string `json:"avatar_view"`
 	// Where the world's files are read from: `asset://x` is `<files>/x`.
 	Files string `json:"files"`
 }
@@ -137,7 +143,7 @@ type recipe struct {
 }
 
 func (s *Server) describe(w http.ResponseWriter, r *http.Request) {
-	about := description{Name: s.cfg.Name, Protocol: int(world.Protocol), Version: s.cfg.Version, Plugins: s.hub.Speaks(), Files: filesRoute}
+	about := description{Name: s.cfg.Name, Protocol: int(world.Protocol), Version: s.cfg.Version, Plugins: s.hub.Speaks(), Files: filesRoute, AvatarView: s.cfg.AvatarView}
 	if s.cfg.MundosURL != "" {
 		about.Door = s.cfg.MundosURL + "/enter"
 	}
@@ -181,7 +187,7 @@ func (s *Server) enter(w http.ResponseWriter, r *http.Request) {
 		claims, err := mundos.Verify(asked.Identity, s.cfg.PublicKey, s.cfg.Name, s.now())
 		level, known := world.ParseLevel(claims.Level)
 		if err == nil && known {
-			identity = world.Identity{UserID: claims.Sub, Name: claims.Name, Level: level, Avatar: claims.Avatar}
+			identity = world.Identity{UserID: claims.Sub, Name: claims.Name, Level: level, Avatar: claims.Avatar, Signed: claims.Avatar}
 		} else {
 			log.Print("enter: a token was refused, entering as a visitor")
 		}

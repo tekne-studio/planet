@@ -19,7 +19,10 @@ const outboxDepth = 32
 type session struct {
 	id       uint32
 	identity Identity
+	avatars  Avatars
 	avatar   string
+	// The avatar asked for on arriving and not worn, told once welcome.
+	refused string
 	// What the person is called here: the account's name, or the one a
 	// visitor gave. Changed by Rename.
 	name   string
@@ -39,13 +42,13 @@ type session struct {
 	once  sync.Once
 }
 
-func newSession(identity Identity, avatar, name string, conn Conn) *session {
+func newSession(identity Identity, avatars Avatars, name string, conn Conn) *session {
 	if identity.Name != "" {
 		name = identity.Name
 	}
 	return &session{
 		identity:  identity,
-		avatar:    avatar,
+		avatars:   avatars,
 		name:      name,
 		conn:      conn,
 		out:       make(chan []byte, outboxDepth),
@@ -170,8 +173,13 @@ func (s *session) run(ctx context.Context, a *actor) error {
 			failure = err
 			break
 		}
+		in := inbound{kind: messageKind, session: s, message: &message}
+		// A signature is checked on the asker's own time, never the actor's.
+		if wear := message.GetWear(); wear.GetProof() != "" {
+			in.proven = s.avatars.Proven(wear.Avatar, wear.Proof)
+		}
 		select {
-		case a.inbox <- inbound{kind: messageKind, session: s, message: &message}:
+		case a.inbox <- in:
 		case <-s.ended:
 		}
 		if s.gone() {

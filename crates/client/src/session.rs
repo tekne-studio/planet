@@ -66,7 +66,7 @@ impl Session {
     }
 
     /// The link is open: say hello.
-    pub fn opened(&mut self, avatar: &str, name: &str) {
+    pub fn opened(&mut self, avatar: &str, proof: &str, name: &str) {
         self.link = Link::Connecting;
         self.since_sent_s = 0.0;
         self.since_heard_s = 0.0;
@@ -75,6 +75,7 @@ impl Session {
             protocol: protocol::PROTOCOL,
             avatar: avatar.to_owned(),
             name: name.to_owned(),
+            proof: proof.to_owned(),
         }));
     }
 
@@ -152,10 +153,11 @@ impl Session {
         }
     }
 
-    pub fn wear(&mut self, avatar: &str) {
+    pub fn wear(&mut self, avatar: &str, proof: &str) {
         if self.online() {
             self.say(client_message::Message::Wear(protocol::Wear {
                 avatar: avatar.to_owned(),
+                proof: proof.to_owned(),
             }));
         }
     }

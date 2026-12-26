@@ -676,7 +676,11 @@ type Hello struct {
 	Avatar string `protobuf:"bytes,2,opt,name=avatar,proto3" json:"avatar,omitempty"`
 	// What to be called, at most `NameChars`. An account's name, as mundos
 	// signed it, wins over it; a visitor is called this or nothing.
-	Name          string `protobuf:"bytes,3,opt,name=name,proto3" json:"name,omitempty"`
+	Name string `protobuf:"bytes,3,opt,name=name,proto3" json:"name,omitempty"`
+	// Signed proof that this session may wear `avatar`, when it is a URL: as
+	// Wear's. One that does not hold leaves the world's own avatar and never
+	// refuses the entry.
+	Proof         string `protobuf:"bytes,4,opt,name=proof,proto3" json:"proof,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -732,10 +736,23 @@ func (x *Hello) GetName() string {
 	return ""
 }
 
-// The avatar changed.
+func (x *Hello) GetProof() string {
+	if x != nil {
+		return x.Proof
+	}
+	return ""
+}
+
+// The avatar changed. A reference of the version's own set,
+// `avatars/<name>.vrm`, is anyone's to wear, and an empty one goes back to
+// the world's own. A URL is fetched by everyone here, so it is worn only
+// when it was signed for this session: with its entry, or by `proof`.
 type Wear struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	Avatar        string                 `protobuf:"bytes,1,opt,name=avatar,proto3" json:"avatar,omitempty"`
+	state  protoimpl.MessageState `protogen:"open.v1"`
+	Avatar string                 `protobuf:"bytes,1,opt,name=avatar,proto3" json:"avatar,omitempty"`
+	// A token over the URL, the world and the account, signed with the key
+	// the world checks entries by.
+	Proof         string `protobuf:"bytes,2,opt,name=proof,proto3" json:"proof,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -773,6 +790,13 @@ func (*Wear) Descriptor() ([]byte, []int) {
 func (x *Wear) GetAvatar() string {
 	if x != nil {
 		return x.Avatar
+	}
+	return ""
+}
+
+func (x *Wear) GetProof() string {
+	if x != nil {
+		return x.Proof
 	}
 	return ""
 }
@@ -1527,8 +1551,9 @@ type Welcome struct {
 	// epoch. Every client sets its own by it, so the sun, the moon and the
 	// weather are the same in every eye.
 	ClockMs uint64 `protobuf:"varint,6,opt,name=clock_ms,json=clockMs,proto3" json:"clock_ms,omitempty"`
-	// The account's avatar, as mundos signed it with the entry: the VRM's URL.
-	// Empty when the account has none, and for a visitor. The client wears it.
+	// The account's own avatar: the VRM's URL, as mundos signed it with the
+	// entry or for a change since. Empty when the account wears none of its
+	// own, and for a visitor. The client wears it.
 	Avatar string `protobuf:"bytes,7,opt,name=avatar,proto3" json:"avatar,omitempty"`
 	// A visitor, with no account: the world keeps nothing of its own for it,
 	// so its client keeps its home and favourites.
@@ -1766,10 +1791,14 @@ func (x *Left) GetSession() uint32 {
 	return 0
 }
 
+// What a session wears now, to every other one. Or to the asker alone, with
+// the avatar it asked for and may not wear: `avatar` is then what still
+// stands.
 type Wearing struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	Session       uint32                 `protobuf:"varint,1,opt,name=session,proto3" json:"session,omitempty"`
 	Avatar        string                 `protobuf:"bytes,2,opt,name=avatar,proto3" json:"avatar,omitempty"`
+	Refused       string                 `protobuf:"bytes,3,opt,name=refused,proto3" json:"refused,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -1814,6 +1843,13 @@ func (x *Wearing) GetSession() uint32 {
 func (x *Wearing) GetAvatar() string {
 	if x != nil {
 		return x.Avatar
+	}
+	return ""
+}
+
+func (x *Wearing) GetRefused() string {
+	if x != nil {
+		return x.Refused
 	}
 	return ""
 }
@@ -2436,13 +2472,15 @@ const file_planet_v1_world_proto_rawDesc = "" +
 	"\x06sprint\x18\v \x01(\bR\x06sprint\x12\x10\n" +
 	"\x03way\x18\f \x01(\tR\x03way\x12\x18\n" +
 	"\acarrier\x18\r \x01(\x04R\acarrier\x12\x12\n" +
-	"\x04hand\x18\x0e \x01(\tR\x04hand\"O\n" +
+	"\x04hand\x18\x0e \x01(\tR\x04hand\"e\n" +
 	"\x05Hello\x12\x1a\n" +
 	"\bprotocol\x18\x01 \x01(\rR\bprotocol\x12\x16\n" +
 	"\x06avatar\x18\x02 \x01(\tR\x06avatar\x12\x12\n" +
-	"\x04name\x18\x03 \x01(\tR\x04name\"\x1e\n" +
+	"\x04name\x18\x03 \x01(\tR\x04name\x12\x14\n" +
+	"\x05proof\x18\x04 \x01(\tR\x05proof\"4\n" +
 	"\x04Wear\x12\x16\n" +
-	"\x06avatar\x18\x01 \x01(\tR\x06avatar\"\x1c\n" +
+	"\x06avatar\x18\x01 \x01(\tR\x06avatar\x12\x14\n" +
+	"\x05proof\x18\x02 \x01(\tR\x05proof\"\x1c\n" +
 	"\x06Rename\x12\x12\n" +
 	"\x04name\x18\x01 \x01(\tR\x04name\"1\n" +
 	"\x05Sound\x12\x14\n" +
@@ -2503,10 +2541,11 @@ const file_planet_v1_world_proto_rawDesc = "" +
 	"\x06Joined\x12#\n" +
 	"\x04peer\x18\x01 \x01(\v2\x0f.planet.v1.PeerR\x04peer\" \n" +
 	"\x04Left\x12\x18\n" +
-	"\asession\x18\x01 \x01(\rR\asession\";\n" +
+	"\asession\x18\x01 \x01(\rR\asession\"U\n" +
 	"\aWearing\x12\x18\n" +
 	"\asession\x18\x01 \x01(\rR\asession\x12\x16\n" +
-	"\x06avatar\x18\x02 \x01(\tR\x06avatar\"7\n" +
+	"\x06avatar\x18\x02 \x01(\tR\x06avatar\x12\x18\n" +
+	"\arefused\x18\x03 \x01(\tR\arefused\"7\n" +
 	"\aRenamed\x12\x18\n" +
 	"\asession\x18\x01 \x01(\rR\asession\x12\x12\n" +
 	"\x04name\x18\x02 \x01(\tR\x04name\"M\n" +

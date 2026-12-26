@@ -16,8 +16,8 @@ export async function offered(): Promise<string[]> {
  * reference (a path under the asset root, or a URL), never an index, so a
  * person's own avatars load exactly like the offered ones.
  *
- * The account's, when mundos signed one with the entry: the choice is made in
- * mundos, so this browser keeps nothing of it. Else what this browser kept
+ * The account's, when mundos signed one with the entry: mundos keeps it, so
+ * this browser keeps nothing of it. Else what this browser kept
  * from an earlier choice, while it is still on `offer`; else a random avatar
  * from the offer, which then becomes the choice. Null when nothing is
  * offered: the engine then wears its own default.
@@ -32,3 +32,13 @@ export function wornAvatar(account: string, offer: readonly string[]): string | 
 	keep('avatar', picked);
 	return picked;
 }
+
+/** The picture of an avatar of the version's own set, beside its file. */
+export const pictureOf = (path: string) => `/assets/${path.replace(/\.vrm$/, '.webp')}`;
+
+/** Its name as a person reads it: `avatars/CoolBee.vrm` is Cool Bee. */
+export const nameOf = (path: string) =>
+	path
+		.replace(/^.*\//, '')
+		.replace(/\.vrm$/, '')
+		.replace(/([a-z])([A-Z])/g, '$1 $2');

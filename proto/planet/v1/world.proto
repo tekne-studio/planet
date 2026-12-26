@@ -125,11 +125,21 @@ message Hello {
   // What to be called, at most `NameChars`. An account's name, as mundos
   // signed it, wins over it; a visitor is called this or nothing.
   string name = 3;
+  // Signed proof that this session may wear `avatar`, when it is a URL: as
+  // Wear's. One that does not hold leaves the world's own avatar and never
+  // refuses the entry.
+  string proof = 4;
 }
 
-// The avatar changed.
+// The avatar changed. A reference of the version's own set,
+// `avatars/<name>.vrm`, is anyone's to wear, and an empty one goes back to
+// the world's own. A URL is fetched by everyone here, so it is worn only
+// when it was signed for this session: with its entry, or by `proof`.
 message Wear {
   string avatar = 1;
+  // A token over the URL, the world and the account, signed with the key
+  // the world checks entries by.
+  string proof = 2;
 }
 
 // The name changed. Empty is a name too: back to nobody in particular.
@@ -270,8 +280,9 @@ message Welcome {
   // epoch. Every client sets its own by it, so the sun, the moon and the
   // weather are the same in every eye.
   uint64 clock_ms = 6;
-  // The account's avatar, as mundos signed it with the entry: the VRM's URL.
-  // Empty when the account has none, and for a visitor. The client wears it.
+  // The account's own avatar: the VRM's URL, as mundos signed it with the
+  // entry or for a change since. Empty when the account wears none of its
+  // own, and for a visitor. The client wears it.
   string avatar = 7;
   // A visitor, with no account: the world keeps nothing of its own for it,
   // so its client keeps its home and favourites.
@@ -294,9 +305,13 @@ message Left {
   uint32 session = 1;
 }
 
+// What a session wears now, to every other one. Or to the asker alone, with
+// the avatar it asked for and may not wear: `avatar` is then what still
+// stands.
 message Wearing {
   uint32 session = 1;
   string avatar = 2;
+  string refused = 3;
 }
 
 message Renamed {

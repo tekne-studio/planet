@@ -2,6 +2,7 @@
 	import { onMount } from 'svelte';
 	import { goto } from '$app/navigation';
 	import { offered, wornAvatar } from '$lib/avatar';
+	import type { Chosen } from '$lib/avatar-view';
 	import { Button, Veil } from '$lib/ds';
 	import { arrival, pass } from '$lib/door';
 	import Found from '$lib/engine/Found.svelte';
@@ -10,7 +11,7 @@
 	import { servedField } from '$lib/fields';
 	import { t } from '$lib/i18n';
 	import { about, enter, found, Refused, socket, stands, switchPlugin, type About, type Entered, type Link } from '$lib/instance';
-	import { kept } from '$lib/kept';
+	import { keep, kept } from '$lib/kept';
 	import { fieldId, type Recipe } from '$lib/world';
 
 	// The one page of a world. It asks the world what it is, passes through
@@ -23,6 +24,11 @@
 	let world = $state.raw<About>();
 	let me = $state.raw<Entered>();
 	let avatar = $state<string | null>(null);
+	let proof = $state('');
+	/** What this person may do in the avatar view, in this page's memory alone. */
+	let viewToken = $state<string | null>(null);
+	/** Back from a new entry asked for by the avatar view: its dialog opens again. */
+	let choosesAvatar = $state(false);
 	/** Where the field the recipe names is fetched from; null when this version lacks that ground. */
 	let fieldPath = $state<string | null>(null);
 	/** Why the last founding failed, as the server codes it. */
@@ -38,11 +44,11 @@
 			// The socket opens for a key the server holds. Past its life the
 			// page goes through the door for a new one.
 			again: async () => {
-				if (key && door && !(await stands(key))) pass(door);
+				if (key && door && !(await stands(key))) leave();
 			}
 		};
 	});
-	const signIn = $derived(world?.door && me?.level === 'anonymous' ? () => pass(world!.door) : undefined);
+	const signIn = $derived(world?.door && me?.level === 'anonymous' ? leave : undefined);
 	// Which plugins are on is the admin's to say. The world tells everyone
 	// here over the socket, so nothing is kept from the answer.
 	const switchIt = $derived(
@@ -52,7 +58,7 @@
 						await switchPlugin(name, on, me?.key ?? '');
 					} catch (err) {
 						// A key past its life: through the door for a new one.
-						if (err instanceof Refused && err.code === 'key' && world?.door) pass(world.door);
+						if (err instanceof Refused && err.code === 'key') leave();
 					}
 				}
 			: undefined
@@ -66,10 +72,13 @@
 		try {
 			const here = await about();
 			let identity = '';
+			world = here;
 			if (here.door) {
 				const came = arrival();
-				if (!came) return pass(here.door);
+				if (!came) return leave();
 				identity = came.identity;
+				viewToken = came.view;
+				choosesAvatar = reopens();
 				// The token leaves the address bar, and the address the page
 				// left with comes back: the place, or a planet being chosen.
 				await goto(came.address, { replaceState: true, keepFocus: true, noScroll: true });
@@ -81,6 +90,39 @@
 		} catch {
 			face = 'unreachable';
 		}
+	}
+
+	/** Through mundos's door, where one is. The view's token is asked for where there is a view. */
+	function leave() {
+		if (world?.door) pass(world.door, world.avatar_view !== '');
+	}
+
+	const REOPEN = 'planet.avatars';
+
+	function enterAgain() {
+		try {
+			sessionStorage.setItem(REOPEN, '1');
+		} catch {
+			// storage blocked: the dialog stays closed on the way back
+		}
+		leave();
+	}
+
+	function reopens(): boolean {
+		try {
+			const asked = sessionStorage.getItem(REOPEN) !== null;
+			sessionStorage.removeItem(REOPEN);
+			return asked;
+		} catch {
+			return false;
+		}
+	}
+
+	// One of the version's is this browser's to keep for the next visit,
+	// unless the account wears its own; a URL is mundos's to keep.
+	function choose(chosen: Chosen) {
+		({ avatar, proof } = chosen);
+		if (chosen.avatar && !chosen.proof && !me?.avatar) keep('avatar', chosen.avatar);
 	}
 
 	async function show(here: About) {
@@ -105,7 +147,7 @@
 			const code = err instanceof Refused ? err.code : 'unreachable';
 			// Someone founded it first: this is that world now.
 			if (code === 'founded') await arrive();
-			else if (code === 'key' && world?.door) pass(world.door);
+			else if (code === 'key' && world?.door) leave();
 			else refused = code;
 		} finally {
 			founding = false;
@@ -124,7 +166,11 @@
 		fieldPath={fieldPath ?? undefined}
 		{avatar}
 		name={me.name || (kept('name') ?? '')}
-		ownAvatar={me.avatar !== ''}
+		{proof}
+		avatarView={{ address: world.avatar_view, token: viewToken }}
+		onavatar={choose}
+		onavatarexpired={enterAgain}
+		{choosesAvatar}
 		{link}
 		level={me.level}
 		key={me.key}
@@ -135,7 +181,7 @@
 		life={living(world.plugins)}
 	/>
 {:else if face === 'founding'}
-	<Found {avatar} version={world?.version} error={refused} {founding} onfound={foundWith} />
+	<Found {avatar} {proof} onavatar={choose} version={world?.version} error={refused} {founding} onfound={foundWith} />
 {:else}
 	{#snippet door()}
 		<Button onclick={signIn}>{t('door.signIn')}</Button>

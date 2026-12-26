@@ -45,9 +45,12 @@ type Identity struct {
 	Name string
 	// What the session may do, for its life.
 	Level Level
-	// The account's avatar, as mundos signed it: the VRM's URL. Empty when
-	// the account has none, and for a visitor.
+	// The account's own avatar, as it wears it now: the VRM's URL. Empty
+	// when it wears none of its own, and for a visitor.
 	Avatar string
+	// The avatar mundos signed with the entry, which the account may go back
+	// to with no proof.
+	Signed string
 }
 
 // Visitor is a session without an account.

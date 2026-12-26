@@ -333,6 +333,7 @@ fn the_bodys_keys_wait_while_they_are_lent() {
     let mut client = client();
     client.command(Command::SetAvatar {
         path: "avatars/Skull.vrm".into(),
+        proof: String::new(),
     });
     serve(&mut client);
     play(&mut client, "one");

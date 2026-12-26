@@ -98,9 +98,13 @@ pub enum Command {
         mode: Mode,
     },
     /// Wear the avatar at this asset reference: a path under the asset root
-    /// (`avatars/Kyle.vrm`) or an absolute URL (a user's own avatar).
+    /// (`avatars/Kyle.vrm`) or an absolute URL (a user's own avatar), empty
+    /// for the world's own. A URL rides with the `proof` signed for it: the
+    /// world lets nobody wear one without, but the account's own.
     SetAvatar {
         path: String,
+        #[serde(default)]
+        proof: String,
     },
     /// Wear any avatar the manifest offers. Nothing while the account wears
     /// its own, as the world's welcome says it.

@@ -2,6 +2,7 @@ package api
 
 import (
 	"bytes"
+	"context"
 	"crypto/ed25519"
 	"crypto/rand"
 	"encoding/base64"
@@ -16,6 +17,11 @@ import (
 	"github.com/tekne-studio/planet/server/internal/fields"
 	"github.com/tekne-studio/planet/server/internal/folder"
 	"github.com/tekne-studio/planet/server/internal/world"
+
+	"github.com/coder/websocket"
+	"google.golang.org/protobuf/proto"
+
+	pb "github.com/tekne-studio/planet/server/internal/protocol"
 )
 
 var now = time.Unix(1790000000, 0)
@@ -336,5 +342,114 @@ func TestTheFrontEndIsFiles(t *testing.T) {
 	}
 	if response, body := get("/assets/fields/earth.field?abc", "gzip"); body != "plain" || response.Header.Get("Content-Encoding") != "" {
 		t.Fatalf("and plain to who does not read brotli: %q %v", body, response.Header)
+	}
+}
+
+// linked opens the world's socket as a page does and says hello, answering
+// the welcome.
+func linked(t *testing.T, web *httptest.Server, key string, hello *pb.Hello) (*websocket.Conn, *pb.Welcome) {
+	t.Helper()
+	conn, _, err := websocket.Dial(t.Context(), web.URL+"/api/socket?key="+key, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	hello.Protocol = world.Protocol
+	say(t, conn, &pb.ClientMessage{Message: &pb.ClientMessage_Hello{Hello: hello}})
+	return conn, hear(t, conn, (*pb.ServerMessage).GetWelcome)
+}
+
+func say(t *testing.T, conn *websocket.Conn, message *pb.ClientMessage) {
+	t.Helper()
+	frame, _ := proto.Marshal(message)
+	if err := conn.Write(t.Context(), websocket.MessageBinary, frame); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// hear reads until a message of the kind `of` picks.
+func hear[M comparable](t *testing.T, conn *websocket.Conn, of func(*pb.ServerMessage) M) M {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+	var none M
+	for {
+		_, frame, err := conn.Read(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var message pb.ServerMessage
+		if err := proto.Unmarshal(frame, &message); err != nil {
+			t.Fatal(err)
+		}
+		if got := of(&message); got != none {
+			return got
+		}
+	}
+}
+
+func TestAnAvatarChosenInsideHoldsThroughAReconnect(t *testing.T) {
+	web, private := hosted(t)
+	const chosen = "https://assets.example/avatars/a/chosen.vrm"
+	proof := func(claims map[string]any) string {
+		body := map[string]any{"scope": "wear", "avatar": chosen}
+		for name, value := range claims {
+			body[name] = value
+		}
+		return tokenWith(t, private, body)
+	}
+	call(t, "POST", web.URL+"/api/world", enter(t, web, token(t, private, "admin"))["key"].(string), earth)
+	key := enter(t, web, token(t, private, "signed_in"))["key"].(string)
+
+	other, _ := linked(t, web, "", &pb.Hello{})
+	page, _ := linked(t, web, key, &pb.Hello{})
+	_, stranger, _ := ed25519.GenerateKey(rand.Reader)
+	for name, bad := range map[string]string{
+		"forged":             tokenWith(t, stranger, map[string]any{"scope": "wear", "avatar": chosen}),
+		"of another world":   proof(map[string]any{"aud": "atelier"}),
+		"of another account": proof(map[string]any{"sub": "acc2"}),
+		"of a visitor":       proof(map[string]any{"sub": ""}),
+		"of another avatar":  proof(map[string]any{"avatar": chosen + "x"}),
+		"run out":            proof(map[string]any{"exp": now.Add(-time.Hour).Unix()}),
+		"an entry's token":   tokenWith(t, private, map[string]any{"avatar": chosen}),
+		"none":               "",
+	} {
+		say(t, page, &pb.ClientMessage{Message: &pb.ClientMessage_Wear{Wear: &pb.Wear{Avatar: chosen, Proof: bad}}})
+		if got := hear(t, page, (*pb.ServerMessage).GetWearing); got.Refused != chosen || got.Avatar != "" {
+			t.Fatalf("a proof %s is refused: %v", name, got)
+		}
+	}
+	say(t, page, &pb.ClientMessage{Message: &pb.ClientMessage_Wear{Wear: &pb.Wear{Avatar: chosen, Proof: proof(nil)}}})
+	if got := hear(t, other, (*pb.ServerMessage).GetWearing); got.Avatar != chosen {
+		t.Fatalf("the others see it at once: %v", got)
+	}
+
+	_ = page.CloseNow()
+	back, welcome := linked(t, web, key, &pb.Hello{Avatar: chosen})
+	defer back.CloseNow()
+	if welcome.Avatar != chosen {
+		t.Fatalf("the same key comes back in it, with no proof: %q", welcome.Avatar)
+	}
+	if _, me := call(t, "GET", web.URL+"/api/me", key, nil); me["avatar"] != chosen {
+		t.Fatalf("and its page is told: %v", me)
+	}
+	defer other.CloseNow()
+}
+
+func TestATokenOfOneThingOpensNoWorld(t *testing.T) {
+	web, private := hosted(t)
+	for _, scope := range []string{"wear", "avatar"} {
+		if who := enter(t, web, tokenWith(t, private, map[string]any{"scope": scope})); who["key"] != "" {
+			t.Fatalf("a token of scope %q enters nobody: %v", scope, who)
+		}
+	}
+}
+
+func TestTheWorldSaysWhereAnAvatarIsChosen(t *testing.T) {
+	const view = "https://mundos.example/view"
+	if _, about := call(t, "GET", instance(t, Config{AvatarView: view}).URL+"/api/world", "", nil); about["avatar_view"] != view {
+		t.Fatalf("the page is told the view: %v", about)
+	}
+	if _, about := call(t, "GET", instance(t, Config{}).URL+"/api/world", "", nil); about["avatar_view"] != "" {
+		t.Fatalf("and that there is none: %v", about)
 	}
 }

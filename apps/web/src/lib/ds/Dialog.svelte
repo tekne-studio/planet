@@ -3,6 +3,7 @@
 	import { enhance } from '$app/forms';
 	import type { ActionResult } from '@sveltejs/kit';
 	import Button from './Button.svelte';
+	import IconButton from './IconButton.svelte';
 	import { t } from '$lib/i18n';
 
 	// Modal over the native <dialog>: focus trapped, Esc closes, page dims.
@@ -12,11 +13,19 @@
 	// that walks a person through steps (sign in: the email, then the code)
 	// reads each action's result with `onresult` and says whether it is done.
 	// A dialog with one way forward, `oneWay`, has no cancel: Esc and a click
-	// outside are its button, so it is answered however it is left.
+	// outside are its button, so it is answered however it is left. One with
+	// nothing to confirm, no `confirmLabel`, brings its own answers in its
+	// children: it has a close in its corner and no buttons under it, and only
+	// that and Esc leave it, since a stray click would drop what was begun.
 	interface Props {
 		open?: boolean;
 		title: string;
-		confirmLabel: string;
+		/** The button that answers. Absent, the children answer. */
+		confirmLabel?: string;
+		/** A page wide and as tall as the view lets it, the whole screen on a phone; its content fills it. */
+		large?: boolean;
+		/** Its content runs to the edges under the title: a page framed, with bars of its own. */
+		flush?: boolean;
 		/** Destructive: the confirm button takes the danger variant. */
 		danger?: boolean;
 		/** Form action to post to, for example `?/delete`. */
@@ -33,7 +42,7 @@
 		children: Snippet;
 	}
 
-	let { open = $bindable(false), title, confirmLabel, danger = false, action, onresult, onconfirm, oneWay = false, children }: Props = $props();
+	let { open = $bindable(false), title, confirmLabel, danger = false, action, onresult, onconfirm, oneWay = false, large = false, flush = false, children }: Props = $props();
 
 	let el: HTMLDialogElement | undefined = $state();
 	let form: HTMLFormElement | undefined = $state();
@@ -68,25 +77,32 @@
 </script>
 
 {#snippet content()}
-	<h2>{title}</h2>
+	<header>
+		<h2>{title}</h2>
+		{#if !confirmLabel}<IconButton icon="x" label={t('common.close')} onclick={() => (open = false)} />{/if}
+	</header>
 	<div class="body">{@render children()}</div>
-	<footer>
-		{#if !oneWay}
-			<Button type="button" variant="ghost" onclick={() => (open = false)}>{t('common.cancel')}</Button>
-		{/if}
-		<Button type="submit" variant={danger ? 'danger' : 'primary'} loading={busy}>{confirmLabel}</Button>
-	</footer>
+	{#if confirmLabel}
+		<footer>
+			{#if !oneWay}
+				<Button type="button" variant="ghost" onclick={() => (open = false)}>{t('common.cancel')}</Button>
+			{/if}
+			<Button type="submit" variant={danger ? 'danger' : 'primary'} loading={busy}>{confirmLabel}</Button>
+		</footer>
+	{/if}
 {/snippet}
 
 <dialog
 	bind:this={el}
+	class:large
+	class:flush
 	onclose={() => (open = false)}
 	oncancel={(e) => {
 		e.preventDefault();
 		if (!busy) leave();
 	}}
 	onclick={(e) => {
-		if (e.target === el && !busy) leave();
+		if (e.target === el && confirmLabel && !busy) leave();
 	}}
 >
 	{#if action}
@@ -139,6 +155,45 @@
 		padding: var(--sp-5);
 		border: var(--bw) solid var(--border-strong);
 		background: var(--bg);
+	}
+	/* The size is the dialog's and never its content's: a frame has none. */
+	.large {
+		width: min(var(--page-wide), calc(100vw - 2 * var(--sp-5)));
+		height: min(var(--dialog-large-h), calc(100dvh - 2 * var(--sp-5)));
+		max-height: none;
+	}
+	.large .box {
+		height: 100%;
+	}
+	.large .body {
+		flex: 1;
+		min-height: 0;
+		overflow-y: auto;
+	}
+	@media (max-width: 640px) {
+		.large {
+			width: 100vw;
+			max-width: none;
+			height: 100dvh;
+		}
+		.large .box {
+			padding: var(--sp-4);
+			border: none;
+		}
+	}
+	.flush .box {
+		padding: 0;
+		gap: 0;
+	}
+	.flush header {
+		padding: var(--sp-2) var(--sp-2) var(--sp-2) var(--sp-4);
+		border-bottom: var(--bw) solid var(--border);
+	}
+	header {
+		display: flex;
+		align-items: center;
+		justify-content: space-between;
+		gap: var(--sp-3);
 	}
 	h2 {
 		letter-spacing: var(--ls-caps);

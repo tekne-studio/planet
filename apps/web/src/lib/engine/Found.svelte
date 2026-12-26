@@ -1,4 +1,5 @@
 <script lang="ts">
+	import type { Chosen } from '$lib/avatar-view';
 	import { onMount } from 'svelte';
 	import { goto } from '$app/navigation';
 	import { page } from '$app/state';
@@ -34,6 +35,10 @@
 	interface Props {
 		/** Asset path of the admin's avatar. */
 		avatar: string | null;
+		/** What lets them wear it, when it needs proof. */
+		proof?: string;
+		/** They chose another. */
+		onavatar: (chosen: Chosen) => void;
 		/** Why the last founding failed, as the server codes it. Empty when none did. */
 		error?: string;
 		/** A founding is on its way. */
@@ -43,7 +48,7 @@
 		version?: string;
 	}
 
-	let { avatar, error = '', founding = false, onfound, version }: Props = $props();
+	let { avatar, proof, onavatar, error = '', founding = false, onfound, version }: Props = $props();
 
 	// The grounds this version has, read from their sidecars once. A recipe
 	// names ground by the id read here, never by one typed or pasted: a world
@@ -163,9 +168,9 @@
 </script>
 
 {#if grounds && seed && touch.current}
-	<Stage title={t('found.title')} {recipe} {fieldPath} {avatar} {version} onready={(generator) => (generatorVersion = generator)} />
+	<Stage title={t('found.title')} {recipe} {fieldPath} {avatar} {proof} {onavatar} {version} onready={(generator) => (generatorVersion = generator)} />
 {:else if grounds && seed}
-	<Stage title={t('found.title')} {recipe} {fieldPath} {avatar} {version} onready={(generator) => (generatorVersion = generator)}>
+	<Stage title={t('found.title')} {recipe} {fieldPath} {avatar} {proof} {onavatar} {version} onready={(generator) => (generatorVersion = generator)}>
 		<p>{t('found.lede')}</p>
 		<form onsubmit={regenerate}>
 			<Stack>

@@ -96,6 +96,8 @@ pub struct Shot {
     pub gallery: Option<PathBuf>,
     /// Where the frames of a picture seen close go: `crate::close`.
     pub close: Option<PathBuf>,
+    /// Where the picture of each avatar on offer goes: `crate::portraits`.
+    pub portraits: Option<PathBuf>,
     pub view: crate::animals::View,
     /// A cabinet placed before the body, its game running, played or not.
     pub cabinet: Option<crate::play::Cabinet>,
@@ -165,6 +167,7 @@ pub fn parse(args: impl Iterator<Item = String>) -> Result<Invocation, String> {
         shadows: None,
         gallery: None,
         close: None,
+        portraits: None,
         view: crate::animals::View::default(),
         cabinet: None,
         clear: None,
@@ -253,6 +256,7 @@ pub fn parse(args: impl Iterator<Item = String>) -> Result<Invocation, String> {
             "--shadows" if is_shot => shot.shadows = Some(PathBuf::from(value()?)),
             "--gallery" if is_shot => shot.gallery = Some(PathBuf::from(value()?)),
             "--close" if is_shot => shot.close = Some(PathBuf::from(value()?)),
+            "--portraits" if is_shot => shot.portraits = Some(PathBuf::from(value()?)),
             "--yaw" if is_shot => shot.view.yaw_deg = number(&value()?, "--yaw")?,
             "--against-sun" if is_shot => shot.view.against_sun = true,
             "--cabinet" if is_shot => {

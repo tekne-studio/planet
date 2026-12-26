@@ -137,10 +137,11 @@ func serve() error {
 // them, the world runs alone and every session has PLANET_DEV_LEVEL.
 func configFromEnv() (api.Config, error) {
 	cfg := api.Config{
-		Name:      os.Getenv("PUBLIC_MUNDOS_WORLD"),
-		MundosURL: strings.TrimRight(os.Getenv("PUBLIC_MUNDOS_URL"), "/"),
-		WebDir:    os.Getenv("WEB_DIR"),
-		Version:   version,
+		Name:       os.Getenv("PUBLIC_MUNDOS_WORLD"),
+		MundosURL:  strings.TrimRight(os.Getenv("PUBLIC_MUNDOS_URL"), "/"),
+		AvatarView: os.Getenv("PUBLIC_AVATAR_VIEW"),
+		WebDir:     os.Getenv("WEB_DIR"),
+		Version:    version,
 	}
 	if assets := assetsDir(cfg); assets != "" {
 		cfg.Carried = filepath.Join(assets, "carts")

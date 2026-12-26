@@ -126,8 +126,31 @@ func connect(t *testing.T, hub *Hub, hello *pb.Hello) *client {
 
 func connectAs(t *testing.T, hub *Hub, identity Identity, hello *pb.Hello) *client {
 	t.Helper()
+	return connectWearing(t, hub, identity, &wardrobe{}, hello)
+}
+
+// wardrobe is Avatars in memory: the one proof that holds for each URL, and
+// what was kept last.
+type wardrobe struct {
+	proofs map[string]string
+	mu     sync.Mutex
+	kept   []string
+}
+
+func (w *wardrobe) Proven(avatar, proof string) bool {
+	return proof != "" && w.proofs[avatar] == proof
+}
+
+func (w *wardrobe) Keep(avatar string) {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	w.kept = append(w.kept, avatar)
+}
+
+func connectWearing(t *testing.T, hub *Hub, identity Identity, avatars Avatars, hello *pb.Hello) *client {
+	t.Helper()
 	c := &client{t: t, pipe: newPipe(), done: make(chan error, 1)}
-	go func() { c.done <- hub.Join(context.Background(), identity, c.pipe) }()
+	go func() { c.done <- hub.Join(context.Background(), identity, avatars, c.pipe) }()
 	c.say(&pb.ClientMessage{Message: &pb.ClientMessage_Hello{Hello: hello}})
 	return c
 }

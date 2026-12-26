@@ -24,6 +24,8 @@ export interface Engine {
 	set_loudness(loudness: Loudness): void;
 	/** The part of the canvas the page leaves clear of what it lays over it: a game played fills it. Null leaves room round the middle, as for a page with keys. */
 	set_clear(clear: Clear | null): void;
+	/** Whether the page lays over the world something that draws on its own: the world then draws ten pictures a second, and all else goes on. */
+	set_covered(covered: boolean): void;
 	/** Opens the link to a world server at a socket URL, the key included. */
 	connect(url: string): void;
 	disconnect(): void;
@@ -93,6 +95,7 @@ interface RawEngine {
 	set_files(base: string): void;
 	set_loudness(json: string): void;
 	set_clear(clear?: Float64Array): void;
+	set_covered(covered: boolean): void;
 	set_carts(make: () => Worker): void;
 	set_games(make: (context: AudioContext) => Promise<AudioWorkletNode>): void;
 	connect(url: string): void;
@@ -170,6 +173,7 @@ async function load(): Promise<EngineModule | null> {
 				set_files: (base) => engine.set_files(base),
 				set_loudness: (loudness) => engine.set_loudness(JSON.stringify(loudness)),
 				set_clear: (clear) => engine.set_clear(clear ? new Float64Array(clear) : undefined),
+				set_covered: (covered) => engine.set_covered(covered),
 				connect: (url) => engine.connect(url),
 				disconnect: () => engine.disconnect(),
 				held: () => JSON.parse(engine.held()) as Held,

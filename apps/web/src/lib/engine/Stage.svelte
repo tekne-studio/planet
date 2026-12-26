@@ -59,6 +59,8 @@
 		type Stick
 	} from './index';
 	import { filled, gameChosen, hiddenMarkers, living, loudnessDefaults, matching, presetName, readGame, readLoudness, readoutOn, type Game, type Picture, type PresetName } from './settings';
+	import type { Chosen } from '$lib/avatar-view';
+	import Avatars from './Avatars.svelte';
 	import type { Facts } from './facts';
 	import { askGraphics, askMachine, classify, gpuKey, weak, type Graphics as Said, type Machine } from './machine';
 	import { choices, drafted, newGpu, opens, picked, pressing, readGpu, type Draft, type Gpu, type Last, type Start, type Why } from './start';
@@ -90,11 +92,16 @@
 		fieldPath?: string;
 		/** Asset path of the visitor's avatar, from the page load. */
 		avatar: string | null;
-		/**
-		 * The avatar is the account's, as mundos signed it: the engine holds it
-		 * from the world's welcome, `V` passes, and this browser keeps nothing.
-		 */
-		ownAvatar?: boolean;
+		/** What lets them wear it, when it was chosen in the avatar view. */
+		proof?: string;
+		/** Where an avatar is chosen: the page to frame, empty for none, and what the person may do in it. */
+		avatarView?: { address: string; token: string | null };
+		/** An avatar was chosen. The page keeps it, and hands it back as `avatar` and `proof`. */
+		onavatar: (chosen: Chosen) => void;
+		/** What the person may do in the avatar view ran out: they are to enter again. */
+		onavatarexpired?: () => void;
+		/** The page came back from that entry: the choice opens again. */
+		choosesAvatar?: boolean;
 		/** What this person is called, from the page load. Empty when nobody said. */
 		name?: string;
 		/** The world's socket, when this is a world other people can be in. */
@@ -128,7 +135,11 @@
 		recipe,
 		fieldPath,
 		avatar,
-		ownAvatar = false,
+		proof = '',
+		avatarView = { address: '', token: null },
+		onavatar,
+		onavatarexpired,
+		choosesAvatar = false,
 		name = '',
 		link,
 		level = null,
@@ -615,14 +626,21 @@
 
 	// Escape closes the panel, as it drops a plugin's hand in the engine. A
 	// field that took the key for itself (a name being edited, the chat) says
-	// so with preventDefault, and keeps its panel. O opens and closes the
+	// so with preventDefault, and keeps its panel. V opens the choice of an
+	// avatar and O opens and closes the
 	// settings, unless typed into a field or the keys are lent to a plugin;
 	// opening them frees the pointer, for the panel to be used.
 	function onKey(event: KeyboardEvent) {
 		// The graphics dialog has the keys while it is open.
-		if (event.defaultPrevented || dialog) return;
+		if (event.defaultPrevented || dialog || dressing) return;
 		if (event.key === 'Escape' && opened) return show(null);
-		if (event.code !== 'KeyO' || event.repeat || event.ctrlKey || event.metaKey || event.altKey || lent || typing(event.target)) return;
+		if (event.repeat || event.ctrlKey || event.metaKey || event.altKey || lent || typing(event.target)) return;
+		// Taken here, so the engine's own V, the next avatar, hears nothing.
+		if (event.code === 'KeyV') {
+			event.preventDefault();
+			return chooseAvatar();
+		}
+		if (event.code !== 'KeyO') return;
 		toggle('settings');
 		if (opened === 'settings') view?.release();
 	}
@@ -678,7 +696,7 @@
 		else if (event.type === 'whistled') whistled(event.answered, event.coming_s);
 		else if (event.type === 'avatar_changed') {
 			fetching = event.path !== null && !event.worn;
-			if (event.path && event.path !== avatar && !ownAvatar) remember(event.path);
+			worn = event.path ?? '';
 		}
 	}
 
@@ -756,10 +774,22 @@
 
 	/** An avatar is on its way: the body stays as it was until it lands. */
 	let fetching = $state(false);
+	/** The avatar this body is in, or on its way into: the one it enters with, until the engine says another. */
+	// svelte-ignore state_referenced_locally
+	let worn = $state(avatar ?? '');
+	/** The choice of an avatar is open, over the world. */
+	// svelte-ignore state_referenced_locally
+	let dressing = $state(choosesAvatar);
 
-	// An avatar picked in the world becomes this browser's choice.
-	function remember(path: string) {
-		keep('avatar', path);
+	function chooseAvatar() {
+		show(null);
+		dressing = true;
+		view?.release();
+	}
+
+	function closeAvatars() {
+		dressing = false;
+		view?.take();
 	}
 </script>
 
@@ -780,6 +810,7 @@
 				{fieldPath}
 				{mode}
 				{avatar}
+				{proof}
 				name={myName}
 				{link}
 				stand={arrival}
@@ -789,6 +820,7 @@
 				effects={wanted}
 				{loudness}
 				clear={pad ? clear : null}
+				covered={dressing}
 				hiddenMarkers={hidden}
 				onevent={receive}
 			/>
@@ -815,6 +847,16 @@
 			oncancel={() => (dialog = null)}
 		/>
 	{/if}
+	{#if dressing}
+		<Avatars
+			view={avatarView.address}
+			token={avatarView.token}
+			current={worn}
+			onchoose={onavatar}
+			onclose={closeAvatars}
+			onexpired={() => onavatarexpired?.()}
+		/>
+	{/if}
 	{#if link}
 		<Nametags {anchors} {peers} {me} />
 	{/if}
@@ -833,6 +875,9 @@
 					<plugin.Button {...layerOf(plugin.name)} />
 				{/if}
 			{/each}
+			{#if touch.current}
+				<IconButton icon="shirt" label={t('engine.avatars')} onclick={chooseAvatar} />
+			{/if}
 			{#if stats?.calls}
 				<IconButton
 					icon="wind"
@@ -874,7 +919,6 @@
 	{/if}
 	<Help
 		plugins={mounted}
-		browse={!ownAvatar}
 		touch={touch.current}
 		open={opened === 'help'}
 		onopen={() => show('help')}
@@ -945,6 +989,7 @@
 				</span>
 			{/snippet}
 			{#if onsignin}<Button variant="ghost" onclick={onsignin}>{t('door.signIn')}</Button>{/if}
+			<Button variant="ghost" onclick={chooseAvatar}>{t('engine.avatars')}</Button>
 			<ul class="here">
 				{#if session === 'online'}
 					<li class="you">

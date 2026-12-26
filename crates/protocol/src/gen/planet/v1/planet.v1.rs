@@ -66,12 +66,24 @@ pub struct Hello {
     /// signed it, wins over it; a visitor is called this or nothing.
     #[prost(string, tag="3")]
     pub name: ::prost::alloc::string::String,
+    /// Signed proof that this session may wear `avatar`, when it is a URL: as
+    /// Wear's. One that does not hold leaves the world's own avatar and never
+    /// refuses the entry.
+    #[prost(string, tag="4")]
+    pub proof: ::prost::alloc::string::String,
 }
-/// The avatar changed.
+/// The avatar changed. A reference of the version's own set,
+/// `avatars/<name>.vrm`, is anyone's to wear, and an empty one goes back to
+/// the world's own. A URL is fetched by everyone here, so it is worn only
+/// when it was signed for this session: with its entry, or by `proof`.
 #[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
 pub struct Wear {
     #[prost(string, tag="1")]
     pub avatar: ::prost::alloc::string::String,
+    /// A token over the URL, the world and the account, signed with the key
+    /// the world checks entries by.
+    #[prost(string, tag="2")]
+    pub proof: ::prost::alloc::string::String,
 }
 /// The name changed. Empty is a name too: back to nobody in particular.
 #[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
@@ -237,8 +249,9 @@ pub struct Welcome {
     /// weather are the same in every eye.
     #[prost(uint64, tag="6")]
     pub clock_ms: u64,
-    /// The account's avatar, as mundos signed it with the entry: the VRM's URL.
-    /// Empty when the account has none, and for a visitor. The client wears it.
+    /// The account's own avatar: the VRM's URL, as mundos signed it with the
+    /// entry or for a change since. Empty when the account wears none of its
+    /// own, and for a visitor. The client wears it.
     #[prost(string, tag="7")]
     pub avatar: ::prost::alloc::string::String,
     /// A visitor, with no account: the world keeps nothing of its own for it,
@@ -266,12 +279,17 @@ pub struct Left {
     #[prost(uint32, tag="1")]
     pub session: u32,
 }
+/// What a session wears now, to every other one. Or to the asker alone, with
+/// the avatar it asked for and may not wear: `avatar` is then what still
+/// stands.
 #[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
 pub struct Wearing {
     #[prost(uint32, tag="1")]
     pub session: u32,
     #[prost(string, tag="2")]
     pub avatar: ::prost::alloc::string::String,
+    #[prost(string, tag="3")]
+    pub refused: ::prost::alloc::string::String,
 }
 #[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
 pub struct Renamed {

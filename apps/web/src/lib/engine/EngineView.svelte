@@ -42,6 +42,8 @@
 		mode: Mode;
 		/** Asset path of the avatar to wear. Null wears any the manifest offers. */
 		avatar: string | null;
+		/** What lets the person wear it, when it is a URL not their entry's own. */
+		proof?: string;
 		/** What to be called. Sent before the link opens, and again whenever it changes. */
 		name?: string;
 		/** How the picture is made. Undefined leaves the engine as it is. */
@@ -50,6 +52,8 @@
 		loudness?: Loudness;
 		/** The part of the view the page leaves clear of what it lays over it, where a game played goes. Null when it lays nothing over a game. */
 		clear?: Clear | null;
+		/** The page lays over the world something that draws on its own. */
+		covered?: boolean;
 		/** The kinds of marker the person hides. Undefined hides none. */
 		hiddenMarkers?: string[];
 		/**
@@ -80,7 +84,7 @@
 		onfailed?: () => void;
 	}
 
-	let { recipe, fieldPath, mode, avatar, name = '', effects, loudness, clear = null, hiddenMarkers, stand, link, onevent, start, started, onfailed }: Props =
+	let { recipe, fieldPath, mode, avatar, proof = '', name = '', effects, loudness, clear = null, covered = false, hiddenMarkers, stand, link, onevent, start, started, onfailed }: Props =
 		$props();
 
 	/** What the engine holds down now, once it runs. */
@@ -407,9 +411,9 @@
 	});
 
 	$effect(() => {
-		if (!engine || (avatar && avatar === engineAvatar)) return;
+		if (!engine || (avatar && !proof && avatar === engineAvatar)) return;
 		if (avatar) engineAvatar = avatar;
-		engine.command(avatar ? { type: 'set_avatar', path: avatar } : { type: 'random_avatar' });
+		engine.command(avatar === null ? { type: 'random_avatar' } : { type: 'set_avatar', path: avatar, proof });
 	});
 
 	$effect(() => {
@@ -435,6 +439,10 @@
 	// Where a game played goes, handed over with each engine as it changes.
 	$effect(() => {
 		engine?.set_clear(clear);
+	});
+
+	$effect(() => {
+		engine?.set_covered(covered);
 	});
 
 	// The markers hidden, handed over with each engine: it keeps none.

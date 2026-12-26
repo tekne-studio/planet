@@ -7,13 +7,15 @@ import (
 
 	"github.com/coder/websocket"
 
+	"github.com/tekne-studio/planet/server/internal/mundos"
 	"github.com/tekne-studio/planet/server/internal/world"
 )
 
 // socket turns the request into a session of the world and runs it to the
 // end. The key in the query names who it is; the bare route is a visitor's.
 func (s *Server) socket(w http.ResponseWriter, r *http.Request) {
-	identity, known := s.who(r.URL.Query().Get("key"))
+	key := r.URL.Query().Get("key")
+	identity, known := s.who(key)
 	if !known {
 		// The page hears this as a link that never opened, and enters again
 		// through the door for a key that stands.
@@ -35,11 +37,31 @@ func (s *Server) socket(w http.ResponseWriter, r *http.Request) {
 	// platform on steep ground is a few thousand boxes.
 	conn.SetReadLimit(1 << 20)
 
-	err = s.hub.Join(r.Context(), identity, socketConn{conn})
+	err = s.hub.Join(r.Context(), identity, avatars{s, identity.UserID, key}, socketConn{conn})
 	if errors.Is(err, world.ErrRefused) {
 		return
 	}
 	_ = conn.Close(websocket.StatusNormalClosure, "")
+}
+
+// avatars answers the world core about one connection: its proofs are
+// mundos's to sign, and what it wears of its own stays with its key.
+type avatars struct {
+	server  *Server
+	account string
+	key     string
+}
+
+func (a avatars) Proven(avatar, proof string) bool {
+	if a.server.cfg.PublicKey == nil {
+		return false
+	}
+	wear, err := mundos.VerifyWear(proof, a.server.cfg.PublicKey, a.server.cfg.Name, a.server.now())
+	return err == nil && wear.Sub == a.account && wear.Avatar == avatar
+}
+
+func (a avatars) Keep(avatar string) {
+	a.server.keys.Wear(a.key, avatar)
 }
 
 // socketConn is a WebSocket as the world core reads it: binary frames only.

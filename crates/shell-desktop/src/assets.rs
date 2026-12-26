@@ -86,6 +86,7 @@ pub fn wear(client: &mut Client, name: Option<&str>) {
     client.command(match name {
         Some(name) => Command::SetAvatar {
             path: format!("avatars/{name}.vrm"),
+            proof: String::new(),
         },
         None => Command::RandomAvatar,
     });

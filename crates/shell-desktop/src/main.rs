@@ -9,7 +9,8 @@
 //!             [--command JSON]... [--drag X0,Y0,X1,Y1]... [--ride] [--fly S [--against-sun]]
 //!             [--yaw DEG] [--animals DIR | --wings DIR [--against-sun] [--look SEED]
 //!             | --saddle DIR | --herd DIR | --takeoff DIR | --leap DIR | --perch DIR | --deck DIR
-//!             | --clouds DIR | --shadows DIR | --flora DIR | --gallery DIR | --close DIR]
+//!             | --clouds DIR | --shadows DIR | --flora DIR | --gallery DIR | --close DIR
+//!             | --portraits DIR]
 //! planet cart FILE.wasm [--seed N] [--scale N]
 //! planet cabinet-template FILE.png
 //! ```
@@ -29,6 +30,7 @@ mod leap;
 mod moving;
 mod perch;
 mod play;
+mod portraits;
 mod saddle;
 mod shadows;
 mod shot;

@@ -68,3 +68,14 @@ func (k *Keys) Find(key string) (Identity, bool) {
 	}
 	return entry.identity, true
 }
+
+// Wear changes the avatar the identity under a key wears: what the next link
+// it opens is welcomed in.
+func (k *Keys) Wear(key, avatar string) {
+	k.mu.Lock()
+	defer k.mu.Unlock()
+	if entry, ok := k.held[key]; ok {
+		entry.identity.Avatar = avatar
+		k.held[key] = entry
+	}
+}

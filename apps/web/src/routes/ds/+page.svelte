@@ -113,6 +113,7 @@
 	let confirming = $state(false);
 	let deleting = $state(false);
 	let choosing = $state(false);
+	let framing = $state(false);
 	let outcome = $state('');
 	const pictures = [
 		{ value: 'light', label: 'Light' },
@@ -534,8 +535,12 @@
 				<Button variant="ghost" onclick={() => (confirming = true)}>Confirm</Button>
 				<Button variant="danger" onclick={() => (deleting = true)}>Delete</Button>
 				<Button variant="ghost" onclick={() => (choosing = true)}>One way</Button>
+				<Button variant="ghost" onclick={() => (framing = true)}>Large</Button>
 				{#if outcome}<span class="muted">{outcome}</span>{/if}
 			</div>
+			<Dialog bind:open={framing} title="Avatar" large>
+				<p>Nothing to confirm: the content answers and fills the box. Only the close and Esc leave it. On a phone it is the whole screen.</p>
+			</Dialog>
 			<Dialog
 				bind:open={confirming}
 				title="Make operator"

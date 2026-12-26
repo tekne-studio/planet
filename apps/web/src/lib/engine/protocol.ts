@@ -99,8 +99,8 @@ export interface BoardVoice {
 export type Command =
 	| { type: 'set_recipe'; recipe: Recipe }
 	| { type: 'set_mode'; mode: Mode }
-	/** `path` is an asset reference: a path from `assets/manifest.json`, such as `avatars/Kyle.vrm`, or a URL. */
-	| { type: 'set_avatar'; path: string }
+	/** `path` is an asset reference: a path from `assets/manifest.json`, such as `avatars/Kyle.vrm`, a URL, which `proof` lets the person wear, or empty for the world's own. */
+	| { type: 'set_avatar'; path: string; proof?: string }
 	/** Nothing while the account wears its own avatar, as `next_avatar`. */
 	| { type: 'random_avatar' }
 	| { type: 'next_avatar' }

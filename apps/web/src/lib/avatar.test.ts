@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, test } from 'bun:test';
-import { wornAvatar } from './avatar';
+import { nameOf, pictureOf, wornAvatar } from './avatar';
 import { keep, kept } from './kept';
 
 const offer = ['avatars/Kyle.vrm', 'avatars/Skull.vrm'];
@@ -36,4 +36,9 @@ describe('wornAvatar', () => {
 	test('and with nothing offered leaves it to the engine', () => {
 		expect(wornAvatar('', [])).toBeNull();
 	});
+});
+
+test('an avatar of the set is named and pictured by its file', () => {
+	expect(nameOf('avatars/CoolBee.vrm')).toBe('Cool Bee');
+	expect(pictureOf('avatars/CoolBee.vrm')).toBe('/assets/avatars/CoolBee.webp');
 });

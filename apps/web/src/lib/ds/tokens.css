@@ -78,6 +78,8 @@
 	--panel-w: 260px;
 	/* How tall a large panel stands at most: one of sections, the settings. */
 	--panel-large-h: 640px;
+	/* And a large dialog, which frames a page of its own. */
+	--dialog-large-h: 760px;
 	/* How wide a scroller's bar is, its thumb inset in it. */
 	--scroll-w: 10px;
 	/* What a thumb holds down: the buttons that stand in for keys on a

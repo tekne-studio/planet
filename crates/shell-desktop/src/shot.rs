@@ -215,6 +215,9 @@ pub fn run(shot: Shot) -> Result<(), String> {
     if let Some(dir) = &shot.close {
         return crate::close::run(&mut client, shot.boom_m, dir);
     }
+    if let Some(dir) = &shot.portraits {
+        return crate::portraits::run(&mut client, dir);
+    }
     let mut headless = Headless::new(width, height)?;
     if let Some(dir) = &shot.flora {
         return crate::flora::run(&mut client, &mut headless, dir);
@@ -310,7 +313,7 @@ fn against_sun(frame: &mut scene::Frame, boom_m: f64) {
 
 /// Swings the camera round the body it looks at by `yaw_deg`, about the
 /// body's up, as far from it: 180 looks at it from the front.
-fn orbit(frame: &mut scene::Frame, boom_m: f64, yaw_deg: f64) {
+pub(crate) fn orbit(frame: &mut scene::Frame, boom_m: f64, yaw_deg: f64) {
     let camera = &mut frame.camera;
     let body = camera.position + camera.rotation * glam::DVec3::NEG_Z * boom_m;
     let turn = glam::DQuat::from_axis_angle(body.normalize(), -yaw_deg.to_radians());

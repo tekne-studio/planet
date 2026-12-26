@@ -81,8 +81,9 @@ func NewHub(catalog Catalog, days Days, installed []Installed, set map[string]bo
 
 // Join runs one connection as a session of the world and returns when it
 // ends, from either side. Who the connection is was settled by the caller,
-// from its key; a visitor is the empty identity.
-func (h *Hub) Join(ctx context.Context, identity Identity, conn Conn) error {
+// from its key; a visitor is the empty identity. What it may wear is asked
+// of `avatars`.
+func (h *Hub) Join(ctx context.Context, identity Identity, avatars Avatars, conn Conn) error {
 	defer conn.Close("")
 
 	hello, err := readHello(ctx, conn)
@@ -97,7 +98,8 @@ func (h *Hub) Join(ctx context.Context, identity Identity, conn Conn) error {
 	if err != nil {
 		return refuse(ctx, conn, pb.Refusal_REFUSAL_WORLD, err.Error())
 	}
-	s := newSession(identity, hello.Avatar, cleanName(hello.Name), conn)
+	s := newSession(identity, avatars, cleanName(hello.Name), conn)
+	s.arrive(hello.Avatar, hello.Proof != "" && avatars.Proven(hello.Avatar, hello.Proof))
 	a.inbox <- inbound{kind: joinKind, session: s}
 	return s.run(ctx, a)
 }

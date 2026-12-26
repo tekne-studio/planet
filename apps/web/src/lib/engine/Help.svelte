@@ -15,8 +15,6 @@
 	interface Props {
 		/** The plugins on in this world; those with keys add a group each. */
 		plugins?: readonly WebPlugin[];
-		/** `V` browses the avatars on offer, unless the account wears its own. */
-		browse?: boolean;
 		/** A touch screen: the panel alone, under the bar. */
 		touch?: boolean;
 		open?: boolean;
@@ -24,7 +22,7 @@
 		onclose?: () => void;
 	}
 
-	let { plugins = [], browse = true, touch = false, open = false, onopen, onclose }: Props = $props();
+	let { plugins = [], touch = false, open = false, onopen, onclose }: Props = $props();
 
 	type Line = { keys?: string; icon?: IconName; does: string };
 
@@ -35,7 +33,7 @@
 		{ keys: 'C', does: t('engine.hint.down') },
 		{ keys: 'Shift', does: t('engine.hint.sprint') },
 		{ keys: 'F', does: t('engine.hint.mode') },
-		...(browse ? [{ keys: 'V', does: t('engine.hint.avatar') }] : []),
+		{ keys: 'V', does: t('engine.hint.avatar') },
 		{ keys: 'E', does: t('engine.hint.act') },
 		{ keys: 'P', does: t('engine.hint.eye') },
 		{ keys: 'Q', does: t('engine.hint.whistle') },
@@ -63,7 +61,8 @@
 		{ icon: 'chevrons-up', does: t('engine.hint.up') },
 		{ icon: 'chevrons-down', does: t('engine.hint.down') },
 		{ icon: 'plane', does: t('engine.hint.mode') },
-		{ icon: 'eye', does: t('engine.hint.eye') }
+		{ icon: 'eye', does: t('engine.hint.eye') },
+		{ icon: 'shirt', does: t('engine.hint.avatar') }
 	]);
 </script>
 

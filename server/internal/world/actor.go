@@ -107,7 +107,9 @@ type inbound struct {
 	kind    inboundKind
 	session *session
 	message *pb.ClientMessage
-	on      map[string]bool
+	// With a Wear: its proof holds.
+	proven bool
+	on     map[string]bool
 }
 
 // actor is the world actor: the one goroutine that owns an active world's
@@ -165,7 +167,7 @@ func (a *actor) run() {
 			case leaveKind:
 				a.leave(in.session)
 			case messageKind:
-				a.handle(in.session, in.message)
+				a.handle(in)
 			case switchKind:
 				a.turn(in.on)
 			}
@@ -199,6 +201,9 @@ func (a *actor) join(s *session) {
 		Visitor:    s.identity.Visitor(),
 		DayMinutes: a.hub.days.DayMinutes(),
 	}}})
+	if s.refused != "" {
+		s.refuse(s.refused)
+	}
 	a.broadcast(&pb.ServerMessage{Message: &pb.ServerMessage_Joined{Joined: &pb.Joined{Peer: s.peer()}}}, s)
 }
 
@@ -216,7 +221,8 @@ func (a *actor) leave(s *session) {
 	a.broadcast(&pb.ServerMessage{Message: &pb.ServerMessage_Left{Left: &pb.Left{Session: s.id}}}, nil)
 }
 
-func (a *actor) handle(s *session, message *pb.ClientMessage) {
+func (a *actor) handle(in inbound) {
+	s, message := in.session, in.message
 	if _, here := a.sessions[s.id]; !here {
 		return
 	}
@@ -225,7 +231,11 @@ func (a *actor) handle(s *session, message *pb.ClientMessage) {
 		s.stance = cleanStance(m.Stance)
 		a.dirty[s.id] = s.stance
 	case *pb.ClientMessage_Wear:
-		s.avatar = m.Wear.Avatar
+		if !s.may(m.Wear.Avatar, in.proven) {
+			s.refuse(m.Wear.Avatar)
+			return
+		}
+		s.dress(m.Wear.Avatar)
 		a.broadcast(&pb.ServerMessage{Message: &pb.ServerMessage_Wearing{Wearing: &pb.Wearing{
 			Session: s.id,
 			Avatar:  s.avatar,
