@@ -1,7 +1,10 @@
 // A headless Chrome, driven over its debugging protocol: what `webshot` looks
 // through and `pipelines` times.
 import { spawn } from 'node:child_process';
+import { mkdirSync, mkdtempSync, rmSync } from 'node:fs';
 import { createServer } from 'node:net';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 
 export interface Chrome {
 	/** Asks the page: a command that fails answers its error in place of a result. */
@@ -28,12 +31,15 @@ export async function claimPort(port: number): Promise<void> {
 }
 
 /**
- * Ends the process `pid` when this one ends, however it does: a signal that
- * kills gives no time to clean up, so a shell of its own session waits on a
- * pipe only this process holds, and the system closes it.
+ * Ends the process `pid` when this one ends, however it does, and takes the
+ * `folder` it wrote in with it: a signal that kills gives no time to clean
+ * up, so a shell of its own session waits on a pipe only this process holds,
+ * and the system closes it. What the process wrote last lands after its end,
+ * so the folder is taken twice.
  */
-export function leash(pid: number): void {
-	const keeper = spawn('/bin/sh', ['-c', 'read -r _; kill "$1" 2>/dev/null', 'sh', String(pid)], {
+export function leash(pid: number, folder?: string): void {
+	const take = folder ? 'kill -9 "$1" 2>/dev/null; rm -rf "$2"; sleep 1; rm -rf "$2"' : 'kill "$1" 2>/dev/null';
+	const keeper = spawn('/bin/sh', ['-c', `read -r _; ${take}`, 'sh', String(pid), folder ?? ''], {
 		detached: true,
 		stdio: ['pipe', 'ignore', 'ignore']
 	});
@@ -43,15 +49,20 @@ export function leash(pid: number): void {
 
 type Target = { type: string; webSocketDebuggerUrl: string };
 
-/** A browser on `port` with its data in `profile`, WebGPU on; `hear` is told each event of its page. */
+/**
+ * A browser on `port`, WebGPU on; `hear` is told each event of its page. Its
+ * data is kept in `profile`, or in a fresh folder that goes with the run.
+ */
 export async function openChrome(asked: {
 	port: number;
-	profile: string;
+	profile?: string;
 	flags?: string[];
 	hear: (method: string, params: any) => void;
 }): Promise<Chrome> {
-	const { port, profile, flags = [], hear } = asked;
+	const { port, flags = [], hear } = asked;
 	await claimPort(port);
+	const profile = asked.profile ?? mkdtempSync(join(tmpdir(), 'planet-chrome-'));
+	mkdirSync(profile, { recursive: true });
 	const binary =
 		process.env.CHROME ??
 		Bun.which('google-chrome') ??
@@ -70,7 +81,14 @@ export async function openChrome(asked: {
 		],
 		{ stdout: 'ignore', stderr: 'ignore' }
 	);
-	leash(chrome.pid);
+	leash(chrome.pid, asked.profile ? undefined : profile);
+	// A fresh browser's folder, some 70 MB, goes with the run however it ends.
+	// Chrome's last writes land after its kill, so the removal is tried again.
+	process.on('exit', () => {
+		chrome.kill('SIGKILL');
+		if (!asked.profile) rmSync(profile, { recursive: true, force: true, maxRetries: 20, retryDelay: 100 });
+	});
+	for (const signal of ['SIGINT', 'SIGTERM'] as const) process.on(signal, () => process.exit(1));
 	let targets: Target[] = [];
 	for (let attempt = 0; attempt < 40 && targets.length === 0; attempt++) {
 		await Bun.sleep(250);

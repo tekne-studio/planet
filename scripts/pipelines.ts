@@ -9,9 +9,6 @@
 // numbers in its shaders moved a hair, which no cache holds.
 // The ceilings are for the development machine (Apple silicon); a phone takes
 // several times as long. It wants the machine to itself, as `bench` does.
-import { mkdtempSync, rmSync } from 'node:fs';
-import { tmpdir } from 'node:os';
-import { join } from 'node:path';
 import { openChrome, said } from './chrome';
 import { freePort, HOST, ROOT } from './lib';
 
@@ -140,10 +137,8 @@ async function run(port: number): Promise<boolean> {
 			return file && (await file.exists()) ? new Response(file) : new Response(null, { status: 404 });
 		}
 	});
-	const profile = mkdtempSync(join(tmpdir(), 'planet-pipelines-'));
 	const chrome = await openChrome({
 		port,
-		profile,
 		hear: (method, params) => {
 			if (method === 'Runtime.exceptionThrown' || params?.type === 'error') said(method, params);
 		}
@@ -189,7 +184,6 @@ async function run(port: number): Promise<boolean> {
 		await chrome.leave();
 		chrome.close();
 		server.stop(true);
-		rmSync(profile, { recursive: true, force: true, maxRetries: 20, retryDelay: 100 });
 	}
 }
 

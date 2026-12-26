@@ -14,9 +14,8 @@
 //   bun run webshot --touch   (a phone held sideways: fingers, no mouse, its size)
 //   bun run webshot --flora out/flora   (what plants cost the browser's frame, where `bun run shot --flora` stood: scripts/flora.ts)
 //   bun run webshot --flora out/flora --software   (the same on SwiftShader, the CPU standing in for a GPU)
-import { mkdirSync, mkdtempSync } from 'node:fs';
-import { tmpdir } from 'node:os';
-import { dirname, join, resolve } from 'node:path';
+import { mkdirSync } from 'node:fs';
+import { dirname, resolve } from 'node:path';
 import { openChrome, said } from './chrome';
 import { flora } from './flora';
 import { ROOT } from './lib';
@@ -43,8 +42,7 @@ const webgl = args.includes('--webgl');
 const software = args.includes('--software');
 const touch = args.includes('--touch');
 // A fresh browser each run, unless one is named to keep.
-const profile = args.includes('--profile') ? resolve(ROOT, option('profile', '')) : mkdtempSync(join(tmpdir(), 'planet-webshot-'));
-mkdirSync(profile, { recursive: true });
+const profile = args.includes('--profile') ? resolve(ROOT, option('profile', '')) : undefined;
 
 const chrome = await openChrome({
 	port: PORT,
