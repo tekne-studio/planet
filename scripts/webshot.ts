@@ -14,9 +14,10 @@
 //   bun run webshot --touch   (a phone held sideways: fingers, no mouse, its size)
 //   bun run webshot --flora out/flora   (what plants cost the browser's frame, where `bun run shot --flora` stood: scripts/flora.ts)
 //   bun run webshot --flora out/flora --software   (the same on SwiftShader, the CPU standing in for a GPU)
-import { mkdirSync, mkdtempSync, rmSync } from 'node:fs';
+import { mkdirSync, mkdtempSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
+import { openChrome, said } from './chrome';
 import { flora } from './flora';
 import { ROOT } from './lib';
 
@@ -42,45 +43,28 @@ const webgl = args.includes('--webgl');
 const software = args.includes('--software');
 const touch = args.includes('--touch');
 // A fresh browser each run, unless one is named to keep.
-const kept = args.includes('--profile');
-const profile = kept ? resolve(ROOT, option('profile', '')) : mkdtempSync(join(tmpdir(), 'planet-webshot-'));
+const profile = args.includes('--profile') ? resolve(ROOT, option('profile', '')) : mkdtempSync(join(tmpdir(), 'planet-webshot-'));
 mkdirSync(profile, { recursive: true });
 
-const binary =
-	process.env.CHROME ??
-	Bun.which('google-chrome') ??
-	Bun.which('chromium') ??
-	'/Applications/Google Chrome.app/Contents/MacOS/Google Chrome';
-const chrome = Bun.spawn(
-	[
-		binary,
-		'--headless=new',
-		`--remote-debugging-port=${PORT}`,
-		'--enable-unsafe-webgpu',
+const chrome = await openChrome({
+	port: PORT,
+	profile,
+	flags: [
 		// The GPU's timestamps whole: Chrome rounds them to a tenth of a
 		// millisecond otherwise.
 		...(floraDir ? ['--enable-webgpu-developer-features'] : []),
 		// WebGPU on SwiftShader: a GPU the CPU stands in for.
 		...(software ? ['--use-webgpu-adapter=swiftshader', '--enable-unsafe-swiftshader', '--enable-features=Vulkan'] : []),
-		`--user-data-dir=${profile}`,
-		'--window-size=1280,720',
-		...(lang ? [`--lang=${lang}`, `--accept-lang=${lang}`] : []),
-		'about:blank'
+		...(lang ? [`--lang=${lang}`, `--accept-lang=${lang}`] : [])
 	],
-	{ stdout: 'ignore', stderr: 'ignore' }
-);
-// A fresh browser's folder, some 70 MB, goes with the run however it ends.
-// Chrome's last writes land after its kill, so the removal is tried again.
-process.on('exit', () => {
-	chrome.kill('SIGKILL');
-	if (!kept) rmSync(profile, { recursive: true, force: true, maxRetries: 20, retryDelay: 100 });
+	hear: (method, params) => (method === 'Page.screencastFrame' ? film(params) : said(method, params))
 });
-for (const signal of ['SIGINT', 'SIGTERM'] as const) process.on(signal, () => process.exit(1));
+const { send } = chrome;
 
 let filming = 0;
 const times: string[] = [];
 function film(params: { data: string; sessionId: number }) {
-	socket.send(JSON.stringify({ id: ++sent, method: 'Page.screencastFrameAck', params: { sessionId: params.sessionId } }));
+	void send('Page.screencastFrameAck', { sessionId: params.sessionId });
 	if (!filming) return;
 	const frame = out.replace(/\.png$/, `-${String(times.length).padStart(3, '0')}.png`);
 	mkdirSync(dirname(frame), { recursive: true });
@@ -88,44 +72,6 @@ function film(params: { data: string; sessionId: number }) {
 	times.push(`${frame}\t${((performance.now() - filming) / 1000).toFixed(2)} s`);
 }
 
-type Target = { type: string; webSocketDebuggerUrl: string };
-let targets: Target[] = [];
-for (let attempt = 0; attempt < 40 && targets.length === 0; attempt++) {
-	await Bun.sleep(250);
-	targets = await fetch(`http://localhost:${PORT}/json`)
-		.then((response) => response.json() as Promise<Target[]>)
-		.catch(() => []);
-}
-const page = targets.find((target) => target.type === 'page');
-if (!page) {
-	chrome.kill();
-	throw new Error(`Chrome did not start (${binary}). Set CHROME to its path.`);
-}
-
-const socket = new WebSocket(page.webSocketDebuggerUrl);
-let sent = 0;
-const waiting = new Map<number, (result: any) => void>();
-const send = (method: string, params = {}) =>
-	new Promise<any>((done) => {
-		waiting.set(++sent, done);
-		socket.send(JSON.stringify({ id: sent, method, params }));
-	});
-socket.onmessage = (event) => {
-	const message = JSON.parse(event.data as string);
-	// A command that fails answers its error in place of a result.
-	if (message.id) return waiting.get(message.id)?.(message.result ?? { error: message.error });
-	const { method, params } = message;
-	if (method === 'Page.screencastFrame') return film(params);
-	if (method === 'Runtime.consoleAPICalled') {
-		const text = params.args.map((arg: any) => arg.value ?? arg.description ?? '').join(' ');
-		console.log(`[${params.type}] ${text}`);
-	} else if (method === 'Runtime.exceptionThrown') {
-		console.log(`[exception] ${JSON.stringify(params.exceptionDetails)}`);
-	} else if (method === 'Log.entryAdded') {
-		console.log(`[${params.entry.level}] ${params.entry.text}`);
-	}
-};
-await new Promise((open) => (socket.onopen = open));
 await send('Runtime.enable');
 await send('Log.enable');
 await send('Page.enable');
@@ -146,8 +92,7 @@ await send('Page.navigate', { url });
 await Bun.sleep(waitMs);
 if (floraDir) {
 	await flora(send, floraDir, software);
-	socket.close();
-	chrome.kill();
+	chrome.close();
 	process.exit(0);
 }
 if (filmMs > 0) {
@@ -168,15 +113,8 @@ const shot = await send('Page.captureScreenshot', { format: 'png' });
 mkdirSync(dirname(out), { recursive: true });
 await Bun.write(out, Buffer.from(shot.data, 'base64'));
 console.log(`${url} -> ${out}`);
-socket.close();
 // A kept browser is closed as a person closes it, so what the page kept is
 // written down before it goes; a signal loses it.
-if (kept) {
-	const { webSocketDebuggerUrl } = (await fetch(`http://localhost:${PORT}/json/version`).then((response) => response.json())) as { webSocketDebuggerUrl: string };
-	const browser = new WebSocket(webSocketDebuggerUrl);
-	await new Promise((open) => (browser.onopen = open));
-	browser.send(JSON.stringify({ id: 1, method: 'Browser.close' }));
-	await Promise.race([chrome.exited, Bun.sleep(5000)]);
-}
-chrome.kill();
+if (args.includes('--profile')) await chrome.leave();
+chrome.close();
 process.exit(0);
