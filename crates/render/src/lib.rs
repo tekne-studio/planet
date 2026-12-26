@@ -1156,6 +1156,28 @@ fn relative(origin: DVec3, camera: DVec3) -> Vec3 {
     (origin - camera).as_vec3()
 }
 
+/// The layout of a pipeline that binds `groups`, one after the other from
+/// number `first` on: those before it are the ones its shader never reads.
+/// It ends with the last it binds. WebKit refuses a draw whose layout ends in
+/// an empty place, and the whole frame with it.
+fn binding(
+    device: &wgpu::Device,
+    label: &str,
+    first: usize,
+    groups: &[&wgpu::BindGroupLayout],
+) -> wgpu::PipelineLayout {
+    assert!(!groups.is_empty(), "{label} binds nothing");
+    let groups: Vec<_> = core::iter::repeat_n(None, first)
+        .chain(groups.iter().copied().map(Some))
+        .collect();
+    #[expect(clippy::disallowed_methods, reason = "the way the others take")]
+    device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+        label: Some(label),
+        bind_group_layouts: &groups,
+        immediate_size: 0,
+    })
+}
+
 /// A module of WGSL with the shared prelude in front.
 fn shader(device: &wgpu::Device, label: &str, source: &str) -> wgpu::ShaderModule {
     device.create_shader_module(wgpu::ShaderModuleDescriptor {
@@ -1238,13 +1260,7 @@ fn pipeline(
         .then_some(wgpu::BlendState::ALPHA_BLENDING),
         write_mask: wgpu::ColorWrites::ALL,
     })];
-    let groups: Vec<Option<&wgpu::BindGroupLayout>> =
-        spec.layouts.iter().map(|layout| Some(*layout)).collect();
-    let layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
-        label: Some(spec.label),
-        bind_group_layouts: &groups,
-        immediate_size: 0,
-    });
+    let layout = binding(device, spec.label, 0, spec.layouts);
     device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
         label: Some(spec.label),
         layout: Some(&layout),

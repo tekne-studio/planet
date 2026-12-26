@@ -104,6 +104,10 @@ impl Painter {
                 },
             ],
         });
+        #[expect(
+            clippy::disallowed_methods,
+            reason = "every place is bound, and no browser runs it"
+        )]
         let layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
             label: Some("panel"),
             bind_group_layouts: &[Some(&screen_layout), Some(&texture_layout)],

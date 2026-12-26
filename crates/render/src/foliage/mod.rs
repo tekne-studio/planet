@@ -1206,15 +1206,11 @@ impl Foliage {
         };
         let pictured = !meshes && !crown;
         let module = crate::shader(device, label, &text);
-        let layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
-            label: Some(label),
-            bind_group_layouts: &[
-                Some(first),
-                Some(&self.layout),
-                pictured.then_some(&self.pictures_layout),
-            ],
-            immediate_size: 0,
-        });
+        let groups = match pictured {
+            true => &[first, &self.layout, &self.pictures_layout][..],
+            false => &[first, &self.layout],
+        };
+        let layout = crate::binding(device, label, 0, groups);
         let targets = [Some(wgpu::ColorTargetState {
             format: self.format,
             // Each crown takes its own share of what is left open, and the

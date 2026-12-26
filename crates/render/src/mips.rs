@@ -45,11 +45,7 @@ impl Mips {
             label: Some("mip"),
             source: wgpu::ShaderSource::Wgsl(crate::wgsl!("mip").into()),
         });
-        let pipeline_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
-            label: Some("mip"),
-            bind_group_layouts: &[Some(&layout)],
-            immediate_size: 0,
-        });
+        let pipeline_layout = crate::binding(device, "mip", 0, &[&layout]);
         let pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
             label: Some("mip"),
             layout: Some(&pipeline_layout),

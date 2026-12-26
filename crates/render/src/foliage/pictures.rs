@@ -216,12 +216,11 @@ impl Reduce {
             source: wgpu::ShaderSource::Wgsl(reduce_source().into()),
         });
         let pipelines = ["fs_quarter", "fs_half", "fs_bleed", "fs_bleed_last"].map(|entry| {
-            let bleeds = entry.starts_with("fs_bleed");
-            let pipeline_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
-                label: Some("plant reduce"),
-                bind_group_layouts: &[Some(&layout), bleeds.then_some(&past)],
-                immediate_size: 0,
-            });
+            let groups = match entry.starts_with("fs_bleed") {
+                true => &[&layout, &past][..],
+                false => &[&layout],
+            };
+            let pipeline_layout = crate::binding(device, "plant reduce", 0, groups);
             device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
                 label: Some("plant reduce"),
                 layout: Some(&pipeline_layout),
@@ -505,11 +504,7 @@ fn kind_of(picture: u32) -> usize {
 fn take(device: &wgpu::Device, layout: &wgpu::BindGroupLayout) -> wgpu::RenderPipeline {
     let source = super::source(super::WHOLE, true, false);
     let module = crate::shader(device, "plant pictures", &source);
-    let layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
-        label: Some("plant pictures"),
-        bind_group_layouts: &[None, Some(layout)],
-        immediate_size: 0,
-    });
+    let layout = crate::binding(device, "plant pictures", 1, &[layout]);
     device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
         label: Some("plant pictures"),
         layout: Some(&layout),

@@ -175,12 +175,8 @@ impl Clouds {
         });
 
         let module = crate::shader(device, "cloud noise", crate::wgsl!("cloud_noise"));
-        let pipeline_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
-            label: Some("cloud noise"),
-            // Group 0 is the view's everywhere else; this shader never reads it.
-            bind_group_layouts: &[None, Some(&layout)],
-            immediate_size: 0,
-        });
+        // Group 0 is the view's everywhere else; this shader never reads it.
+        let pipeline_layout = crate::binding(device, "cloud noise", 1, &[&layout]);
         let pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
             label: Some("cloud noise"),
             layout: Some(&pipeline_layout),

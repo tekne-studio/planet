@@ -24,11 +24,7 @@ impl Overlays {
         format: wgpu::TextureFormat,
     ) -> Overlays {
         let module = crate::shader(device, "overlay", crate::wgsl!("overlay"));
-        let layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
-            label: Some("overlay"),
-            bind_group_layouts: &[Some(view_layout), Some(picture_layout)],
-            immediate_size: 0,
-        });
+        let layout = crate::binding(device, "overlay", 0, &[view_layout, picture_layout]);
         let pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
             label: Some("overlay"),
             layout: Some(&layout),

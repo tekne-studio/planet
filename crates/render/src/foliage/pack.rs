@@ -71,13 +71,7 @@ impl Packer {
         });
         let pipeline = device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor {
             label: Some("plant blocks"),
-            layout: Some(
-                &device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
-                    label: Some("plant blocks"),
-                    bind_group_layouts: &[Some(&layout)],
-                    immediate_size: 0,
-                }),
-            ),
+            layout: Some(&crate::binding(device, "plant blocks", 0, &[&layout])),
             module: &module,
             entry_point: Some("cs"),
             compilation_options: Default::default(),

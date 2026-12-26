@@ -95,13 +95,7 @@ impl Stage {
         write: Write,
     ) -> Stage {
         let module = crate::shader(device, label, source);
-        let groups: Vec<Option<&wgpu::BindGroupLayout>> =
-            layouts.iter().map(|layout| Some(*layout)).collect();
-        let layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
-            label: Some(label),
-            bind_group_layouts: &groups,
-            immediate_size: 0,
-        });
+        let layout = crate::binding(device, label, 0, layouts);
         let pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
             label: Some(label),
             layout: Some(&layout),

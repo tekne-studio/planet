@@ -1,0 +1,4 @@
+# Calls with a way of our own round them.
+disallowed-methods = [
+	{ path = "wgpu::Device::create_pipeline_layout", reason = "WebKit refuses the draws, and the whole frame, of a layout that ends in an empty place, and Chrome says nothing: `render::binding` makes none" },
+]
