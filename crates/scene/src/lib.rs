@@ -203,6 +203,44 @@ pub struct FoliageVertex {
     pub mass: [f32; 3],
 }
 
+/// Metres a whole of a plant's position spans, either way.
+pub const PLANT_SPAN_M: f32 = 16.0;
+/// Metres a whole of a leaf's corner spans, either way.
+pub const PLANT_LEAF_M: f32 = 0.35;
+
+/// A tree or a bush whole, at a scale of one: `y` is up its trunk, its foot
+/// at the origin.
+#[derive(Clone, Debug)]
+pub struct PlantMesh {
+    pub vertices: Vec<PlantVertex>,
+    pub indices: Vec<u16>,
+    /// How high it stands and how far it reaches from its axis, metres.
+    pub top: f32,
+    pub wide: f32,
+    /// The ball that holds it: how high its middle is, and its radius.
+    pub middle: f32,
+    pub radius: f32,
+    /// The colour of its leaves and of its bark, linear.
+    pub leaf: [f32; 3],
+    pub bark: [f32; 3],
+}
+
+/// A corner of a plant's mesh.
+#[derive(Clone, Copy, Debug, PartialEq, Pod, Zeroable)]
+#[repr(C)]
+pub struct PlantVertex {
+    /// Where it stands, by [`PLANT_SPAN_M`]; a leaf's middle.
+    pub position: [i16; 3],
+    /// Where a leaf's corner is about its middle, by [`PLANT_LEAF_M`],
+    /// across the way it faces.
+    pub corner: [i8; 2],
+    /// The way it faces; the last is none.
+    pub normal: [i8; 4],
+    /// How warm its tone leans, whether it is wood, how light it is painted
+    /// and how much of the wind takes it.
+    pub stroke: [i8; 4],
+}
+
 /// The shore as the ground is painted, metres over the sea: sand up to
 /// [`SAND_TOP_M`], its line wandering by up to [`SAND_WANDER_M`] either way
 /// up close and softened over [`SAND_EDGE_M`], so no sand is painted over

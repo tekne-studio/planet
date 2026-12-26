@@ -8,10 +8,22 @@
 
 use std::sync::LazyLock;
 
-/// Metres a whole of 16 bits spans, either way.
-const SPAN: f64 = 16.0;
+use glam::Vec3;
+use scene::PLANT_SPAN_M;
+
 /// Bytes before the columns.
-const HEADER: usize = 56;
+pub(super) const HEADER: usize = 56;
+
+/// The files, the trees by [`super::Tree::kind`], then the bushes by
+/// [`super::Bush::kind`].
+pub(super) const FILES: [&[u8]; 6] = [
+    include_bytes!("models/broad.bin"),
+    include_bytes!("models/slim.bin"),
+    include_bytes!("models/bent.bin"),
+    include_bytes!("models/bush-round.bin"),
+    include_bytes!("models/bush-low.bin"),
+    include_bytes!("models/bush-arching.bin"),
+];
 
 /// A slice of a drawn trunk, metres from its foot: `y` is up.
 #[derive(Clone, Copy, PartialEq, Debug)]
@@ -31,31 +43,27 @@ pub struct Model {
 }
 
 /// Every tree's model, by [`super::Tree::kind`].
-pub(crate) static TREES: LazyLock<[Model; 3]> = LazyLock::new(|| {
-    [
-        include_bytes!("models/broad.bin").as_slice(),
-        include_bytes!("models/slim.bin"),
-        include_bytes!("models/bent.bin"),
-    ]
-    .map(Model::read)
-});
+pub(crate) static TREES: LazyLock<[Model; 3]> =
+    LazyLock::new(|| [0, 1, 2].map(|kind| Model::read(FILES[kind])));
 
 /// Every bush's model, by [`super::Bush::kind`].
-pub(crate) static BUSHES: LazyLock<[Model; 3]> = LazyLock::new(|| {
-    [
-        include_bytes!("models/bush-round.bin").as_slice(),
-        include_bytes!("models/bush-low.bin"),
-        include_bytes!("models/bush-arching.bin"),
-    ]
-    .map(Model::read)
-});
+pub(crate) static BUSHES: LazyLock<[Model; 3]> =
+    LazyLock::new(|| [3, 4, 5].map(|kind| Model::read(FILES[kind])));
+
+/// A number of a file's header, by its place among them.
+pub(super) fn float(file: &[u8], k: usize) -> f32 {
+    f32::from_le_bytes(file[k * 4..][..4].try_into().expect("a header"))
+}
+
+/// One of a file's counts: places, quads, hearts, leaves, the sides of the
+/// trunk and its rings.
+pub(super) fn count(file: &[u8], k: usize) -> usize {
+    usize::from(u16::from_le_bytes([file[44 + k * 2], file[45 + k * 2]]))
+}
 
 impl Model {
     fn read(file: &[u8]) -> Model {
-        let float = |k: usize| f32::from_le_bytes(file[k * 4..][..4].try_into().expect("a header"));
-        let count =
-            |k: usize| usize::from(u16::from_le_bytes([file[44 + k * 2], file[45 + k * 2]]));
-        let [places, quads, sides, rings] = [0, 1, 4, 5].map(count);
+        let [places, quads, sides, rings] = [0, 1, 4, 5].map(|k| count(file, k));
         let mut columns = Columns(&file[HEADER..]);
         let place: [Vec<i32>; 3] = core::array::from_fn(|_| columns.steps(places));
         let corner: [Vec<i32>; 4] = core::array::from_fn(|_| columns.steps(quads));
@@ -69,13 +77,14 @@ impl Model {
                 };
                 Ring::about((0..sides).map(|k| {
                     let at = corner[side][row * sides + k] as usize;
-                    [0, 1, 2].map(|axis| f64::from(place[axis][at]) / 32767.0 * SPAN)
+                    [0, 1, 2]
+                        .map(|axis| f64::from(place[axis][at]) / 32767.0 * f64::from(PLANT_SPAN_M))
                 }))
             })
             .collect();
         Model {
-            top: f64::from(float(0)),
-            wide: f64::from(float(1)),
+            top: f64::from(float(file, 0)),
+            wide: f64::from(float(file, 1)),
             trunk,
         }
     }
@@ -116,10 +125,10 @@ impl Ring {
 }
 
 /// The columns of a file, read one after another.
-struct Columns<'a>(&'a [u8]);
+pub(super) struct Columns<'a>(pub &'a [u8]);
 
 impl<'a> Columns<'a> {
-    fn bytes(&mut self, n: usize) -> &'a [u8] {
+    pub fn bytes(&mut self, n: usize) -> &'a [u8] {
         let (own, rest) = self.0.split_at(n);
         self.0 = rest;
         own
@@ -127,7 +136,7 @@ impl<'a> Columns<'a> {
 
     /// Whole numbers kept as steps, each from the one before, the low bytes
     /// of all of them and then the high.
-    fn steps(&mut self, n: usize) -> Vec<i32> {
+    pub fn steps(&mut self, n: usize) -> Vec<i32> {
         let [low, high] = [self.bytes(n), self.bytes(n)];
         let mut at = 0;
         low.iter()
@@ -136,6 +145,24 @@ impl<'a> Columns<'a> {
                 let step = i32::from(u16::from_le_bytes([low, high]));
                 at += (step >> 1) ^ -(step & 1);
                 at
+            })
+            .collect()
+    }
+
+    pub fn signed(&mut self, n: usize) -> Vec<i8> {
+        self.bytes(n).iter().map(|&b| b as i8).collect()
+    }
+
+    /// Ways a surface faces, each folded to a square.
+    pub fn normals(&mut self, n: usize) -> Vec<Vec3> {
+        let [xs, zs] = [self.signed(n), self.signed(n)];
+        xs.iter()
+            .zip(&zs)
+            .map(|(&x, &z)| {
+                let [x, z] = [x, z].map(|v| f32::from(v) / 127.0);
+                let y = 1.0 - x.abs() - z.abs();
+                let under = (-y).max(0.0);
+                Vec3::new(x - under.copysign(x), y, z - under.copysign(z)).normalize()
             })
             .collect()
     }

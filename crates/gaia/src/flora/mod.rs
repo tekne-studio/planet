@@ -12,7 +12,8 @@
 //! - [`grove`]: how a wood is grouped, and where bushes gather;
 //! - [`bush`]: where each bush stands;
 //! - [`tree`]: which tree a plant is, how big and which way turned;
-//! - [`model`]: the models trees are drawn from, and their trunks.
+//! - [`model`]: the models trees are drawn from, and their trunks;
+//!   [`mesh`]: the meshes they are drawn with.
 //!
 //! A world's kinds come in [`VARIANTS`] shapes each, grown once for it; a
 //! plant is one of them, turned. Where it stands is read from the ground
@@ -24,6 +25,7 @@ mod field;
 mod grove;
 mod kinds;
 mod lsystem;
+mod mesh;
 mod model;
 mod shape;
 mod spot;
@@ -41,6 +43,7 @@ pub use bloom::{Bed, Beds};
 pub use bush::Bush;
 pub use kinds::Tissue;
 pub use lsystem::Segment;
+pub use mesh::meshes;
 pub use shape::{Puff, Shape, TALLEST};
 pub use spot::Seedling;
 pub use tree::{SUNK_M, Tree};
