@@ -74,7 +74,7 @@ impl Gait {
             }
         } else if controller.ground_mps() < 0.1 {
             Gait::Idle
-        } else if controller.ground_mps() < 2.2 {
+        } else if controller.ground_mps() < 4.0 {
             Gait::Walk
         } else {
             Gait::Run

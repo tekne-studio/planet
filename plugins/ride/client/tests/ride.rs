@@ -536,10 +536,15 @@ fn a_pet_whistled_for_follows_its_keeper_walking_on() {
     input.key(Key::Forward, false);
     let stopping = speed_steps(&mut client, &mut input, number, 3);
     // Called again on its way, it goes on at its speed: no frame steps it
-    // as a run set off from a standstill does (3 m/s a frame and more).
+    // as a run set off from a standstill does (3 m/s a frame and more). A
+    // call is told to the millisecond, so the frame it is made in may draw
+    // the pet a millisecond of its run farther, a centimetre at most; past
+    // that, a frame changes its speed by what it gains or loses alone.
+    let (run_mps, frame_s, slows_mps2) = (9.6, 1.0 / 60.0, 5.0);
+    let most_step = run_mps * 0.001 / frame_s + slows_mps2 * frame_s;
     for (steps, while_) in [(walking, "walking"), (stopping, "stopping")] {
         assert!(
-            steps < 0.5,
+            steps < most_step,
             "its speed steps {steps} m/s in a frame, {while_}"
         );
     }

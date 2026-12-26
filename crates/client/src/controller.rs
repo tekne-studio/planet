@@ -157,9 +157,16 @@ pub(crate) fn held(
     held
 }
 
-const WALK_MPS: f64 = 4.8;
-/// Running is this much faster than walking; flying fast, than cruising.
-const RUN_FACTOR: f64 = 2.5;
+/// A walk that reads as one: twice the pace its clip was authored for.
+const WALK_MPS: f64 = 3.0;
+/// A run at its full speed.
+const RUN_MPS: f64 = 12.0;
+/// How fast a run gathers on the ground, metres a second squared: from a walk
+/// to its full speed in two seconds.
+const RUN_GAIN_MPS2: f64 = 4.5;
+/// How fast it falls back to a walk once let go.
+const RUN_EASE_MPS2: f64 = 18.0;
+/// Flying fast is this much faster than cruising.
 const FLY_SPRINT_FACTOR: f64 = 4.0;
 const JUMP_MPS: f64 = 6.0;
 /// How hard the planet pulls a body back to the ground, metres a second
@@ -432,6 +439,8 @@ pub struct Controller {
     speed_mps: f64,
     /// The part of it along the ground.
     ground_mps: f64,
+    /// The pace the legs have reached, between a walk's and a run's.
+    pace_mps: f64,
     /// Distance walked, for the walk cycle.
     stride_m: f64,
     sprinting: bool,
@@ -490,6 +499,7 @@ impl Controller {
             boom: Boom::at(6.0),
             speed_mps: 0.0,
             ground_mps: 0.0,
+            pace_mps: WALK_MPS,
             stride_m: 0.0,
             sprinting: false,
             swimming: false,
@@ -1591,11 +1601,7 @@ impl Controller {
         let right = self.view.cross(up);
         let [x, y] = wish.movement.map(f64::from);
         let flat = (right * x + self.view * y).normalize_or_zero();
-        let sprint = match (wish.sprint, self.flying()) {
-            (false, _) => 1.0,
-            (true, false) => RUN_FACTOR,
-            (true, true) => FLY_SPRINT_FACTOR,
-        };
+        let sprint = if wish.sprint { FLY_SPRINT_FACTOR } else { 1.0 };
 
         // Deep enough to float, and sunk to floating depth: swim. Wading in
         // from a beach and falling in from a cliff both end up here.
@@ -1604,6 +1610,11 @@ impl Controller {
             && self.walking()
             && ground < FLOAT_M - 0.1
             && self.height_m <= FLOAT_M + 0.05;
+
+        self.pace_mps = match self.walking() && !self.swimming && flat != DVec3::ZERO {
+            true => self.pace_after(dt, wish.sprint),
+            false => WALK_MPS,
+        };
 
         let lift = f64::from(u8::from(wish.up)) - f64::from(u8::from(wish.down));
         // A body in a way glided or paced above: this one walks, swims or
@@ -1639,7 +1650,7 @@ impl Controller {
             }
             false => {
                 let fall_mps2 = self.gravity_mps2();
-                self.on_foot(dt, flat * WALK_MPS * sprint, wish.up, gravity, fall_mps2)
+                self.on_foot(dt, flat * self.pace_mps, wish.up, gravity, fall_mps2)
             }
             true => {
                 self.vertical_mps = 0.0;
@@ -1671,7 +1682,7 @@ impl Controller {
         self.sprinting = wish.sprint && self.speed_mps > 0.1;
         self.ground_mps = (velocity - gravity * velocity.dot(gravity)).length();
         if self.grounded {
-            self.stride_m += flat.length() * WALK_MPS * sprint * dt;
+            self.stride_m += flat.length() * self.pace_mps * dt;
         }
 
         // Turn the body toward where it goes; in flight, where the camera looks.
@@ -1868,6 +1879,17 @@ impl Controller {
             self.vertical_mps -= fall_mps2 * dt;
         }
         along + gravity * self.vertical_mps
+    }
+
+    /// The pace of legs that go on for `dt` more: a walk is had at once, a run
+    /// is gathered from it and eased back to it, and in the air the legs
+    /// push on nothing, so a leap keeps the pace it left the ground with.
+    fn pace_after(&self, dt: f64, run: bool) -> f64 {
+        match (self.grounded, run) {
+            (false, _) => self.pace_mps,
+            (true, true) => (self.pace_mps + RUN_GAIN_MPS2 * dt).min(RUN_MPS),
+            (true, false) => (self.pace_mps - RUN_EASE_MPS2 * dt).max(WALK_MPS),
+        }
     }
 
     /// One step in a way that goes on feet: left and right turn it, forward
@@ -2847,15 +2869,14 @@ mod tests {
         fold
     }
 
-    /// The walker's frames are what they were before ways on feet shared its
-    /// fall and its floor.
+    /// The walker's frames are the ones kept: a change to them is on purpose.
     #[test]
     fn a_walker_walks_as_it_did() {
         assert_eq!(walked(), WALKED, "{:#x}", walked());
     }
 
-    /// [`walked`] as the walker gave it before ways on feet.
-    const WALKED: u64 = 0xab41_998f_a7ee_d7e6;
+    /// What [`walked`] gives.
+    const WALKED: u64 = 0xaf97_2992_5f6d_6376;
 
     /// Seed 1 about 0-7ZZZNHR, where a rider's horse stood dead on the hills:
     /// ground there rises up to 1.1 a metre. Galloped off each of eight ways
@@ -3344,6 +3365,47 @@ mod tests {
         (feet_m, figure_m, eye_m, off_m)
     }
 
+    /// A run gathers from a walk to its full speed in two seconds at any
+    /// frame rate, falls back to a walk when let go, and starts over from a
+    /// walk after a stop.
+    #[test]
+    fn a_run_gathers_from_a_walk() {
+        let generator = Generator::new(Recipe::new(1)).unwrap();
+        let side = f64::from(generator.sphere().blocks().side());
+        let point = SurfacePoint::new(Sector::new(4).unwrap(), side * 0.41, side * 0.37);
+        let built = Built {
+            cells: &Cells::default(),
+            parts: &Parts::default(),
+            trunks: &Trunks::default(),
+        };
+        let go = |sprint| Wish {
+            movement: [0.0, 1.0],
+            sprint,
+            ..Wish::default()
+        };
+        for rate in [30_u32, 60, 144] {
+            let mut controller = Controller::spawn(point, &generator);
+            let mut after = |ticks: u32, wish: Wish| {
+                for _ in 0..ticks {
+                    controller.update(1.0 / f64::from(rate), wish, &generator, built);
+                }
+                assert!(controller.grounded(), "{rate} Hz: off the ground");
+                controller.ground_mps()
+            };
+            let walk = after(rate, go(false));
+            assert!((walk - WALK_MPS).abs() < 1e-6, "{rate} Hz: {walk} walking");
+            let first = after(1, go(true));
+            assert!(first < WALK_MPS + 0.2, "{rate} Hz: {first} at once");
+            let half = after(rate - 1, go(true));
+            assert!((half - 7.5).abs() < 1e-6, "{rate} Hz: {half} after 1 s");
+            assert!((after(rate + 1, go(true)) - RUN_MPS).abs() < 1e-6);
+            assert!((after(rate, go(false)) - WALK_MPS).abs() < 1e-6);
+            after(rate, go(true));
+            assert!(after(1, Wish::default()) < 1e-6);
+            assert!(after(1, go(true)) < WALK_MPS + 0.2);
+        }
+    }
+
     /// A walker over a stair one cell high, up onto it and down off its
     /// far side: a step down is taken in stride as a step up is, the feet
     /// on the ground at every tick.
@@ -3373,7 +3435,7 @@ mod tests {
             parts: &Parts::default(),
             trunks: &Trunks::default(),
         };
-        for tick in 0..120 {
+        for tick in 0..180 {
             controller.update(1.0 / 60.0, wish, &generator, built);
             let over_m = controller.height_m - floor_m;
             assert!(

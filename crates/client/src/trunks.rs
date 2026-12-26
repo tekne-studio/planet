@@ -1716,5 +1716,5 @@ pub(crate) mod tests {
         assert_eq!(got, MET_FROM_OUTSIDE, "{got:#x}");
     }
 
-    const MET_FROM_OUTSIDE: u64 = 0x415c_f9e4_11ca_8a90;
+    const MET_FROM_OUTSIDE: u64 = 0x896e_007b_d22b_d69c;
 }
