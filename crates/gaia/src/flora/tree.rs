@@ -8,13 +8,13 @@ use core::ops::Range;
 use topology::{BLOCK_M, Column, QuadSphere, SurfacePoint, Vec3, vec3};
 use worldgen::Generator;
 
+use super::grove::{level, noise, thickness};
 use super::model::{Model, TREES};
 use super::shape::{ROOTS, Shape};
 use super::stream::Stream;
 use super::{Plant, VARIANTS};
 
 const TREE: u64 = 0x5_4000;
-const CROWD: [u64; 2] = [0x5_4100, 0x5_4200];
 const FAMILY: u64 = 0x5_4300;
 
 /// The trees, by their number among the models.
@@ -22,13 +22,8 @@ const BROAD: u8 = 0;
 const SLIM: u8 = 1;
 const BENT: u8 = 2;
 
-/// Metres across which a wood opens and closes: its groups and clearings,
-/// and the finer turns of their rims; and across which a kind keeps together.
-const CROWD_M: [f64; 2] = [95.0, 30.0];
+/// Metres across which a kind keeps together.
 const FAMILY_M: f64 = 80.0;
-/// How crowded a place is where the first trees stand and where they stand
-/// as thick as they can.
-const THICK: [f64; 2] = [0.31, 0.55];
 /// How tall a tree grows before its age has a say, metres.
 const GROWN_M: [f64; 2] = [6.0, 11.0];
 /// The least and the most a model is scaled.
@@ -197,39 +192,6 @@ fn nearest(shape: &Shape, index: u16) -> (u8, f64) {
     let model = &TREES[usize::from(kind)];
     let [up, out] = [tall / model.top, wide / model.wide];
     (kind, libm::cbrt(up * up * out).clamp(0.4, 1.8))
-}
-
-/// Where a column stands at the sea, metres from the planet's middle: a
-/// height moves no wood.
-fn level(generator: &Generator, column: Column) -> Vec3 {
-    let sphere = generator.sphere();
-    vec3::scale(sphere.blocks().column_direction(column), sphere.radius_m())
-}
-
-/// How thick a wood is at a place, 0 to 1: nothing in a clearing.
-fn thickness(generator: &Generator, at: Vec3) -> f64 {
-    let [wide, fine] = [0, 1].map(|k| noise(generator, CROWD[k], CROWD_M[k], at));
-    let crowd = 0.6 * wide + 0.4 * fine;
-    ((crowd - THICK[0]) / (THICK[1] - THICK[0])).clamp(0.0, 1.0)
-}
-
-/// A slow noise over a world, 0 to 1, that turns every so many metres.
-fn noise(generator: &Generator, which: u64, turns_m: f64, at: Vec3) -> f64 {
-    let seed = generator.recipe().seed ^ which;
-    let at = at.map(|x| x / turns_m);
-    let cell = at.map(libm::floor);
-    let [x, y, z] = [0, 1, 2].map(|k| {
-        let t = at[k] - cell[k];
-        t * t * (3.0 - 2.0 * t)
-    });
-    let corner = |step: [i64; 3]| {
-        let [x, y, z] = [0, 1, 2].map(|k| (cell[k] as i64 + step[k]) as u64);
-        Stream::new(&[seed, x, y, z]).unit()
-    };
-    let blend = |a: f64, b: f64, t: f64| a + (b - a) * t;
-    let line = |j, k| blend(corner([0, j, k]), corner([1, j, k]), x);
-    let face = |k| blend(line(0, k), line(1, k), y);
-    blend(face(0), face(1), z)
 }
 
 #[cfg(test)]

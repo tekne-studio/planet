@@ -58,6 +58,24 @@ struct Candidate {
     footing: f64,
 }
 
+impl Candidate {
+    fn seedling(self) -> Seedling {
+        Seedling {
+            root: self.root,
+            shape: self.shape,
+            turn: self.turn,
+            footing: self.footing,
+        }
+    }
+}
+
+/// The first and the last spot a square of a sector reaches into.
+fn spanned(generator: &Generator, corner: [u32; 2], side: u32) -> [[u32; 2]; 2] {
+    let whole = generator.sphere().blocks().side();
+    let last = corner.map(|c| ((c + side).min(whole).max(c + 1) - 1) >> SPOT_BITS);
+    [corner.map(|c| c >> SPOT_BITS), last]
+}
+
 /// Every seedling whose root stands in a square of a sector, `side` blocks
 /// from `corner`, in the order of their spots.
 pub(crate) fn seedlings(
@@ -67,20 +85,8 @@ pub(crate) fn seedlings(
     corner: [u32; 2],
     side: u32,
 ) -> Vec<Seedling> {
-    let blocks = generator.sphere().blocks();
-    let spots = blocks
-        .coarsened(SPOT_BITS)
-        .expect("a body holds a spot a side");
-    let first = corner.map(|c| c >> SPOT_BITS);
-    let last = corner.map(|c| ((c + side).min(blocks.side()).max(c + 1) - 1) >> SPOT_BITS);
-    let mut placing = Placing {
-        generator,
-        flora,
-        blocks,
-        spots,
-        field: Field::new(generator),
-        known: Known::new(sector, first, last),
-    };
+    let mut placing = Placing::new(generator, flora, sector, corner, side);
+    let [first, last] = spanned(generator, corner, side);
     let inside = |c: Column| {
         let (u, v) = (u32::from(c.u), u32::from(c.v));
         (corner[0]..corner[0] + side).contains(&u) && (corner[1]..corner[1] + side).contains(&v)
@@ -93,12 +99,7 @@ pub(crate) fn seedlings(
                 continue;
             };
             if inside(c.root) && placing.sown(c) {
-                seedlings.push(Seedling {
-                    root: c.root,
-                    shape: c.shape,
-                    turn: c.turn,
-                    footing: c.footing,
-                });
+                seedlings.push(c.seedling());
             }
         }
     }
@@ -126,26 +127,46 @@ impl Seedling {
     /// whose tilt has this cosine: grass or forest, over the beach, upright
     /// enough.
     pub fn takes(&self, material: Material, height_m: f64, upright: f64) -> bool {
-        matches!(material, Material::Grass | Material::Forest)
-            && height_m >= BEACH_M
-            && self.footing < smoothstep(STEEP, GENTLE, upright)
+        takes(self.footing, material, height_m, upright)
     }
 
     /// The plant it grows into on ground this high over the datum: its trunk
     /// rises from the block the ground runs through.
     pub fn rooted(&self, height_m: f64) -> Plant {
         Plant {
-            root: Address::new(self.root, libm::floor(height_m / BLOCK_M) as i16),
+            root: Address::new(self.root, layer(height_m)),
             shape: self.shape,
             turn: self.turn,
         }
     }
 }
 
-/// The plant a seedling grows into, if the ground under it in full detail,
-/// with what is built, takes it: so a plot grows nothing.
+/// The layer of the block the ground runs through, this high over the datum.
+fn layer(height_m: f64) -> i16 {
+    libm::floor(height_m / BLOCK_M) as i16
+}
+
+/// Whether a plant of a footing takes on ground of a material, this high over
+/// the sea, whose tilt has this cosine.
+pub(crate) fn takes(footing: f64, material: Material, height_m: f64, upright: f64) -> bool {
+    matches!(material, Material::Grass | Material::Forest)
+        && height_m >= BEACH_M
+        && footing < smoothstep(STEEP, GENTLE, upright)
+}
+
+/// The plant a seedling grows into, if the ground under it takes it.
 pub(crate) fn stand(generator: &Generator, seedling: &Seedling) -> Option<Plant> {
-    let root = seedling.root;
+    rooted(generator, seedling.root, seedling.footing).map(|root| Plant {
+        root,
+        shape: seedling.shape,
+        turn: seedling.turn,
+    })
+}
+
+/// The block a plant of a footing rises from in a column, if the ground
+/// there in full detail, with what is built, takes it: so a plot grows
+/// nothing.
+pub(crate) fn rooted(generator: &Generator, root: Column, footing: f64) -> Option<Address> {
     let blocks = generator.sphere().blocks();
     let radius_m = generator.sphere().radius_m();
     let at = |du: f64, dv: f64| {
@@ -165,20 +186,20 @@ pub(crate) fn stand(generator: &Generator, seedling: &Seedling) -> Option<Plant>
     let (up, ground, here) = at(0.0, 0.0);
     // The material first: most of the world is no meadow, and it is one
     // sample against three.
-    if !seedling.takes(ground.material, ground.height_m, 1.0) {
+    if !takes(footing, ground.material, ground.height_m, 1.0) {
         return None;
     }
     let (_, _, across) = at(SLOPE_BLOCKS, 0.0);
     let (_, _, along) = at(0.0, SLOPE_BLOCKS);
     let normal = vec3::cross(vec3::sub(across, here), vec3::sub(along, here));
     let upright = vec3::dot(normal, up) / vec3::length(normal);
-    seedling
-        .takes(ground.material, ground.height_m, upright)
-        .then(|| seedling.rooted(ground.height_m))
+    takes(footing, ground.material, ground.height_m, upright)
+        .then(|| Address::new(root, layer(ground.height_m)))
 }
 
-struct Placing<'a> {
-    generator: &'a Generator,
+/// The plants sown about a square of a sector, asked one by one.
+pub(crate) struct Placing<'a> {
+    pub(crate) generator: &'a Generator,
     flora: &'a Flora,
     blocks: Grid,
     spots: Grid,
@@ -186,7 +207,50 @@ struct Placing<'a> {
     known: Known,
 }
 
-impl Placing<'_> {
+impl<'a> Placing<'a> {
+    /// Those about a square, `side` blocks from `corner`.
+    pub(crate) fn new(
+        generator: &'a Generator,
+        flora: &'a Flora,
+        sector: Sector,
+        corner: [u32; 2],
+        side: u32,
+    ) -> Placing<'a> {
+        let blocks = generator.sphere().blocks();
+        let [first, last] = spanned(generator, corner, side);
+        Placing {
+            generator,
+            flora,
+            blocks,
+            spots: (blocks.coarsened(SPOT_BITS)).expect("a body holds a spot a side"),
+            field: Field::new(generator),
+            known: Known::new(sector, first, last),
+        }
+    }
+
+    /// What kind of place a column is.
+    pub(crate) fn place(&mut self, column: Column) -> Place {
+        let [u, v] = [column.u, column.v].map(|x| f64::from(x) + 0.5);
+        self.field.at(column.sector, u, v)
+    }
+
+    /// The plants sown in a column's spot and the ones beside it.
+    pub(crate) fn around(&mut self, column: Column) -> Vec<Seedling> {
+        let spot = [column.u, column.v].map(|x| i32::from(x >> SPOT_BITS));
+        let mut seedlings = Vec::new();
+        for dj in -1..=1 {
+            for di in -1..=1 {
+                let at = [spot[0] + di, spot[1] + dj];
+                if let Some(c) = self.candidate_at(column.sector, at)
+                    && self.sown(c)
+                {
+                    seedlings.push(c.seedling());
+                }
+            }
+        }
+        seedlings
+    }
+
     /// Whether a candidate is sown: no neighbour that outranks it and meets
     /// it is. Each step of the question goes to a higher rank, so it ends,
     /// and it reads the same on every machine however far it goes.
@@ -253,11 +317,7 @@ impl Placing<'_> {
             ((u32::from(spot.u) << SPOT_BITS) + offset[0]) as u16,
             ((u32::from(spot.v) << SPOT_BITS) + offset[1]) as u16,
         );
-        let place = self.field.at(
-            root.sector,
-            f64::from(root.u) + 0.5,
-            f64::from(root.v) + 0.5,
-        );
+        let place = self.place(root);
         if stream.unit() >= density(place) {
             return None;
         }

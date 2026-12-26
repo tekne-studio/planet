@@ -329,3 +329,57 @@ fn a_trunk_is_the_wood_the_ground_runs_through() {
         );
     }
 }
+
+/// Bushes are the same whatever square asks, in every sector, and each has a
+/// column of its own, off the foot of any other plant.
+#[test]
+fn a_bush_has_an_address_of_its_own() {
+    let world = World::new(1);
+    let blocks = world.generator.sphere().blocks();
+    let sown = |sector, corner, side| world.flora.bushes(&world.generator, sector, corner, side);
+    let mut bushes = 0;
+    for sector in Sector::ALL {
+        let corner = [world.side() / 2 - 512; 2];
+        let whole = sown(sector, corner, 1024);
+        let mut by_quarters: Vec<_> = [[0, 0], [512, 0], [0, 512], [512, 512]]
+            .into_iter()
+            .flat_map(|[u, v]| sown(sector, [corner[0] + u, corner[1] + v], 512))
+            .collect();
+        by_quarters.sort_by_key(|bush| (bush.root.v / 4, bush.root.u / 4));
+        assert_eq!(whole, by_quarters);
+        let mut roots = BTreeSet::new();
+        let seedlings = world.seedlings(sector, corner, 1024);
+        for bush in &whole {
+            assert!(roots.insert((bush.root.u, bush.root.v)), "two in {bush:?}");
+            for other in &seedlings {
+                let apart = blocks.distance_squared(bush.root, other.root).unwrap();
+                assert!(apart > 9, "{bush:?} at the foot of {other:?}");
+            }
+        }
+        bushes += whole.len();
+    }
+    assert!(bushes > 500, "{bushes} bushes");
+}
+
+/// A bush grows where any plant does, and none on what is built.
+#[test]
+fn a_bush_grows_on_grass_and_forest() {
+    let world = World::new(1);
+    let mut rooted = 0;
+    for sector in Sector::ALL {
+        for bush in (world.flora).bushes(&world.generator, sector, [world.side() / 3; 2], 1024) {
+            let Some(root) = bush.rooted(&world.generator) else {
+                continue;
+            };
+            rooted += 1;
+            assert_eq!(root.column, bush.root);
+            let up = (world.generator.sphere().blocks()).column_direction(root.column);
+            let ground = world.generator.sample(up).material;
+            assert!(
+                matches!(ground, Material::Grass | Material::Forest),
+                "{ground:?}"
+            );
+        }
+    }
+    assert!(rooted > 200, "{rooted} rooted");
+}

@@ -64,6 +64,26 @@ fn flora_fingerprint(seed: u64) -> u64 {
     fnv(&bytes)
 }
 
+/// FNV-1a over the bushes sown in a square of each sector.
+fn bushes_fingerprint(seed: u64) -> u64 {
+    let generator = Generator::new(Recipe::new(seed)).unwrap();
+    let flora = Flora::grow(&generator);
+    let side = generator.sphere().blocks().side();
+    let mut bytes = Vec::new();
+    for sector in Sector::ALL {
+        let corner = [side / 3, side / 5].map(|x| x + 64 * sector.index() as u32);
+        for bush in flora.bushes(&generator, sector, corner, 512) {
+            bytes.extend(bush.root.u.to_le_bytes());
+            bytes.extend(bush.root.v.to_le_bytes());
+            bytes.push(bush.kind);
+            bytes.extend(bush.scale.to_bits().to_le_bytes());
+            bytes.extend(bush.turn.to_bits().to_le_bytes());
+        }
+    }
+    assert!(!bytes.is_empty(), "a bush");
+    fnv(&bytes)
+}
+
 /// FNV-1a over the trees the plants of a square of each sector are, and the
 /// columns their trunks fill: what a body meets is the same everywhere.
 fn trees_fingerprint(seed: u64) -> u64 {
@@ -147,6 +167,13 @@ fn trees_are_frozen() {
 }
 
 #[test]
+fn bushes_are_frozen() {
+    assert_eq!(gaia::VERSION, 1, "a new version writes its own hashes");
+    let got: Vec<u64> = SEEDS.map(bushes_fingerprint).to_vec();
+    assert_eq!(got, GOLDEN_BUSHES, "the bushes of gaia 1 changed");
+}
+
+#[test]
 fn fauna_is_frozen() {
     assert_eq!(gaia::VERSION, 1, "a new version writes its own hashes");
     let got: Vec<u64> = SEEDS.map(fauna_fingerprint).to_vec();
@@ -165,6 +192,13 @@ const GOLDEN_TREES: [u64; 4] = [
     0x7358_9d88_b112_8d3c,
     0x0ed3_a403_0ad8_b52a,
     0xf4f8_2c8c_956c_c9e6,
+];
+
+const GOLDEN_BUSHES: [u64; 4] = [
+    0x5855_a0c1_b4a0_f03b,
+    0xd13f_1728_fa75_5540,
+    0xfd02_a7a3_f46a_2bdd,
+    0xb2ed_4476_d96e_d6b8,
 ];
 
 const GOLDEN_FLORA: [u64; 4] = [

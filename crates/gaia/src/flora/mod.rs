@@ -9,6 +9,8 @@
 //! - [`lsystem`]: how a kind branches;
 //! - [`shape`]: its blocks, carved from its branches;
 //! - [`spot`]: where each plant stands;
+//! - [`grove`]: how a wood is grouped, and where bushes gather;
+//! - [`bush`]: where each bush stands;
 //! - [`tree`]: which tree a plant is, how big and which way turned;
 //! - [`model`]: the models trees are drawn from, and their trunks.
 //!
@@ -17,7 +19,9 @@
 //! the generator makes, before what is built over it.
 
 mod bloom;
+mod bush;
 mod field;
+mod grove;
 mod kinds;
 mod lsystem;
 mod model;
@@ -34,6 +38,7 @@ use stream::Stream;
 use worldgen::{Direction, Generator, Sample};
 
 pub use bloom::{Bed, Beds};
+pub use bush::Bush;
 pub use kinds::Tissue;
 pub use lsystem::Segment;
 pub use shape::{Puff, Shape, TALLEST};
@@ -245,6 +250,20 @@ impl Flora {
         side: u32,
     ) -> Vec<Seedling> {
         spot::seedlings(generator, self, sector, corner, side)
+    }
+
+    /// Every bush sown in a square of a sector, `side` blocks from `corner`,
+    /// before the ground under it has a say, in the order of their spots:
+    /// each at an address of its own, off every other plant's foot. Two
+    /// squares agree where they overlap.
+    pub fn bushes(
+        &self,
+        generator: &Generator,
+        sector: Sector,
+        corner: [u32; 2],
+        side: u32,
+    ) -> Vec<Bush> {
+        bush::sown(generator, self, sector, corner, side)
     }
 
     /// How much of the ground the crowns cover over a square of it,

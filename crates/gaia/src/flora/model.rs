@@ -40,6 +40,16 @@ pub(crate) static TREES: LazyLock<[Model; 3]> = LazyLock::new(|| {
     .map(Model::read)
 });
 
+/// Every bush's model, by [`super::Bush::kind`].
+pub(crate) static BUSHES: LazyLock<[Model; 3]> = LazyLock::new(|| {
+    [
+        include_bytes!("models/bush-round.bin").as_slice(),
+        include_bytes!("models/bush-low.bin"),
+        include_bytes!("models/bush-arching.bin"),
+    ]
+    .map(Model::read)
+});
+
 impl Model {
     fn read(file: &[u8]) -> Model {
         let float = |k: usize| f32::from_le_bytes(file[k * 4..][..4].try_into().expect("a header"));
