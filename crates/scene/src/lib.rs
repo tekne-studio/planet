@@ -438,6 +438,14 @@ pub enum TerrainChange {
     /// the wood's colour by its canopy at any distance, as it does until its
     /// first come.
     Grow(PatchId, Option<Vec<PlantRecord>>),
+    /// Some of the plants of a patch, by where they stand: those of `gone`
+    /// are on it no more, those of `come` are, whichever it had. The rest
+    /// stay as they are.
+    Regrow {
+        id: PatchId,
+        gone: Vec<PlantRecord>,
+        come: Vec<PlantRecord>,
+    },
 }
 
 /// A unit cube (`-0.5..=0.5`) placed in world space. Avatars are made of these

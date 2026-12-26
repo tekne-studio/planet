@@ -2813,7 +2813,7 @@ mod tests {
             paint: 0,
         };
         let gestures: Vec<Gesture> = stair.chain([wall]).collect();
-        assert!(build.apply(&generator, point.sector, &gestures));
+        assert!(build.apply(point.sector, &gestures));
         let parts = Parts::default();
         let built = Built {
             cells: &build,
@@ -3098,7 +3098,7 @@ mod tests {
             span: Span::between([x, y, top], [x + thick - 1, y + 63, top + 7]),
             paint: 0,
         };
-        assert!(build.apply(&generator, point.sector, &[wall]));
+        assert!(build.apply(point.sector, &[wall]));
         let parts = Parts::default();
         let built = Built {
             cells: &build,
@@ -3293,7 +3293,7 @@ mod tests {
             span: Span::between([x, y, top], [x, y + 63, top + 7]),
             paint: 0,
         };
-        build.apply(&generator, point.sector, &[wall]);
+        build.apply(point.sector, &[wall]);
         let mut controller = Controller::spawn(point, &generator);
         controller.pass_cells(passes);
         controller.stand_at(Some(floor_m + 2.0 * BLOCK_M), &generator);
@@ -3333,7 +3333,7 @@ mod tests {
             span: Span::between([x, y, top], [x + 8, y + 63, top]),
             paint: 0,
         };
-        build.apply(&generator, point.sector, &[stair]);
+        build.apply(point.sector, &[stair]);
         let mut controller = Controller::spawn(point, &generator);
         controller.lift_onto(floor_m);
         let wish = Wish {
@@ -3422,7 +3422,7 @@ mod tests {
             span: Span::between([x + 20, y, top], [x + 28, y + 63, top]),
             paint: 0,
         };
-        build.apply(&generator, sector, &[stair]);
+        build.apply(sector, &[stair]);
         let from = SurfacePoint::new(sector, f64::from(x) + 15.5, f64::from(y) + 32.5);
         let mut controller = Controller::spawn(from, &generator);
         controller.lift_onto(floor_m);
@@ -3478,7 +3478,7 @@ mod tests {
             span: Span::between([x, y, top], [x + 8, y + 63, top]),
             paint: 0,
         };
-        build.apply(&generator, point.sector, &[stair]);
+        build.apply(point.sector, &[stair]);
         let built = Built {
             cells: &build,
             parts: &Parts::default(),
@@ -3612,14 +3612,14 @@ mod tests {
                 span: Span::between([x, y, top], [x, y + 63, top + ride.cells - 1]),
                 paint: 0,
             };
-            assert!(build.apply(&generator, point.sector, &[wall]));
+            assert!(build.apply(point.sector, &[wall]));
         }
         if let Some(roof) = ride.roof {
             let over = Gesture::Create {
                 span: Span::between([plot, y, top + roof], [plot + 40, y + 63, top + roof]),
                 paint: 0,
             };
-            assert!(build.apply(&generator, point.sector, &[over]));
+            assert!(build.apply(point.sector, &[over]));
         }
         // Under the roof, while the horse is: it may gallop out from under.
         let ceiling_m = ride.roof.map(|roof| floor_m + f64::from(roof) * BLOCK_M);
@@ -3843,7 +3843,7 @@ mod tests {
             })
             .collect();
         if !gestures.is_empty() {
-            assert!(build.apply(&generator, near.sector, &gestures));
+            assert!(build.apply(near.sector, &gestures));
         }
         let built = Built {
             cells: &build,
@@ -3885,11 +3885,7 @@ mod tests {
         if let Some(roof_m) = roof_m {
             let roof = top + (roof_m / BLOCK_M) as i32;
             let span = Span::between([x - 8, y - 8, roof], [x + 8, y + 8, roof]);
-            assert!(build.apply(
-                &generator,
-                near.sector,
-                &[Gesture::Create { span, paint: 0 }]
-            ));
+            assert!(build.apply(near.sector, &[Gesture::Create { span, paint: 0 }]));
         }
         let built = Built {
             cells: &build,
@@ -4652,7 +4648,7 @@ mod tests {
             })
             .collect();
         if !gestures.is_empty() {
-            assert!(build.apply(&generator, near.sector, &gestures));
+            assert!(build.apply(near.sector, &gestures));
         }
         let built = Built {
             cells: &build,

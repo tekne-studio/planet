@@ -106,6 +106,35 @@ impl Table {
         grown
     }
 
+    /// The plants of a patch once those of `gone` are off it and those of
+    /// `come` on it, each beside the one it stands nearest: none where it is
+    /// so already, or carries none.
+    pub fn regrown(
+        &self,
+        id: PatchId,
+        gone: &[PlantRecord],
+        come: &[PlantRecord],
+    ) -> Option<Vec<PlantRecord>> {
+        let had = &self.groves.get(&id)?.records;
+        let among = |plants: &[PlantRecord], one: &PlantRecord| {
+            plants.iter().any(|plant| plant.position == one.position)
+        };
+        let mut plants: Vec<_> = had
+            .iter()
+            .filter(|one| !among(gone, one))
+            .copied()
+            .collect();
+        let left = plants.len();
+        for one in come.iter().filter(|one| !among(had, one)) {
+            let foot = Vec3::from(one.position);
+            let away = |plant: &PlantRecord| foot.distance_squared(plant.position.into());
+            let beside =
+                (0..plants.len()).min_by(|&a, &b| away(&plants[a]).total_cmp(&away(&plants[b])));
+            plants.insert(beside.map_or(0, |at| at + 1), *one);
+        }
+        (left < had.len() || plants.len() > left).then_some(plants)
+    }
+
     /// Whether a patch carries plants, though none grow on it.
     pub fn holds(&self, id: PatchId) -> bool {
         self.groves.contains_key(&id)

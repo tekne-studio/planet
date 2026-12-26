@@ -2916,7 +2916,7 @@ mod tests {
             span: Span::between([x + du, y + 30, top], [x + du, y + 63, top + rise(du) - 1]),
             paint: 1,
         }));
-        assert!(world.cells.apply(&world.generator, sector, &gestures));
+        assert!(world.cells.apply(sector, &gestures));
         let height = move |du: i32, dv: i32| match (du, dv) {
             (10, 0..=20) => top + 4,
             (du, 30..=63) => top + rise(du),
@@ -3026,7 +3026,7 @@ mod tests {
                 laid([high, low], [high, high], fence),
             ]);
         }
-        assert!(world.cells.apply(&world.generator, sector, &gestures));
+        assert!(world.cells.apply(sector, &gestures));
         let middle = SurfacePoint::new(sector, f64::from(x + 32), f64::from(y + 32));
         (world, middle, f64::from(deck + 1) * BLOCK_M)
     }
@@ -3427,7 +3427,7 @@ mod tests {
             laid([30, 33], [top, top + 3]),
             laid([28, 35], [top + 6, top + 6]),
         );
-        assert!(world.cells.apply(&world.generator, sector, &[wall, roof]));
+        assert!(world.cells.apply(sector, &[wall, roof]));
         let horse = &fauna::horse::HORSE;
         assert!(
             room_m(horse) > 2.0 * BLOCK_M,

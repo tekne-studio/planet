@@ -578,6 +578,20 @@ impl Foliage {
         }
     }
 
+    /// Takes some of the plants of a patch away, and puts others on it.
+    pub fn regrow(
+        &mut self,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        id: PatchId,
+        gone: &[PlantRecord],
+        come: &[PlantRecord],
+    ) {
+        if let Some(plants) = self.table.regrown(id, gone, come) {
+            self.grow(device, queue, id, Some(plants));
+        }
+    }
+
     /// How far from its origin a patch's plants are drawn, metres: none
     /// where it carries none.
     pub fn drawn_m(&self, id: PatchId) -> Option<f32> {

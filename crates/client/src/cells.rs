@@ -48,8 +48,8 @@ use scene::{
 use seat::{DROP_M, PLOT_BITS, Stand, Unseated, plot_of};
 use topology::{BLOCK_M, QuadSphere, Sector, SurfacePoint};
 use voxel::{
-    AFAR, CHUNK, Cell, Edge, Face, Finish, Gesture, Hit, Paint, Quad, Span, Volumes, crossing,
-    unpack,
+    AFAR, CHUNK, Cell, Columns, Edge, Face, Finish, Gesture, Hit, Paint, Quad, Span, Volumes,
+    crossing, unpack,
 };
 use worldgen::Generator;
 
@@ -57,7 +57,7 @@ pub use seat::Seat;
 pub(crate) use seat::ground;
 
 use crate::collision::{self, Footing, STEP_M};
-use crate::grass::TUFT_M;
+use crate::terrain::Touched;
 
 /// Metres between the points of a line of sight where the ground is asked
 /// whether it hides what the pointer is over.
@@ -194,9 +194,8 @@ struct Seated {
     scale: i32,
     volumes: Volumes,
     /// A ball around each volume, by its plot: what a line of sight asks
-    /// before it is bent into cells. Then how far its plot reaches from its
-    /// middle, along the ground.
-    balls: BTreeMap<[i32; 2], (DVec3, f64, f64)>,
+    /// before it is bent into cells.
+    balls: BTreeMap<[i32; 2], (DVec3, f64)>,
 }
 
 impl Seated {
@@ -247,9 +246,7 @@ impl Seated {
         let half = [0, 1, 2].map(|i| bounds.min[i] + size[i] / 2);
         let middle = self.corner(half);
         let radius_m = self.corner(bounds.min).distance(middle) * 1.5;
-        let level = [bounds.min[0], bounds.min[1], half[2]];
-        let across_m = self.corner(level).distance(middle) * 1.5;
-        self.balls.insert(plot, (middle, radius_m, across_m));
+        self.balls.insert(plot, (middle, radius_m));
     }
 
     /// A line of sight from `from` along `toward` (unit), as a path in
@@ -270,7 +267,7 @@ impl Seated {
     /// meet a cell, and nowhere else.
     fn stretches(&self, from: DVec3, toward: DVec3, reach_m: f64) -> Vec<(f64, f64)> {
         let mut stretches: Vec<(f64, f64)> = (self.balls.values())
-            .filter_map(|&(middle, radius_m, _)| {
+            .filter_map(|&(middle, radius_m)| {
                 let along = (middle - from).dot(toward);
                 let miss2 = (middle - from).length_squared() - along * along;
                 let inside2 = radius_m * radius_m - miss2;
@@ -513,9 +510,11 @@ pub struct Cells {
     /// Whether a change of many gestures landed since the last update.
     landed: bool,
     changes: Vec<VolumeChange>,
-    /// Where cells changed near enough the ground to cover or bare a tuft,
-    /// as a cap of the body: its middle, unit, and its angle.
-    touched: Vec<(DVec3, f64)>,
+    /// What is drawn of the planet's cells, at whatever step, by site: what
+    /// grows gives way to it, and to nothing before it is drawn.
+    shown: HashMap<(usize, [i32; 3]), Box<Columns>>,
+    /// Where that changed since it was last asked.
+    touched: Vec<Touched>,
     /// Changes to take back, the last one last, and those taken back, while
     /// the cells are held here alone.
     done: Vec<Change>,
@@ -532,6 +531,9 @@ impl crate::terrain::Covers for Cells {
     /// Whether a volume stands on a plot that near, over a seam as well.
     fn about(&self, sector: Sector, [u, v]: [f64; 2], blocks: i32) -> bool {
         let on_planet = |site: &&Seated| site.seat.body() == Body::Planet;
+        if self.shown.is_empty() {
+            return false;
+        }
         let Some(site) = self.sites.iter().find(on_planet) else {
             return false;
         };
@@ -539,7 +541,8 @@ impl crate::terrain::Covers for Cells {
         let corners = [[-by, -by], [by, -by], [-by, by], [by, by]];
         corners.into_iter().any(|[du, dv]| {
             let at = grid.wrapped(SurfacePoint::new(sector, u + du, v + dv));
-            self.covers(Seat::Sector(at.sector), at)
+            let (seat, plot) = (Seat::Sector(at.sector), plot_of(at));
+            (self.sites.iter()).any(|site| site.seat == seat && site.volumes.is_open(plot))
         })
     }
 }
@@ -794,20 +797,14 @@ impl Cells {
             return;
         };
         for chunk in self.sites[site].volumes.chunks_in(bounds) {
-            let id = self.sites[site].mesh_id(chunk);
-            self.undraw(id);
+            self.undraw(site, chunk);
+            self.show(site, chunk, None);
             self.stale.remove(&(site, chunk));
         }
         let seated = &mut self.sites[site];
         seated.volumes.close(plot);
-        // The grass under it grows again, and what stood against it shows
-        // the sides it hid.
-        if let Some((middle, _, across_m)) = seated.balls.remove(&plot)
-            && seat.body() == Body::Planet
-        {
-            self.touched
-                .push((middle.normalize(), across_m / middle.length()));
-        }
+        seated.balls.remove(&plot);
+        // What stood against it shows the sides it hid.
         for chunk in seated.volumes.chunks_in(bounds.grown(1)) {
             self.stale.insert((site, chunk));
         }
@@ -822,7 +819,8 @@ impl Cells {
     }
 
     /// Takes the picture of a chunk away: its cubes, its glass and its lamp.
-    fn undraw(&mut self, id: VolumeMeshId) {
+    fn undraw(&mut self, site: usize, chunk: [i32; 3]) {
+        let id = self.sites[site].mesh_id(chunk);
         let glass = VolumeMeshId(id.0 | GLASS);
         if self.drawn.remove(&id).is_some() {
             self.changes.push(VolumeChange::Remove(id));
@@ -833,6 +831,58 @@ impl Cells {
         self.lamps.remove(&id);
     }
 
+    /// Keeps which cells of a chunk are drawn now, none where none is, for
+    /// what grows on the planet to give way to: it hears of the box round
+    /// those that were not, and those that are no more.
+    fn show(&mut self, site: usize, chunk: [i32; 3], now: Option<Box<Columns>>) {
+        let seated = &self.sites[site];
+        if seated.seat.body() != Body::Planet {
+            return;
+        }
+        let key = (site, chunk);
+        let before = match &now {
+            Some(now) => self.shown.insert(key, now.clone()),
+            None => self.shown.remove(&key),
+        };
+        let bits = |columns: &Option<Box<Columns>>, k: usize| columns.as_ref().map_or(0, |c| c[k]);
+        let mut changed: Option<Span> = None;
+        for k in 0..(CHUNK * CHUNK) as usize {
+            let other = bits(&before, k) ^ bits(&now, k);
+            if other != 0 {
+                let at = |z: u32| {
+                    let [x, y] = [k as i32 % CHUNK as i32, k as i32 / CHUNK as i32];
+                    [chunk[0] + x, chunk[1] + y, chunk[2] + z as i32]
+                };
+                let span = Span::between(
+                    at(other.trailing_zeros()),
+                    at(u16::BITS - 1 - other.leading_zeros()),
+                );
+                changed = Some(changed.map_or(span, |all| all.with(span.min).with(span.max)));
+            }
+        }
+        let Some(Span { min, max }) = changed else {
+            return;
+        };
+        let ends = |i: usize| [min[i], max[i] + 1].map(|n| f64::from(n * seated.scale));
+        let own = Touched {
+            sector: seated.seat.sector(),
+            columns: [ends(0), ends(1)],
+            heights_m: ends(2).map(|n| n * BLOCK_M),
+        };
+        // Chunks one over the other are one box to what grows under them.
+        let under =
+            |other: &&mut Touched| (other.sector, other.columns) == (own.sector, own.columns);
+        match self.touched.iter_mut().find(under) {
+            Some(other) => {
+                other.heights_m = [
+                    other.heights_m[0].min(own.heights_m[0]),
+                    other.heights_m[1].max(own.heights_m[1]),
+                ];
+            }
+            None => self.touched.push(own),
+        }
+    }
+
     /// Forgets every volume: another world.
     pub(crate) fn clear(&mut self) {
         let drawn = core::mem::take(&mut self.drawn);
@@ -840,6 +890,9 @@ impl Cells {
             self.changes.push(VolumeChange::Remove(id));
         }
         self.lamps.clear();
+        for (site, chunk) in self.shown.keys().copied().collect::<Vec<_>>() {
+            self.show(site, chunk, None);
+        }
         if self.ghost.take().is_some() {
             self.changes.push(VolumeChange::Remove(GHOST));
         }
@@ -852,7 +905,6 @@ impl Cells {
         self.retiring.clear();
         self.leaving.clear();
         self.landed = false;
-        self.touched.clear();
         self.done.clear();
         self.undone.clear();
         if let Some(link) = &mut self.link {
@@ -895,7 +947,7 @@ impl Cells {
             match &change {
                 Change::Cells {
                     site, span, before, ..
-                } => self.put(generator, *site, *span, before),
+                } => self.put(*site, *span, before),
                 // The volume stands again where it stood, as it was.
                 Change::Closed {
                     seat,
@@ -909,7 +961,7 @@ impl Cells {
                     };
                     let site = self.stand(generator, *seat, *plot, stand);
                     for (chunk, cells) in chunks {
-                        self.put(generator, site, Volumes::chunk_span(*chunk), cells);
+                        self.put(site, Volumes::chunk_span(*chunk), cells);
                     }
                 }
             }
@@ -919,14 +971,14 @@ impl Cells {
 
     /// Makes the cells of a box what they were at another time, and draws
     /// what that changed.
-    fn put(&mut self, generator: &Generator, site: usize, span: Span, cells: &[Cell]) {
+    fn put(&mut self, site: usize, span: Span, cells: &[Cell]) {
         if let Some(changed) = self.sites[site].volumes.restore(span, cells) {
-            self.redraw(generator, site, changed);
+            self.redraw(site, changed);
         }
     }
 
     /// Puts back the last change taken back.
-    pub(crate) fn put_back(&mut self, generator: &Generator) {
+    pub(crate) fn put_back(&mut self) {
         if let Some(link) = &mut self.link {
             if link.history.1 > 0 {
                 link.ask(wire::PUT_BACK, &wire::PutBack {}, Some(Waiting::PutBack));
@@ -937,7 +989,7 @@ impl Cells {
             match &change {
                 Change::Cells {
                     site, span, after, ..
-                } => self.put(generator, *site, *span, after),
+                } => self.put(*site, *span, after),
                 Change::Closed { seat, plot, .. } => self.remove(*seat, *plot),
             }
             self.done.push(change);
@@ -1139,12 +1191,7 @@ impl Cells {
     /// one, and draws what it changed. False when no cell changed. In a
     /// world the change is asked of the world too, and pending until it
     /// answers.
-    pub(crate) fn apply(
-        &mut self,
-        generator: &Generator,
-        seat: impl Into<Seat>,
-        gestures: &[Gesture],
-    ) -> bool {
+    pub(crate) fn apply(&mut self, seat: impl Into<Seat>, gestures: &[Gesture]) -> bool {
         let seat = seat.into();
         let Some(site) = self.site(seat) else {
             return false;
@@ -1203,49 +1250,21 @@ impl Cells {
             }
         }
         self.landed |= gestures.len() > 1;
-        self.redraw(generator, site, changed);
+        self.redraw(site, changed);
         true
     }
 
     /// Owes a mesh to every chunk whose sides a change to some cells could
     /// have changed: the cells, and one more all round, which is as far as a
-    /// side or a corner looks. Where the change comes within a tuft of the
-    /// ground the grass under it is to grow again.
-    fn redraw(&mut self, generator: &Generator, site: usize, changed: Span) {
+    /// side or a corner looks.
+    fn redraw(&mut self, site: usize, changed: Span) {
         self.revision += 1;
         // The ghost showed what the cells were: it is meshed again from what
         // they are now.
         if self.ghost.take().is_some() {
             self.changes.push(VolumeChange::Remove(GHOST));
         }
-        let seated = &self.sites[site];
-        let (low, high) = (changed.min, changed.max.map(|n| n + 1));
-        let middle = [0, 1].map(|i| f64::from(low[i] + high[i]) / 2.0);
-        let ends = [
-            [low[0], low[1]],
-            [high[0], low[1]],
-            [low[0], high[1]],
-            high[..2].try_into().expect("two of three"),
-        ];
-        // Grass and plants grow on the planet alone, and nothing built
-        // higher over the ground than the tallest plant meets either.
-        if seated.seat.body() == Body::Planet {
-            let sector = seated.seat.sector();
-            let highest = ends
-                .iter()
-                .map(|&[x, y]| [f64::from(x), f64::from(y)])
-                .chain([middle])
-                .map(|[u, v]| ground(generator, seated.seat, SurfacePoint::new(sector, u, v)))
-                .fold(f64::MIN, f64::max);
-            let grown = (TUFT_M / BLOCK_M).max(f64::from(gaia::flora::TALLEST));
-            if f64::from(low[2]) <= highest + grown {
-                let centre = seated.corner([middle[0] as i32, middle[1] as i32, low[2]]);
-                let reach_m = seated.corner(low).distance(centre) + BLOCK_M;
-                self.touched
-                    .push((centre.normalize(), reach_m / centre.length()));
-            }
-        }
-        for chunk in seated.volumes.chunks_in(changed.grown(1)) {
+        for chunk in self.sites[site].volumes.chunks_in(changed.grown(1)) {
             self.stale.insert((site, chunk));
         }
     }
@@ -1289,8 +1308,10 @@ impl Cells {
     fn mesh_chunk(&mut self, site: usize, chunk: [i32; 3]) -> bool {
         let id = self.sites[site].mesh_id(chunk);
         let quads = self.sites[site].volumes.faces(chunk);
+        let columns = self.sites[site].volumes.columns(chunk);
+        self.show(site, chunk, columns);
         if quads.is_empty() {
-            self.undraw(id);
+            self.undraw(site, chunk);
             return false;
         }
         {
@@ -1453,16 +1474,27 @@ impl Cells {
             .map(|floor| f64::from(floor) * BLOCK_M)
     }
 
-    /// Whether a cell stands in the way of something rooted at a column of a
-    /// sector of the planet, `u` and `v` in blocks, between two heights in
-    /// metres.
+    /// Whether a cell drawn, near or as it is seen from afar, stands in the
+    /// way of something rooted at a column of a sector of the planet, `u` and
+    /// `v` in blocks, between two heights in metres.
     pub fn covered(&self, sector: Sector, column: [f64; 2], heights: [f64; 2]) -> bool {
-        let Some(site) = self.site(Seat::Sector(sector)) else {
-            return false;
-        };
-        let [x, y] = column.map(|at| at.floor() as i32);
-        let [from, to] = heights.map(|m| m / BLOCK_M);
-        self.sites[site].volumes.covers(x, y, from, to)
+        let on = |(_, site): &(usize, &Seated)| site.seat == Seat::Sector(sector);
+        self.sites.iter().enumerate().filter(on).any(|(k, site)| {
+            let [x, y] = column.map(|at| (at.floor() as i32).div_euclid(site.scale));
+            let [from, to] = heights
+                .map(|m| (m / BLOCK_M).floor() as i32)
+                .map(|z| z.div_euclid(site.scale));
+            let (up, lowest) = (CHUNK as i32, site.volumes.chunk_of([x, y, from]));
+            (lowest[2]..=to).step_by(CHUNK as usize).any(|low| {
+                let chunk = [lowest[0], lowest[1], low];
+                self.shown.get(&(k, chunk)).is_some_and(|columns| {
+                    let column = columns[((y - chunk[1]) * up + x - chunk[0]) as usize];
+                    let [from, to] = [from.max(low) - low, to.min(low + up - 1) - low];
+                    let between = (u32::from(u16::MAX) >> (up - 1 - to)) & (u32::MAX << from);
+                    u32::from(column) & between != 0
+                })
+            })
+        })
     }
 
     /// Mesh uploads and removals since the last call, in order.
@@ -1470,9 +1502,9 @@ impl Cells {
         core::mem::take(&mut self.changes)
     }
 
-    /// Where the grass is to grow again since the last call: caps of the
-    /// body, each a middle, unit, and an angle.
-    pub(crate) fn drain_touched(&mut self) -> Vec<(DVec3, f64)> {
+    /// Where what is drawn of the planet's cells changed since the last
+    /// call.
+    pub(crate) fn drain_touched(&mut self) -> Vec<Touched> {
         core::mem::take(&mut self.touched)
     }
 
@@ -1650,12 +1682,12 @@ impl Cells {
             }
             wire::CHANGED => {
                 if let Ok(changed) = wire::Changed::decode(payload) {
-                    self.changed(generator, &changed, me);
+                    self.changed(&changed, me);
                 }
             }
             wire::RESTORED => {
                 if let Ok(restored) = wire::Restored::decode(payload) {
-                    self.restored(generator, &restored);
+                    self.restored(&restored);
                 }
             }
             wire::SEEN => {
@@ -1689,7 +1721,7 @@ impl Cells {
 
     /// Gestures landed. Someone else's are made here, under what this client
     /// made and the world has not answered; its own are here already.
-    fn changed(&mut self, generator: &Generator, changed: &wire::Changed, me: u32) {
+    fn changed(&mut self, changed: &wire::Changed, me: u32) {
         let Some(seat) = Seat::from_wire(changed.seat.as_ref()) else {
             return;
         };
@@ -1701,7 +1733,7 @@ impl Cells {
         if let (Some(site), Some(gestures), true) =
             (self.site(seat), gestures, changed.session != me)
         {
-            self.rebase(generator, site, None, |volumes| {
+            self.rebase(site, None, |volumes| {
                 let made = gestures.iter().filter_map(|&made| volumes.apply(made));
                 made.reduce(|a, b| a.with(b.min).with(b.max))
             });
@@ -1712,7 +1744,7 @@ impl Cells {
     /// A change was taken back or put back: the cells of its box are as the
     /// world says, under what this client made and the world has not
     /// answered.
-    fn restored(&mut self, generator: &Generator, restored: &wire::Restored) {
+    fn restored(&mut self, restored: &wire::Restored) {
         let Some(seat) = Seat::from_wire(restored.seat.as_ref()) else {
             return;
         };
@@ -1724,9 +1756,7 @@ impl Cells {
         let count: u64 = span.size().iter().map(|&n| u64::from(n)).product();
         let cells = (count <= 1 << 24).then(|| unpack(&restored.cells, count as usize));
         if let (Some(site), Some(Some(cells))) = (self.site(seat), cells) {
-            self.rebase(generator, site, None, |volumes| {
-                volumes.restore(span, &cells)
-            });
+            self.rebase(site, None, |volumes| volumes.restore(span, &cells));
         }
         self.counted(seat, &restored.stood);
     }
@@ -1795,7 +1825,7 @@ impl Cells {
             }
             // What is drawn again is what the chunks shown changed: a volume
             // is mostly air, and air owes no mesh.
-            self.rebase(generator, site, Some(bounds), |volumes| {
+            self.rebase(site, Some(bounds), |volumes| {
                 let mut changed: Option<Span> = None;
                 for chunk in &volume.chunks {
                     if let Some(cells) = unpack(&chunk.cells, CHUNK_CELLS) {
@@ -1925,8 +1955,8 @@ impl Cells {
             return;
         };
         for chunk in self.sites[site].volumes.chunks_in(bounds) {
-            let id = self.sites[site].mesh_id(chunk);
-            self.undraw(id);
+            self.undraw(site, chunk);
+            self.show(site, chunk, None);
             self.stale.remove(&(site, chunk));
         }
         self.sites[site].volumes.close(plot);
@@ -2004,7 +2034,6 @@ impl Cells {
     /// whole, there is nothing of the pending under it to take off.
     fn rebase(
         &mut self,
-        generator: &Generator,
         site: usize,
         fresh: Option<Span>,
         change: impl FnOnce(&mut Volumes) -> Option<Span>,
@@ -2035,13 +2064,13 @@ impl Cells {
             link.pending = pending;
         }
         if let Some(changed) = changed {
-            self.redraw(generator, site, changed);
+            self.redraw(site, changed);
         }
     }
 
     /// Takes a refused change off from under what was made after it: those
     /// come off first, it comes off, and they go back on.
-    fn unmake(&mut self, generator: &Generator, refused: Pending) {
+    fn unmake(&mut self, refused: Pending) {
         let Some(link) = &mut self.link else {
             return;
         };
@@ -2053,7 +2082,7 @@ impl Cells {
             .position(|made| made.id.wrapping_sub(refused.id) < u32::MAX / 2)
             .unwrap_or(link.pending.len());
         let earlier: Vec<Pending> = link.pending.drain(..later).collect();
-        self.rebase(generator, refused.site, None, |volumes| {
+        self.rebase(refused.site, None, |volumes| {
             volumes.restore(refused.span, &refused.before)
         });
         if let Some(link) = &mut self.link {
@@ -2064,7 +2093,7 @@ impl Cells {
     /// The world's answer to an op of the cells: it landed, with an empty
     /// code, or the code of why it was refused. False for an answer to
     /// nothing the cells asked.
-    pub(crate) fn answered(&mut self, generator: &Generator, id: u32, code: &str) -> bool {
+    pub(crate) fn answered(&mut self, id: u32, code: &str) -> bool {
         let Some(link) = &mut self.link else {
             return false;
         };
@@ -2077,7 +2106,7 @@ impl Cells {
             }
             // Refused: it comes off from under what was made after it.
             let refused = link.pending.remove(at);
-            self.unmake(generator, refused);
+            self.unmake(refused);
             return true;
         }
         match link.waiting.remove(&id) {
@@ -2358,11 +2387,7 @@ impl Cells {
         let top = highest.ceil() as i32;
         let far = side - 1;
         let span = Span::between([x, y, top - 1], [x + far, y + far, top - 1]);
-        self.apply(
-            generator,
-            point.sector,
-            &[Gesture::Create { span, paint: 0 }],
-        );
+        self.apply(point.sector, &[Gesture::Create { span, paint: 0 }]);
         // The floor is there to stand on, not to take back.
         self.done.clear();
         self.changes.clear();
@@ -2373,6 +2398,10 @@ impl Cells {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::plants::Rooting;
+    use crate::terrain::{Body as Ground, Kind, Terrain, Viewpoint};
+    use gaia::flora::Flora;
+    use scene::{PatchId, PlantRecord, TerrainChange};
     use worldgen::Recipe;
 
     fn world() -> (Generator, SurfacePoint) {
@@ -2433,6 +2462,280 @@ mod tests {
             .collect()
     }
 
+    /// Blocks of cells, each by its lowest corner.
+    type Blocks = Vec<([i32; 3], Vec<Cell>)>;
+
+    /// A wood seen from one place, a frame at a time, as cells come and go in
+    /// it.
+    struct Wood {
+        generator: Generator,
+        flora: Flora,
+        terrain: Terrain,
+        eye: Viewpoint,
+        cells: Cells,
+        /// The plot built on, and every plant rooted in it: whether a tree,
+        /// and what it asks of the cells.
+        plot: [i32; 2],
+        rooted: Vec<(bool, Rooting)>,
+        origins: HashMap<PatchId, DVec3>,
+        plants: HashMap<PatchId, Vec<PlantRecord>>,
+        /// The cells of every chunk as they were when it was last drawn.
+        drawn: Drawn,
+    }
+
+    #[derive(Default)]
+    struct Drawn(HashMap<(usize, [i32; 3]), Chunk>);
+
+    /// Its sector, its step and its cells.
+    type Chunk = (Sector, i32, Vec<Cell>);
+
+    impl crate::terrain::Covers for Drawn {
+        fn covered(&self, sector: Sector, column: [f64; 2], heights: [f64; 2]) -> bool {
+            self.0.iter().any(|((_, chunk), (on, scale, cells))| {
+                let scale = f64::from(*scale);
+                let [x, y] = column.map(|at| (at / scale).floor() as i32);
+                let [low, high] = heights.map(|m| (m / BLOCK_M / scale).floor() as i32);
+                let span = Volumes::chunk_span(*chunk);
+                let mut way = span
+                    .cells()
+                    .zip(cells)
+                    .filter(|&([u, v, z], _)| [u, v] == [x, y] && (low..=high).contains(&z));
+                *on == sector && way.any(|(_, cell)| !cell.is_air())
+            })
+        }
+
+        fn about(&self, _: Sector, _: [f64; 2], _: i32) -> bool {
+            true
+        }
+    }
+
+    impl Wood {
+        /// From `away_m` over a plot of a wood, nothing built.
+        fn seen_from(away_m: f64) -> Wood {
+            let generator = Generator::new(Recipe::new(1)).unwrap();
+            let (flora, grid) = (Flora::grow(&generator), generator.sphere().blocks());
+            let place = topology::place(grid, "0-5N5F9BG").unwrap().column;
+            let (sector, plot) = (place.sector, plot_of(SurfacePoint::center_of(place)));
+            let corner = plot.map(|n| (n << PLOT_BITS) as u32);
+            let rooted = (flora
+                .wood(&generator, sector, corner, 1 << PLOT_BITS)
+                .iter())
+            .filter_map(|plant| {
+                let root = plant.rooted(&generator)?;
+                let asks = Rooting::of(plant, root, generator.sphere());
+                Some((plant.is_tree(), asks))
+            })
+            .collect::<Vec<_>>();
+            assert!(
+                rooted.iter().filter(|(tree, _)| *tree).count() > 4,
+                "a wood"
+            );
+            let up = DVec3::from(grid.column_direction(place));
+            let back = up;
+            let right = up.any_orthonormal_vector();
+            let axes = glam::DMat3::from_cols(right, back.cross(right), back);
+            let mut terrain = Terrain::new(Ground::new(Kind::Planet, generator.sphere()));
+            terrain.set_reach(Some(4000.0));
+            Wood {
+                eye: Viewpoint {
+                    camera: scene::Camera {
+                        position: up * (generator.sphere().radius_m() + 60.0 + away_m),
+                        rotation: glam::DQuat::from_mat3(&axes),
+                        fov_y: 1.0,
+                        near: 0.1,
+                    },
+                    coarseness: 1.0,
+                },
+                generator,
+                flora,
+                terrain,
+                cells: Cells::default(),
+                plot,
+                rooted,
+                origins: HashMap::new(),
+                plants: HashMap::new(),
+                drawn: Drawn::default(),
+            }
+        }
+
+        fn seat(&self) -> Seat {
+            Seat::Sector(self.rooted[0].1.root().sector)
+        }
+
+        /// A slab over half the plot, from under its ground to over it, as it
+        /// is held at a step: its stand, and its blocks of cells.
+        fn slab(&self, scale: i32) -> (Stand, Blocks) {
+            let (seat, mut whole) = (self.seat(), Cells::default());
+            let [x, y] = self.plot.map(|n| n << PLOT_BITS);
+            let point = SurfacePoint::new(seat.sector(), f64::from(x) + 0.5, f64::from(y) + 0.5);
+            let stand = survey(&self.generator, seat, point).unwrap();
+            whole.stand(&self.generator, seat, self.plot, stand);
+            let side = 1 << PLOT_BITS;
+            let span = Span::between(
+                [x, y, stand.low],
+                [
+                    x + side / 2 - 1,
+                    y + side - 1,
+                    stand.low + stand.height as i32 / 2,
+                ],
+            );
+            whole.apply(seat, &[Gesture::Create { span, paint: 0 }]);
+            let volumes = &whole.sites[0].volumes;
+            let blocks = (volumes.stored(self.plot).into_iter())
+                .map(|chunk| {
+                    let cells = volumes.cells(Volumes::chunk_span(chunk));
+                    (chunk, voxel::chunk_afar(&cells, scale))
+                })
+                .collect();
+            (stand, blocks)
+        }
+
+        /// One frame. Every patch that carries plants has each plant of the
+        /// plot there or not by whether a cell drawn stands in its way, no
+        /// frame sooner and none later.
+        fn frame(&mut self) {
+            let grid = self.generator.sphere().blocks();
+            let owed = self.cells.stale.clone();
+            self.cells.update(self.eye.camera.position);
+            let sites = &self.cells.sites;
+            for key in owed.difference(&self.cells.stale) {
+                let (site, chunk) = (&sites[key.0], key.1);
+                let cells = site.volumes.cells(Volumes::chunk_span(chunk));
+                let own = (site.seat.sector(), site.scale, cells);
+                self.drawn.0.insert(*key, own);
+            }
+            (self.drawn.0).retain(|(site, chunk), _| sites[*site].volumes.holds(*chunk));
+            let touched = self.cells.drain_touched();
+            let (generator, flora) = (&self.generator, Some(&self.flora));
+            (self.terrain).regrow(generator, flora, &self.cells, &touched);
+            let (eyes, budget) = ([self.eye], &mut crate::terrain::Budget::frame(None));
+            (self.terrain).update(generator, flora, &self.cells, &eyes, 1.6, budget);
+            for change in self.terrain.drain_changes() {
+                match change {
+                    TerrainChange::Add(id, mesh) => {
+                        self.origins.insert(id, mesh.origin);
+                    }
+                    TerrainChange::Grow(id, Some(plants)) => {
+                        self.plants.insert(id, plants);
+                    }
+                    TerrainChange::Grow(id, None) | TerrainChange::Remove(id) => {
+                        self.plants.remove(&id);
+                    }
+                    TerrainChange::Regrow { id, gone, come } => {
+                        let plants = self.plants.get_mut(&id).expect("a patch with plants");
+                        plants.retain(|plant| {
+                            let same = |other: &PlantRecord| other.position == plant.position;
+                            !gone.iter().any(same) && !come.iter().any(same)
+                        });
+                        plants.extend(come);
+                    }
+                    TerrainChange::Plants(_) => {}
+                }
+            }
+            // A coarse patch draws a foot a little aside of its column.
+            let up = |root| DVec3::from(grid.column_direction(root));
+            let radius_m = self.generator.sphere().radius_m();
+            for (id, plants) in &self.plants {
+                let feet: Vec<DVec3> = (plants.iter())
+                    .map(|plant| self.origins[id] + glam::Vec3::from(plant.position).as_dvec3())
+                    .map(|foot| foot.normalize())
+                    .collect();
+                for &(tree, asks) in &self.rooted {
+                    let root = asks.root();
+                    if !self.terrain.carries(*id, root, tree) {
+                        continue;
+                    }
+                    let aside_m = |foot: &&DVec3| foot.distance(up(root)) * radius_m;
+                    let there = feet.iter().filter(|foot| aside_m(foot) < 0.6).count();
+                    let grows = !self.in_the_way(asks);
+                    assert_eq!(
+                        there,
+                        usize::from(grows),
+                        "tree {tree} at {root:?} of {id:?}"
+                    );
+                }
+            }
+        }
+
+        /// Whether a cell drawn is in the way of a plant.
+        fn in_the_way(&self, plant: Rooting) -> bool {
+            !plant.grows(&self.drawn)
+        }
+
+        /// How many trees of the plot give way now.
+        fn cleared(&self) -> usize {
+            let trees = self.rooted.iter().filter(|(tree, _)| *tree);
+            trees.filter(|(_, asks)| self.in_the_way(*asks)).count()
+        }
+
+        /// The first frame, everything come.
+        fn open(&mut self) {
+            let (generator, flora) = (&self.generator, Some(&self.flora));
+            (self.terrain).settle(generator, flora, &self.cells, &[self.eye], 1.6);
+            self.settle();
+        }
+
+        /// Frames until nothing is owed, and a few more.
+        fn settle(&mut self) {
+            for frame in 0.. {
+                self.frame();
+                if self.cells.settled() && self.terrain.finished() {
+                    break;
+                }
+                assert!(frame < 3000, "it never settles");
+            }
+            (0..3).for_each(|_| self.frame());
+        }
+    }
+
+    /// In every frame a build is drawn in, near or as it is seen from afar, no
+    /// plant stands in its way on any patch that carries it, and none is gone
+    /// before: a build come late, brought near, left behind, cut and taken
+    /// down.
+    #[test]
+    fn plants_give_way_to_a_build_in_the_frame_it_is_drawn() {
+        for (away_m, scale) in [(900.0, AFAR), (2600.0, AFAR * AFAR)] {
+            let mut wood = Wood::seen_from(away_m);
+            wood.open();
+            let (seat, plot) = (wood.seat(), wood.plot);
+            assert_eq!(wood.cleared(), 0);
+            // It comes late, as it is seen from there.
+            let (stand, blocks) = wood.slab(scale);
+            let generator = wood.generator.clone();
+            (wood.cells).stand_afar(&generator, seat, plot, stand, scale, &blocks);
+            wood.settle();
+            let far = wood.cleared();
+            assert!(far > 1, "{far} trees give way from {away_m} m");
+            // Its own cells come, and that copy goes once they are drawn.
+            let (stand, blocks) = wood.slab(1);
+            let site = wood.cells.stand(&generator, seat, plot, stand);
+            for (chunk, cells) in &blocks {
+                wood.cells.put(site, Volumes::chunk_span(*chunk), cells);
+            }
+            wood.cells.retiring.insert((seat, plot, scale));
+            wood.settle();
+            assert!(!wood.cells.held_at(seat, plot, scale), "the far copy goes");
+            let near = wood.cleared();
+            assert!((2..=far).contains(&near), "{near} trees near, {far} afar");
+            // Half of it is cut, then it is left behind.
+            let [x, y] = plot.map(|n| n << PLOT_BITS);
+            let half = Span::between(
+                [x, y, stand.low],
+                [x + 31, y + 31, stand.low + stand.height as i32 - 1],
+            );
+            assert!((wood.cells).apply(seat, &[Gesture::Delete { span: half }]));
+            wood.settle();
+            assert!(wood.cleared() < near, "some stand again where it was cut");
+            wood.cells.leave(&generator, seat, plot, 1);
+            wood.settle();
+            assert!(!wood.cells.held_at(seat, plot, 1), "the near copy goes");
+            // Taken down, the wood is whole.
+            wood.cells.remove_afar_all(seat, plot);
+            wood.settle();
+            assert_eq!(wood.cleared(), 0);
+        }
+    }
+
     #[test]
     fn a_volume_opens_over_the_plot_under_the_body_and_leaves_the_ground() {
         let (generator, point) = world();
@@ -2472,11 +2775,11 @@ mod tests {
         assert_eq!(cells.occupied().count(), 0, "open and empty");
         let held = cells.bounds_over(point.sector.into(), point).unwrap();
         let cell = [held.min[0] + 5, held.min[1] + 5, held.max[2] - 1];
-        assert!(cells.apply(&generator, point.sector, &[create(cell, cell, 1)]));
+        assert!(cells.apply(point.sector, &[create(cell, cell, 1)]));
         let occupied: Vec<_> = cells.occupied().collect();
         assert_eq!(occupied, [(point.sector, plot_of(point))]);
         let span = Span::between(cell, cell);
-        assert!(cells.apply(&generator, point.sector, &[Gesture::Delete { span }]));
+        assert!(cells.apply(point.sector, &[Gesture::Delete { span }]));
         assert_eq!(cells.occupied().count(), 0, "its last cell erased");
     }
 
@@ -2547,7 +2850,7 @@ mod tests {
 
     #[test]
     fn a_change_of_many_chunks_is_drawn_over_updates_the_nearest_first() {
-        let (generator, mut cells, origin) = opened();
+        let (_, mut cells, origin) = opened();
         let sector = cells.sites[0].seat.sector();
         cells.settle(DVec3::ZERO);
         cells.drain_changes();
@@ -2556,7 +2859,7 @@ mod tests {
             create(at(origin, [0, 0, 0]), at(origin, [63, 31, 15]), 1),
             create(at(origin, [0, 32, 0]), at(origin, [63, 63, 15]), 2),
         ];
-        assert!(cells.apply(&generator, sector, &blocks));
+        assert!(cells.apply(sector, &blocks));
         let owed = cells.stale.len();
         assert!(owed > MESHES_PER_UPDATE, "{owed}");
         let eye = top(&cells, at(origin, [20, 20, 20]));
@@ -2595,7 +2898,7 @@ mod tests {
             .unwrap();
         // From the floor out over the plot beside it, where there is none.
         let row = create(at(origin, [60, 20, 0]), at(origin, [67, 20, 0]), 4);
-        assert!(cells.apply(&generator, point.sector, &[row]));
+        assert!(cells.apply(point.sector, &[row]));
         for x in 60..=67 {
             let cell = cells.cell(point.sector, at(origin, [x, 20, 0]));
             assert_eq!(cell.paint(), Some(4), "{x}");
@@ -2608,17 +2911,17 @@ mod tests {
 
     #[test]
     fn a_gesture_stops_where_no_volume_stands() {
-        let (generator, mut cells, origin) = opened();
+        let (_, mut cells, origin) = opened();
         let sector = cells.sites[0].seat.sector();
         let row = create(at(origin, [60, 20, 0]), at(origin, [67, 20, 0]), 0);
-        assert!(cells.apply(&generator, sector, &[row]));
+        assert!(cells.apply(sector, &[row]));
         let held: Vec<[i32; 3]> = (60..64).map(|x| [x, 20, 0]).collect();
         assert_eq!(laid(&cells, origin), held);
         assert!(cells.holds(sector, at(origin, [63, 20, 0])));
         assert!(!cells.holds(sector, at(origin, [64, 20, 0])));
         // A sector nothing is built on holds nothing, and takes nothing.
         let other = Sector::new(1).unwrap();
-        assert!(!cells.apply(&generator, other, &[row]));
+        assert!(!cells.apply(other, &[row]));
         assert!(cells.cell(other, at(origin, [60, 20, 0])).is_air());
     }
 
@@ -2632,7 +2935,7 @@ mod tests {
         // One cube at the edge of the second volume, level with the floor of
         // the first, and a body half on it, its middle over the first.
         let cube = at(origin, [64, 20, -1]);
-        cells.apply(&generator, point.sector, &[create(cube, cube, 0)]);
+        cells.apply(point.sector, &[create(cube, cube, 0)]);
         let floor_m = f64::from(origin[2]) * BLOCK_M;
         let beside = |du: f64| {
             let (u, v) = (f64::from(cube[0]) + du, f64::from(cube[1]) + 0.5);
@@ -2654,10 +2957,10 @@ mod tests {
 
     #[test]
     fn a_body_stands_on_what_is_laid() {
-        let (generator, mut cells, origin) = opened();
+        let (_, mut cells, origin) = opened();
         let sector = cells.sites[0].seat.sector();
         let row = create(at(origin, [10, 20, 0]), at(origin, [14, 20, 0]), 4);
-        cells.apply(&generator, sector, &[row]);
+        cells.apply(sector, &[row]);
         // One gesture is drawn in the update it landed in.
         cells.update(top(&cells, at(origin, [12, 20, 8])));
         assert!(!cells.drawn.is_empty());
@@ -2686,7 +2989,7 @@ mod tests {
         cells
             .open(&generator, point.sector.into(), along(point, 1))
             .unwrap();
-        cells.apply(&generator, point.sector, &[create(sunk, sunk, 0)]);
+        cells.apply(point.sector, &[create(sunk, sunk, 0)]);
         let over = top(&cells, [x, y, under + 20]);
         let down = (top(&cells, sunk) - over).normalize();
         let aim = cells
@@ -2725,7 +3028,6 @@ mod tests {
         let (x, y) = (far.u.floor() as i32, far.v.floor() as i32);
         cells.open(&generator, point.sector.into(), far).unwrap();
         cells.apply(
-            &generator,
             point.sector,
             &[create([x, y - 4, under], [x, y + 4, under + 8], 0)],
         );
@@ -2742,7 +3044,7 @@ mod tests {
 
     #[test]
     fn a_line_of_sight_sees_through_glass_cells() {
-        let (generator, mut cells, origin) = opened();
+        let (_, mut cells, origin) = opened();
         let glass = voxel::Paint {
             color: 3,
             finish: voxel::Finish::Glass,
@@ -2750,13 +3052,13 @@ mod tests {
         };
         let wall = |x, paint| create(at(origin, [x, 12, 1]), at(origin, [x, 28, 8]), paint);
         let sector = cells.sites[0].seat.sector();
-        cells.apply(&generator, sector, &[wall(14, glass.byte())]);
+        cells.apply(sector, &[wall(14, glass.byte())]);
         let eye = top(&cells, at(origin, [8, 20, 3]));
         let behind = top(&cells, at(origin, [20, 20, 3]));
         let toward = (behind - eye).normalize();
         assert_eq!(cells.hides_m(eye, toward, 20.0), None, "seen through");
         // A wall that is not glass, behind it, is met.
-        cells.apply(&generator, sector, &[wall(18, 0)]);
+        cells.apply(sector, &[wall(18, 0)]);
         let met = cells.hides_m(eye, toward, 20.0).expect("the wall behind");
         assert!((4.0..6.0).contains(&met), "{met}");
     }
@@ -2778,16 +3080,16 @@ mod tests {
 
     #[test]
     fn the_ghost_is_meshed_again_after_a_change_lands() {
-        let (generator, mut cells, origin) = opened();
+        let (_, mut cells, origin) = opened();
         let sector = cells.sites[0].seat.sector();
         let cube = at(origin, [3, 3, 0]);
-        cells.apply(&generator, sector, &[create(cube, cube, 0)]);
+        cells.apply(sector, &[create(cube, cube, 0)]);
         let delete = Gesture::Delete {
             span: Span::cell(cube),
         };
         cells.preview(Some((sector.into(), delete)));
         cells.drain_changes();
-        cells.apply(&generator, sector, &[delete]);
+        cells.apply(sector, &[delete]);
         cells.preview(Some((sector.into(), delete)));
         // Whatever the last frame shows over the hole, it is not the cube.
         let ghost = cells
@@ -2807,26 +3109,26 @@ mod tests {
         let (generator, mut cells, origin) = opened();
         let sector = cells.sites[0].seat.sector();
         let row = create(at(origin, [5, 5, 0]), at(origin, [7, 5, 0]), 0);
-        cells.apply(&generator, sector, &[row]);
+        cells.apply(sector, &[row]);
         let middle = at(origin, [6, 5, 0]);
         assert_eq!(cells.history(), (true, false));
         cells.take_back(&generator);
         assert!(cells.cell(sector, middle).is_air());
         assert_eq!(cells.history(), (false, true));
-        cells.put_back(&generator);
+        cells.put_back();
         assert!(!cells.cell(sector, middle).is_air());
         // A new change forgets what was taken back.
         cells.take_back(&generator);
         let cube = at(origin, [9, 9, 0]);
-        cells.apply(&generator, sector, &[create(cube, cube, 0)]);
+        cells.apply(sector, &[create(cube, cube, 0)]);
         assert_eq!(cells.history(), (true, false));
         // What changes nothing is no change to take back.
         cells.take_back(&generator);
-        assert!(!cells.apply(&generator, sector, &[]));
+        assert!(!cells.apply(sector, &[]));
         let air = Gesture::Delete {
             span: Span::cell(cube),
         };
-        assert!(!cells.apply(&generator, sector, &[air]));
+        assert!(!cells.apply(sector, &[air]));
         assert_eq!(cells.history(), (false, true));
     }
 

@@ -349,6 +349,11 @@ impl Renderer {
                     self.foliage.grow(&self.device, &self.queue, id, plants);
                     self.terrain.grow(id, self.foliage.drawn_m(id));
                 }
+                TerrainChange::Regrow { id, gone, come } => {
+                    let (device, queue) = (&self.device, &self.queue);
+                    self.foliage.regrow(device, queue, id, &gone, &come);
+                    self.terrain.grow(id, self.foliage.drawn_m(id));
+                }
                 TerrainChange::Plants(meshes) => {
                     self.foliage.plants(&self.device, &self.queue, &meshes);
                 }

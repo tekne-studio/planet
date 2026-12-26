@@ -2118,9 +2118,7 @@ impl Client {
                 if !answer.code.is_empty() {
                     self.history.refused(answer.id);
                 }
-                let cells = self
-                    .cells
-                    .answered(&self.generator, answer.id, &answer.code);
+                let cells = self.cells.answered(answer.id, &answer.code);
                 let parts = !cells && self.parts.answered(answer.id, &answer.code);
                 let pet = self.pets.answered(answer.id, &answer.code);
                 if let Some(kind) = pet.filter(|_| !answer.code.is_empty()) {
@@ -2303,7 +2301,7 @@ impl Client {
     /// Puts back the last change taken back.
     pub fn put_back(&mut self) {
         match self.history.put_back() {
-            Some(Owner::Cells) => self.cells.put_back(&self.generator),
+            Some(Owner::Cells) => self.cells.put_back(),
             Some(Owner::Parts) => self.parts.restore(&self.generator, false),
             None => {}
         }
@@ -3210,13 +3208,12 @@ impl Client {
                 coarseness: eye.coarseness,
             })
             .collect();
-        // Grass grows again where what is built over it changed.
-        for (middle, angle) in self.cells.drain_touched() {
-            self.terrain.regrow(middle, angle);
-        }
+        let touched = self.cells.drain_touched();
         let (generator, aspect) = (&self.generator, self.aspect);
         let build = &self.cells;
         let flora = self.flora.as_ref().filter(|_| self.living);
+        // What grows changes place with what is built, in the frame it does.
+        self.terrain.regrow(generator, flora, build, &touched);
         let order = match self.controller.on_moon() {
             true => [Kind::Moon, Kind::Planet],
             false => [Kind::Planet, Kind::Moon],

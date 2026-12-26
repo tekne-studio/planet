@@ -9,7 +9,7 @@
 //! of flowers is the grass's: it takes only the colour and form of its
 //! petals here.
 
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 
 use gaia::flora::{Bed, Flora, Grown, Petals, SUNK_M, TRUNK_REACH};
 use glam::{DVec3, Vec3};
@@ -18,7 +18,7 @@ use topology::{Address, BLOCK_M, Column, QuadSphere, Sector, SurfacePoint};
 use worldgen::Generator;
 use worldgen::noise::{simplex, smoothstep};
 
-use crate::terrain::Cover;
+use crate::terrain::{Cover, Touched};
 
 /// How closed a canopy is where the wood under it is at its darkest.
 const DENSE: f32 = 0.32;
@@ -109,7 +109,7 @@ impl Rooting {
 
 /// A plant the ground takes, as every patch that draws it has it.
 #[derive(Clone, Copy)]
-struct Stand {
+pub struct Stand {
     /// The block it rises from.
     root: Address,
     kind: u8,
@@ -259,7 +259,7 @@ pub fn standing(
             let stands = sown.iter().filter(|plant| {
                 let Column { u, v, .. } = plant.root.column;
                 let at = [u, v].map(u32::from);
-                (bushes || usize::from(plant.kind) < TREES)
+                (bushes || plant.is_tree())
                     && (0..2).all(|k| (corner[k]..end[k]).contains(&at[k]))
                     && plant.rooting(generator.sphere()).grows(cover)
             });
@@ -267,6 +267,90 @@ pub fn standing(
         }
     }
     standing
+}
+
+/// The plants whose place or whose trunk is where what is built was drawn
+/// or undrawn, and whether each [grows](Rooting::grows) now: its bushes too
+/// where `bushes`, and maybe where not.
+pub fn touched(
+    kept: &mut Sown,
+    generator: &Generator,
+    flora: &Flora,
+    touched: &[Touched],
+    bushes: bool,
+    cover: Cover,
+) -> Vec<(Stand, bool)> {
+    let (sphere, reach) = (generator.sphere(), f64::from(TRUNK_REACH) + 1.0);
+    // A square at a time however many of the boxes reach it, over a seam as
+    // well.
+    struct Reached<'a> {
+        sector: Sector,
+        by: Vec<&'a Touched>,
+    }
+    let mut squares: BTreeMap<(usize, [u32; 2]), Reached> = BTreeMap::new();
+    for own in touched {
+        let ends = own.columns.map(|[low, high]| [low - reach, high + reach]);
+        let steps = ends.map(|[low, high]| {
+            let step = f64::from(SQUARE) / 2.0;
+            (0..=((high - low) / step).ceil() as u32)
+                .map(move |k| (low + f64::from(k) * step).min(high))
+        });
+        for v in steps[1].clone() {
+            for u in steps[0].clone() {
+                let grid = sphere.blocks();
+                let at = grid.column_of(grid.wrapped(SurfacePoint::new(own.sector, u, v)));
+                let corner = [at.u, at.v].map(|n| u32::from(n) / SQUARE * SQUARE);
+                let key = (at.sector.index(), corner);
+                let reached = squares.entry(key).or_insert_with(|| Reached {
+                    sector: at.sector,
+                    by: Vec::new(),
+                });
+                if !reached
+                    .by
+                    .last()
+                    .is_some_and(|&last| core::ptr::eq(last, own))
+                {
+                    reached.by.push(own);
+                }
+            }
+        }
+    }
+    let mut plants = Vec::new();
+    for ((_, corner), Reached { sector, by }) in squares {
+        for plant in kept.square(generator, flora, sector, corner, bushes) {
+            let rooting = plant.rooting(sphere);
+            if by.iter().any(|own| own.reaches(rooting, reach)) {
+                plants.push((*plant, rooting.grows(cover)));
+            }
+        }
+    }
+    plants
+}
+
+impl Touched {
+    /// Whether it may be in the way of a plant, `reach` blocks from its root.
+    fn reaches(&self, plant: Rooting, reach: f64) -> bool {
+        let [low_m, high_m] = self.heights_m;
+        let at = column_middle(plant.root);
+        plant.span_m[0] <= high_m
+            && plant.span_m[1] >= low_m
+            && (plant.root.sector != self.sector
+                || (0..2).all(|k| {
+                    let [low, high] = self.columns[k];
+                    (low - reach..=high + reach).contains(&at[k])
+                }))
+    }
+}
+
+impl Stand {
+    /// The column it is rooted in.
+    pub fn root(&self) -> Column {
+        self.root.column
+    }
+
+    pub fn is_tree(&self) -> bool {
+        usize::from(self.kind) < TREES
+    }
 }
 
 impl Ground<'_> {
@@ -283,7 +367,7 @@ impl Ground<'_> {
     }
 
     /// A plant as the renderer draws it.
-    fn record(&self, generator: &Generator, plant: &Stand) -> PlantRecord {
+    pub fn record(&self, generator: &Generator, plant: &Stand) -> PlantRecord {
         let root = plant.root.column;
         let foot = self.at(column_middle(root));
         let point = SurfacePoint::center_of(root);

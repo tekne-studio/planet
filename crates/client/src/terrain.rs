@@ -31,8 +31,10 @@ use scene::{
     Camera, Effects, PATCH_GRID, PATCH_VERTICES, PatchId, PlantRecord, TerrainChange, TerrainMesh,
     TerrainVertex, WaterVertex,
 };
-use topology::{Grid, QuadSphere, Sector, SurfacePoint};
+use topology::{Column, Grid, QuadSphere, Sector, SurfacePoint};
 use worldgen::{Generator, MOON_RADIUS_M, Material, Sample};
+
+use crate::plants::Stand;
 
 /// A node splits when an eye is closer than this many node widths.
 const SPLIT_DISTANCE: f64 = 2.4;
@@ -268,6 +270,31 @@ pub trait Covers {
 
 pub type Cover<'a> = &'a dyn Covers;
 
+/// A box where what covers the ground is drawn otherwise than it was.
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub struct Touched {
+    pub sector: Sector,
+    /// From where to where, in blocks: along `u`, then along `v`.
+    pub columns: [[f64; 2]; 2],
+    /// From where to where, metres over the datum.
+    pub heights_m: [f64; 2],
+}
+
+impl Touched {
+    /// The cap of the body it is in: its middle, unit, and its angle.
+    fn cap(&self, body: Body) -> (DVec3, f64) {
+        let at = |[u, v]: [f64; 2]| {
+            DVec3::from(body.grid().direction(SurfacePoint::new(self.sector, u, v)))
+        };
+        let middle = at(self.columns.map(|[low, high]| (low + high) / 2.0));
+        let far = [0, 1].map(|i| [0, 1].map(|j| at([self.columns[0][i], self.columns[1][j]])));
+        let angle = (far.into_iter().flatten())
+            .map(|corner| corner.distance(middle))
+            .fold(0.0, f64::max);
+        (middle, angle)
+    }
+}
+
 /// Ground nothing is built on.
 pub struct Bare;
 
@@ -330,6 +357,26 @@ impl Planting {
             tile: 0,
             plants: Vec::new(),
         }
+    }
+
+    /// Whether the square a column is in is listed.
+    fn listed(&self, column: Column) -> bool {
+        let node = self.node;
+        let side = node.body.grid().side() >> node.depth;
+        let across = tiles(node);
+        let [x, y] = [(column.u, node.x), (column.v, node.y)]
+            .map(|(at, n)| (u32::from(at) - n * side) / (side / across));
+        y * across + x < self.tile
+    }
+
+    /// Takes plants off those listed so far, and puts others among them.
+    fn regrow(&mut self, gone: &[PlantRecord], come: Vec<PlantRecord>) {
+        let moved = |one: &PlantRecord| {
+            let same = |plant: &PlantRecord| plant.position == one.position;
+            gone.iter().any(same) || come.iter().any(same)
+        };
+        self.plants.retain(|plant| !moved(plant));
+        self.plants.extend(come);
     }
 
     /// Lists one square more; whether every one is.
@@ -523,34 +570,120 @@ impl Terrain {
         self.stood = false;
     }
 
-    /// What stands over the ground changed within `angle` radians of
-    /// `middle` (unit, from the body's centre): every patch that grows grass
-    /// there is built again, and the plants of every one that carries any
-    /// are listed again. Nothing comes down first, so there is never a hole.
-    pub fn regrow(&mut self, middle: DVec3, angle: f64) {
+    /// What covers the ground is drawn otherwise in some boxes: every patch
+    /// that grows grass there is built again, nothing coming down first, so
+    /// there is never a hole; and the plants in the way go, and those no
+    /// longer in it come, now, off every patch that carries any there, so
+    /// they and what is built change places in one frame.
+    pub fn regrow(
+        &mut self,
+        generator: &Generator,
+        flora: Option<&Flora>,
+        cover: Cover,
+        touched: &[Touched],
+    ) {
+        if touched.is_empty() {
+            return;
+        }
         let radius_m = self.body.radius_m();
-        let near = |built: &Built, more_m: f64| {
-            let reach = angle + (built.radius_m + more_m) / radius_m;
-            built.center.normalize().dot(middle) >= reach.min(core::f64::consts::PI).cos()
-        };
-        for (node, built) in &mut self.built {
-            // A trunk stands in columns its root is not in.
-            if !near(
-                built,
-                f64::from(gaia::flora::TRUNK_REACH) * topology::BLOCK_M,
-            ) {
+        // A trunk stands in columns its root is not in.
+        let trunk_m = f64::from(gaia::flora::TRUNK_REACH) * topology::BLOCK_M;
+        let caps: Vec<_> = (touched.iter())
+            .map(|own| (own.cap(self.body), own.heights_m[0]))
+            .collect();
+        let mut carrying: Vec<Node> = Vec::new();
+        for (node, built) in &self.built {
+            let up = built.center.normalize();
+            let near = |(middle, angle): (DVec3, f64), more_m: f64| {
+                let reach = angle + (built.radius_m + more_m) / radius_m;
+                up.dot(middle) >= reach.min(core::f64::consts::PI).cos()
+            };
+            if !caps.iter().any(|&(cap, _)| near(cap, trunk_m)) {
                 continue;
             }
-            if near(built, 0.0) && grows(*node) {
-                self.stale.insert(*node);
+            // Nothing built higher than a tuft is over the ground meets one.
+            let highest = || built.heights.iter().copied().fold(f32::MIN, f32::max);
+            if grows(*node) && caps.iter().any(|&(cap, _)| near(cap, 0.0)) {
+                let tufts_m = f64::from(highest()) + super::grass::TUFT_M;
+                if (caps.iter()).any(|&(cap, low_m)| near(cap, 0.0) && low_m <= tufts_m) {
+                    self.stale.insert(*node);
+                }
             }
-            if let Some(planted) = &mut built.planted {
-                planted.stale = true;
-            }
-            for begun in &mut self.planting {
-                begun.take_if(|begun| begun.node == *node);
+            let listing =
+                |begun: &Option<Planting>| begun.as_ref().is_some_and(|b| b.node == *node);
+            if built.planted.is_some() || self.planting.iter().any(listing) {
+                carrying.push(*node);
             }
         }
+        let Some(flora) = flora.filter(|_| !carrying.is_empty()) else {
+            return;
+        };
+        let bushes = carrying.iter().any(|node| {
+            let begun = self.planting.iter().flatten().find(|b| b.node == *node);
+            begun.is_some_and(|begun| begun.bushes) || self.built[node].held() == Wanted::All
+        });
+        let plants =
+            super::plants::touched(&mut self.sown, generator, flora, touched, bushes, cover);
+        for node in carrying {
+            let side = node.body.grid().side() >> node.depth;
+            let on = |plant: &Stand| {
+                let root = plant.root();
+                root.sector == node.sector
+                    && [root.u, root.v].map(|n| u32::from(n) / side) == [node.x, node.y]
+            };
+            let rooted: Vec<_> = plants.iter().filter(|(plant, _)| on(plant)).collect();
+            if rooted.is_empty() {
+                continue;
+            }
+            let built = &self.built[&node];
+            let points = built.points(node);
+            let ground = super::plants::Ground {
+                sector: node.sector,
+                corner: [node.x, node.y].map(|n| n * side),
+                side,
+                points: &points,
+                dense: &built.dense,
+            };
+            // Those that grow now, or do not, of the ones a list is to have.
+            let now = |grows: bool, listed: &dyn Fn(&Stand) -> bool| -> Vec<PlantRecord> {
+                (rooted.iter())
+                    .filter(|(plant, now)| *now == grows && listed(plant))
+                    .map(|(plant, _)| ground.record(generator, plant))
+                    .collect()
+            };
+            if let Some(planted) = built.planted {
+                let listed = |plant: &Stand| planted.bushes || plant.is_tree();
+                let (gone, come) = (now(false, &listed), now(true, &listed));
+                let id = node.id();
+                self.changes.push(TerrainChange::Regrow { id, gone, come });
+            }
+            let begun = self.planting.iter_mut().flatten();
+            for begun in begun.filter(|begun| begun.node == node) {
+                let listed =
+                    |plant: &Stand| (begun.bushes || plant.is_tree()) && begun.listed(plant.root());
+                let (gone, come) = (now(false, &listed), now(true, &listed));
+                begun.regrow(&gone, come);
+            }
+        }
+    }
+
+    /// Whether the last update found nothing at all to do.
+    #[cfg(test)]
+    pub(crate) fn finished(&self) -> bool {
+        self.finished
+    }
+
+    /// Whether a patch is to have a plant rooted in a column among those it
+    /// carries: a tree, or a bush.
+    #[cfg(test)]
+    pub(crate) fn carries(&self, id: PatchId, root: Column, tree: bool) -> bool {
+        let node = (self.built.keys()).find(|node| node.id() == id);
+        let Some(node) = node.filter(|node| node.sector == root.sector) else {
+            return false;
+        };
+        let over = Node::over(self.body, SurfacePoint::center_of(root), node.depth);
+        let held = self.built[node].held();
+        over == *node && (held == Wanted::All || tree && held == Wanted::Trees)
     }
 
     /// How far plants are drawn, metres, or `None` for none drawn: a patch
@@ -1820,7 +1953,7 @@ mod tests {
                         TerrainChange::Grow(id, None) | TerrainChange::Remove(id) => {
                             plants.remove(&id);
                         }
-                        TerrainChange::Plants(_) => {}
+                        TerrainChange::Regrow { .. } | TerrainChange::Plants(_) => {}
                     }
                 }
                 // The patches drawn from here, whichever way the eye turns:
@@ -2050,7 +2183,7 @@ mod tests {
                     TerrainChange::Grow(id, None) | TerrainChange::Remove(id) => {
                         self.carried.remove(&id);
                     }
-                    TerrainChange::Plants(_) => {}
+                    TerrainChange::Regrow { .. } | TerrainChange::Plants(_) => {}
                 }
             }
             let casters: HashSet<PatchId> = self.terrain.shadow_patches().iter().copied().collect();

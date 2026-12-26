@@ -14,6 +14,12 @@ use crate::faces::{Padded, faces_into};
 use crate::trace::{seen, trace};
 use crate::{CHUNK, CHUNK_BITS, Cell, Cells, Gap, Gesture, Hit, Quad, Span, Volume};
 
+const COLUMNS: usize = (CHUNK * CHUNK) as usize;
+
+/// The solid cells of a chunk, by column, `x` before `y`: a bit a cell, the
+/// lowest first.
+pub type Columns = [u16; COLUMNS];
+
 /// A volume over its plot, and where its first cell is in the frame: the
 /// corner of the plot, at the height the volume starts from.
 #[derive(Clone)]
@@ -274,6 +280,33 @@ impl Volumes {
             }));
         }
         out
+    }
+
+    /// Which cells of a chunk, named by its lowest corner, are solid: none
+    /// where it holds none.
+    pub fn columns(&self, chunk: [i32; 3]) -> Option<Box<Columns>> {
+        let standing = self.over(chunk[0], chunk[1])?;
+        let index = standing.local(chunk).map(|n| n as u32 >> CHUNK_BITS);
+        if !standing.volume.chunk_stored(index) {
+            return None;
+        }
+        let span = standing.volume.chunk_span(index).moved(standing.origin);
+        let mut columns = Box::new([0; COLUMNS]);
+        for (at, cell) in span.cells().zip(self.cells(span)) {
+            let [x, y, z] = [0, 1, 2].map(|i| at[i] - chunk[i]);
+            columns[(y * CHUNK as i32 + x) as usize] |= u16::from(!cell.is_air()) << z;
+        }
+        columns.iter().any(|&column| column != 0).then_some(columns)
+    }
+
+    /// The chunk a cell is in, named by its lowest corner.
+    pub fn chunk_of(&self, [x, y, z]: [i32; 3]) -> [i32; 3] {
+        let across = self.side().min(CHUNK) as i32;
+        [
+            x.div_euclid(across) * across,
+            y.div_euclid(across) * across,
+            z.div_euclid(CHUNK as i32) * CHUNK as i32,
+        ]
     }
 
     /// The visible sides of the cells of one chunk, named by its lowest

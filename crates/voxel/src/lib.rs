@@ -27,7 +27,7 @@ pub use faces::Quad;
 pub use gesture::Gesture;
 pub use paint::{Edge, Finish, Paint};
 pub use trace::{Hit, crossing, leaves};
-pub use volumes::Volumes;
+pub use volumes::{Columns, Volumes};
 
 /// Cells per chunk side, as a power of two.
 pub const CHUNK_BITS: u32 = 4;

@@ -1118,7 +1118,7 @@ impl Host<'_> {
     /// one. `Ok(false)` when no cell changed.
     pub fn apply(&mut self, seat: impl Into<Seat>, gestures: &[Gesture]) -> Result<bool, Refusal> {
         self.permitted()?;
-        let changed = self.lent.cells.apply(self.lent.generator, seat, gestures);
+        let changed = self.lent.cells.apply(seat, gestures);
         if changed {
             self.did_cells();
         }
@@ -1357,7 +1357,7 @@ impl Host<'_> {
     pub fn put_back(&mut self) -> Result<(), Refusal> {
         self.permitted()?;
         match self.lent.history.put_back() {
-            Some(Owner::Cells) => self.lent.cells.put_back(self.lent.generator),
+            Some(Owner::Cells) => self.lent.cells.put_back(),
             Some(Owner::Parts) => self.lent.parts.restore(self.lent.generator, false),
             None => {}
         }

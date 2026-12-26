@@ -33,7 +33,7 @@ impl Drawn {
                 TerrainChange::Grow(id, None) | TerrainChange::Remove(id) => {
                     self.plants.remove(&id);
                 }
-                TerrainChange::Add(..) => {}
+                TerrainChange::Add(..) | TerrainChange::Regrow { .. } => {}
             }
         }
         self.plants.values().sum()

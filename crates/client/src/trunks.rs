@@ -649,7 +649,8 @@ pub(crate) mod tests {
                 paint: 0,
             })
             .collect();
-        assert!(cells.apply(generator, column.sector, &gestures));
+        assert!(cells.apply(column.sector, &gestures));
+        cells.settle(glam::DVec3::ZERO);
         cells
     }
 
@@ -1122,7 +1123,8 @@ pub(crate) mod tests {
             span: voxel::Span::between(cell, cell),
             paint: 1,
         };
-        assert!(cells.apply(&generator, seat, &[gesture]));
+        assert!(cells.apply(seat, &[gesture]));
+        cells.settle(glam::DVec3::ZERO);
         assert!(!drawn(&cells), "a floor through the tree");
         assert_eq!(met(&cells), None, "a floor through the tree");
     }
@@ -1149,7 +1151,8 @@ pub(crate) mod tests {
                 span: voxel::Span::between(cell, cell),
                 paint: 1,
             };
-            assert!(cells.apply(&generator, seat, &[gesture]));
+            assert!(cells.apply(seat, &[gesture]));
+            cells.settle(glam::DVec3::ZERO);
             stand.grows(&cells)
         };
         assert!(
