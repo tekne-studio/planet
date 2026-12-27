@@ -7,6 +7,7 @@ const build: WebPlugin = {
 	name: 'build',
 	label: () => t('name'),
 	Layer,
+	alone: async () => (await import('./Alone.svelte')).default,
 	hints: [
 		{ keys: 'B', does: () => t('hint.build') },
 		{ keys: '1 2 3 4 5', does: () => t('hint.tools') },

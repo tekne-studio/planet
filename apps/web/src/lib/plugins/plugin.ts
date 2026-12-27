@@ -54,6 +54,18 @@ export interface Seam {
 	cover(cart: string): Promise<CartridgeCover | null>;
 }
 
+/** The seam of a plugin's view of a file alone: no world to ask, so what it reads is the files it gave. */
+export type AloneSeam = Pick<Seam, 'command' | 'listen' | 'read'>;
+
+/** What a plugin's view of a file alone is mounted with (`routes/alone`): the engine runs with no world, and the plugin is on. */
+export interface AloneProps {
+	seam: AloneSeam;
+	/** Gives the engine a file by its name, `<sha256>.<kind>`, for a part that shows it. */
+	give(name: string, file: Blob): void;
+	/** The file the page was opened with, null when a person is to choose one. */
+	file: Blob | null;
+}
+
 /** What a plugin's layer is mounted with, while its plugin is on in this world. */
 export interface LayerProps {
 	seam: Seam;
@@ -135,6 +147,11 @@ export interface WebPlugin {
 	 * hears through its seam, and shows what the world says is in force.
 	 */
 	Settings?: Component<LayerProps>;
+	/**
+	 * Its view of a file alone, with no world round it: what the page at
+	 * `/alone` shows. Loaded by that page only.
+	 */
+	alone?: () => Promise<Component<AloneProps>>;
 	/** The keys it asks for, for the help panel. */
 	hints?: readonly Hint[];
 	/** Reads a key of its own words: the thing and the verbs of what it offers to the prompt. */

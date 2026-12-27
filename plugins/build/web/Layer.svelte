@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { openAlone } from '$lib/alone';
 	import { Refused } from '$lib/instance';
 	import type { LayerProps } from '$lib/plugins/plugin';
 	import Panel from './Panel.svelte';
@@ -101,10 +102,19 @@
 	}
 
 	async function save() {
+		await write(async (file) => download(await file, nameOf(new Date())));
+	}
+
+	function seeAlone() {
+		return write((file) => openAlone(() => file));
+	}
+
+	/** Hands on the file of what was copied, the button waiting on it. */
+	async function write(hand: (file: Promise<Blob>) => Promise<void>) {
 		if (!copied) return;
 		[refused, failed, busy] = [null, null, 'save'];
 		try {
-			download(await buildFile(seam, copied), nameOf(new Date()));
+			await hand(buildFile(seam, copied));
 		} catch {
 			// What the engine refuses it says itself; the rest is a file the
 			// world did not give.
@@ -187,6 +197,7 @@
 		onreach={setReach}
 		oncopy={copy}
 		onsave={save}
+		onalone={seeAlone}
 		onopenfile={openBuild}
 		onbring={() => change('bring', {})}
 		onturn={(quarters) => change('turn', { quarters })}

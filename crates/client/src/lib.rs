@@ -6,6 +6,7 @@
 //! resulting [`scene::Frame`], terrain and volume changes to a renderer. An agent
 //! drives the same type and simply never renders.
 
+mod alone;
 mod animals;
 mod asks;
 mod assets;
@@ -63,6 +64,7 @@ use topology::{Sector, SurfacePoint};
 pub use worldgen::{Field, Recipe};
 use worldgen::{GENERATOR_VERSION, Generator, Material, Params, Sample};
 
+use alone::Alone;
 use animals::{Animals, Rider};
 pub use animals::{BUILT, Keeping, Near};
 pub use assets::{AssetRequest, Form};
@@ -363,8 +365,16 @@ pub struct Client {
     seen: BTreeMap<PartId, f32>,
     /// Whether the last frame's streaming found nothing to build.
     settled: bool,
+    /// The view of what is built alone, in a client that shows nothing else.
+    alone: Option<Alone>,
     entropy: u64,
 }
+
+/// Blocks a side of the floor where what is built will be seen alone, while
+/// there is nothing on it.
+const EMPTY_BLOCKS: i32 = 24;
+/// Pixels of a pointer's look a drag across the whole view is.
+const DRAG_PX: f32 = 1250.0;
 
 impl Client {
     /// A world that needs only its seed. A recipe that names a field is
@@ -468,6 +478,7 @@ impl Client {
             played: None,
             seen: BTreeMap::new(),
             settled: false,
+            alone: None,
             entropy: 0,
         };
         client
@@ -1221,9 +1232,9 @@ impl Client {
 
     /// Whether the holder of the controls reads the pointer on the view: a
     /// finger on it is its, one dragging and two pinching, and none opens
-    /// the stick.
+    /// the stick. So does the view of what is built alone.
     pub fn reads_pointer(&self) -> bool {
-        self.controls.reads_pointer()
+        self.is_alone() || self.controls.reads_pointer()
     }
 
     /// Whether a plugin that is on in this world asks for a key of the
@@ -1252,6 +1263,7 @@ impl Client {
             trunks: self.trunks.drawn(self.effects.trees),
             history: &mut self.history,
             bringing: &mut self.bringing,
+            alone: &mut self.alone,
             controller: &mut self.controller,
             level: self.level,
             pointer: &mut self.pointer,
@@ -1302,6 +1314,97 @@ impl Client {
         self.tend();
         self.switch_ways(&plugins);
         self.state(plugins);
+    }
+
+    /// Whether this client shows what is built alone.
+    pub fn is_alone(&self) -> bool {
+        self.alone.is_some()
+    }
+
+    /// Shows what is built alone from now on, with no world round it: no
+    /// ground is streamed, nothing lives, and whoever looks may build, since
+    /// nobody else is there. It stands at `place`, on dry land. For a client
+    /// that opens no socket.
+    pub fn stand_alone(&mut self, place: &str) -> Result<(), String> {
+        self.go_to(place)?;
+        self.level = Some(Level::Builder);
+        let plugins = self.plugins.rehearse();
+        self.switch_ways(&plugins);
+        self.state(plugins);
+        let (seat, point) = self.controller.over(&self.generator);
+        let height = (self.controller.height_m() / topology::BLOCK_M).round() as i32;
+        let [x, y] = [point.u, point.v].map(|n| n.floor() as i32);
+        let half = EMPTY_BLOCKS / 2;
+        let empty = voxel::Span::between(
+            [x - half, y - half, height],
+            [x + half, y + half, height + half],
+        );
+        self.alone = Some(Alone::of(seat, empty, &self.cells, &self.generator));
+        Ok(())
+    }
+
+    /// The eye a plugin is handed: a camera, and where the pointer is on what
+    /// it sees.
+    fn eye(&self, camera: &scene::Camera, pointer: [f32; 2]) -> Eye {
+        Eye {
+            position: camera.position,
+            rotation: camera.rotation,
+            fov_y: f64::from(camera.fov_y),
+            aspect: f64::from(self.aspect),
+            height_px: f64::from(self.view_px[1]),
+            clear: self.clear_part(),
+            pointer: pointer.map(f64::from),
+            near_m: f64::from(camera.near),
+        }
+    }
+
+    /// Lives and draws a frame of what is built alone: the eye turns, the
+    /// plugins take their turn and the parts play, and the rest of a world
+    /// is not there.
+    fn alone_frame(&mut self, dt: f64, taken: &input::Taken, input: &Input) -> Frame {
+        self.clock_s += dt.max(0.0);
+        let mut alone = self.alone.take().expect("a view of what is alone");
+        // A finger drags as a pointer looks: across the view, half a turn.
+        let drag = taken.drag.map(|part| part * DRAG_PX);
+        let look = [0, 1].map(|axis| taken.look[axis] + drag[axis]);
+        alone.look(look, taken.zoom);
+        let camera = alone.camera(self.aspect);
+        self.alone = Some(alone);
+        let once = Once {
+            interrupted: taken.interrupted,
+            inspected: taken.inspected,
+            clicked: false,
+            zoom: 0.0,
+            drag: [0.0; 2],
+        };
+        let eye = self.eye(&camera, [0.5, 0.5]);
+        let (plugins, lent) = self.lend();
+        plugins.turn(&eye, input, None, once, lent);
+        self.cells.update_shown(&self.generator, false);
+        self.cells.update(camera.position);
+        self.alone_drawn(camera, dt)
+    }
+
+    /// The frame of what is built alone, as it is meshed so far.
+    fn alone_drawn(&mut self, camera: scene::Camera, dt: f64) -> Frame {
+        let mut alone = self.alone.take().expect("a view of what is alone");
+        self.drawn_from = self.cells.body_of(alone.middle());
+        let settled = self.cells.settled() && !self.plugins.busy();
+        if settled && !self.settled {
+            self.events.push(Event::Settled);
+        }
+        self.settled = settled;
+        let pictures = self.pictures_drawn(&camera, dt.max(0.0));
+        let mut frame = self.frame(camera, Vec::new(), pictures, None, None);
+        frame.boxes.clear();
+        frame.skinned.clear();
+        frame.shadow_patches.clear();
+        frame.sun_direction = alone.sun();
+        frame.sun_steps = scene::SunSteps::held(alone.sun());
+        let floor = alone.draw(&mut self.cells, &self.generator);
+        frame.volumes.push(floor);
+        self.alone = Some(alone);
+        frame
     }
 
     /// Draws the plants when life came on, grown the first time, and stops
@@ -2360,6 +2463,9 @@ impl Client {
         self.strikes.begin_frame();
         self.sustains.begin_frame();
         let taken = input.take_frame();
+        if self.alone.is_some() {
+            return self.alone_frame(dt, &taken, input);
+        }
         let (look, zoom) = (taken.look, taken.zoom);
         self.entropy = self.entropy.wrapping_add(dt.to_bits()).rotate_left(7);
         let struck = [Key::Forward, Key::Back].map(|key| taken.pressed.contains(&key));
@@ -2508,22 +2614,10 @@ impl Client {
         self.measure_drawn(&camera);
         self.anchors(&camera);
         self.labels(&camera);
-        let eye = Eye {
-            position: camera.position,
-            rotation: camera.rotation,
-            fov_y: f64::from(camera.fov_y),
-            aspect: f64::from(self.aspect),
-            height_px: f64::from(self.view_px[1]),
-            clear: self.clear_part(),
-            // A click aims where it fell, a captured pointer through the
-            // middle of the view.
-            pointer: taken
-                .clicked
-                .or(input.pointer)
-                .unwrap_or([0.5, 0.5])
-                .map(f64::from),
-            near_m: f64::from(camera.near),
-        };
+        // A click aims where it fell, a captured pointer through the middle
+        // of the view.
+        let pointer = taken.clicked.or(input.pointer).unwrap_or([0.5, 0.5]);
+        let eye = self.eye(&camera, pointer);
         // Each plugin's turn, then the cells drawn as the turns left them,
         // and kept in step with what the world holds near the body.
         // Away, the holder keeps the controls and is pressed nothing.
@@ -2777,6 +2871,14 @@ impl Client {
     /// The frame as it would look once streaming caught up. Blocks until every
     /// patch is built: for headless renders only.
     pub fn settled_frame(&mut self) -> Frame {
+        if let Some(alone) = &self.alone {
+            let camera = alone.camera(self.aspect);
+            let (plugins, lent) = self.lend();
+            plugins.settle(lent);
+            self.cells.update_shown(&self.generator, true);
+            self.cells.settle(camera.position);
+            return self.alone_drawn(camera, 0.0);
+        }
         // The moon is where the clock says now, for whoever stands on it and
         // for what is built there, as for its ground.
         let moon = self.moon_position();

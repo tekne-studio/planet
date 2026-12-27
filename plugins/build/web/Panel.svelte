@@ -65,6 +65,8 @@
 		oncopy: (parts: boolean) => void;
 		/** Save what was copied to a file. */
 		onsave: () => void;
+		/** See what was copied alone, in a page of its own. */
+		onalone: () => void;
 		/** Open a build saved to a file. */
 		onopenfile: (file: File) => void;
 		/** Take what was copied in hand, to place it. */
@@ -113,6 +115,7 @@
 		onreach,
 		oncopy,
 		onsave,
+		onalone,
 		onopenfile,
 		onbring,
 		onturn,
@@ -239,6 +242,7 @@
 				<h3>{t('bring.file')}</h3>
 				<Button variant="ghost" type="button" disabled={busy !== null && busy !== 'open'} loading={busy === 'open'} onclick={() => picker?.click()}>{t('bring.open')}</Button>
 				<Button variant="ghost" type="button" disabled={!copied} loading={busy === 'save'} onclick={onsave}>{t('copy.save')}</Button>
+				<Button variant="ghost" type="button" disabled={!copied || busy !== null} onclick={onalone}>{t('alone.open')}</Button>
 				<input bind:this={picker} type="file" accept=".build" hidden onchange={chosen} />
 			</section>
 			<section>

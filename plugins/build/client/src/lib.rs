@@ -29,6 +29,7 @@
 //! {"type":"build.write","lengths":[10240]}
 //! {"type":"build.read","head":"iUJMRA0K...","length":48211}
 //! {"type":"build.bring"}
+//! {"type":"build.alone"}
 //! {"type":"build.turn","quarters":1}
 //! {"type":"build.shift","by":[4,0,0]}
 //! {"type":"build.meet","footing":"floating"}
@@ -256,6 +257,10 @@ pub const READ: &str = "read";
 /// `build.bring`: takes what was copied in hand, to stand it: it is shown
 /// see-through around the body, and goes where the body does.
 pub const BRING: &str = "bring";
+/// `build.alone`: shows what was copied, or read from a file, alone on a
+/// floor, in place of what was shown before: in a client that shows what is
+/// built with no world, and refused in any other.
+pub const ALONE: &str = "alone";
 /// `build.turn`: turns the build in hand so many quarters.
 pub const TURN: &str = "turn";
 /// `build.shift`: moves the build in hand, in blocks along each way of the
@@ -591,6 +596,10 @@ fn level(feet: Feet) -> i32 {
     (feet.height_m / BLOCK_M).round() as i32
 }
 
+/// How high over the ground a build seen alone stands, in blocks: clear of
+/// every hill its volumes hold, whose ground is not drawn.
+const ALOFT: i32 = 128;
+
 /// A platform asked for, whose ground is still being read.
 struct Laying {
     survey: Survey,
@@ -644,6 +653,8 @@ pub struct Build {
     stands: Option<Stands>,
     /// Whether the world is standing it.
     landing: bool,
+    /// Whether a build is shown alone.
+    alone: bool,
     /// How the next flight of stairs is made, and the one ahead of the body.
     stairs: Stairs,
     flight: Option<Flight>,
@@ -688,6 +699,7 @@ impl Default for Build {
             landing: false,
             asked: false,
             stairs: Stairs::default(),
+            alone: false,
             flight: None,
             now_s: 0.0,
             over: false,
@@ -1047,6 +1059,27 @@ impl Build {
         Ok(())
     }
 
+    /// Shows what was copied alone, in place of what was before.
+    fn see_alone(&mut self, host: &mut Host<'_>) -> Result<(), Refusal> {
+        if !host.is_alone() {
+            return Err(Refusal::World);
+        }
+        let copied = self.copied.as_ref().ok_or(Refusal::Nothing)?;
+        let feet = host.feet();
+        let [x, y] = [feet.point.u, feet.point.v].map(|n| n.floor() as i32);
+        let over = (feet.seat, [x, y, level(feet) + ALOFT]);
+        let (build, span) = Standing::stood(copied.build.clone(), host, over)?;
+        // With no world, what was shown goes and what is shown lands at once.
+        if self.alone {
+            host.take_back()?;
+        }
+        host.bring(feet.seat, build)?;
+        host.take_brought();
+        self.alone = true;
+        host.see_alone(feet.seat, span);
+        Ok(())
+    }
+
     /// Does something to the build in hand, unless the world is standing it.
     fn on_standing(&mut self, host: &mut Host<'_>, act: impl FnOnce(&mut Standing, &Host<'_>)) {
         match &mut self.standing {
@@ -1304,6 +1337,11 @@ impl Plugin for Build {
             REACH => {
                 if let Some(Reach { reach }) = read(body, host) {
                     self.set_reach(reach);
+                }
+            }
+            ALONE => {
+                if let Err(reason) = self.see_alone(host) {
+                    refuse(host, reason);
                 }
             }
             COPY => {

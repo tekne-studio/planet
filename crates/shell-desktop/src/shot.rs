@@ -129,6 +129,10 @@ pub fn run(shot: Shot) -> Result<(), String> {
         Some(gap_m) => client.visit_moon(gap_m, pitch, boom_m),
         None => client.pose(shot.altitude_m, pitch, boom_m),
     }
+    if shot.alone {
+        let place = shot.at.as_deref().ok_or("--alone wants --at")?;
+        client.stand_alone(place)?;
+    }
     assets::wear(&mut client, shot.avatar.as_deref());
     // Manifest first, then what it names, until nothing more is asked.
     while assets::serve(&mut client) {}

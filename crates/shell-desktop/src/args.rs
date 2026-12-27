@@ -64,6 +64,8 @@ pub struct Shot {
     /// Paint a vertical cut through the ground instead of rendering it, this
     /// many metres wide. Zero renders the world as usual.
     pub slice_m: f64,
+    /// Show what is built alone, with no world round it.
+    pub alone: bool,
     /// What a hand does before the shot, in the order given.
     pub steps: Vec<Step>,
     /// Draw an animal's strides into this folder instead of the shot, seen
@@ -153,6 +155,7 @@ pub fn parse(args: impl Iterator<Item = String>) -> Result<Invocation, String> {
         panel: false,
         effects: None,
         slice_m: 0.0,
+        alone: false,
         steps: Vec::new(),
         animals: None,
         wings: None,
@@ -203,6 +206,7 @@ pub fn parse(args: impl Iterator<Item = String>) -> Result<Invocation, String> {
             "--measure" if is_shot => {
                 shot.measure = number::<usize>(&value()?, "--measure")?.min(1000)
             }
+            "--alone" if is_shot => shot.alone = true,
             "--panel" if is_shot => shot.panel = true,
             "--slice" if is_shot => shot.slice_m = number(&value()?, "--slice")?,
             "--effects" if is_shot => shot.effects = Some(value()?),

@@ -8,7 +8,7 @@ use std::f64::consts::FRAC_PI_2;
 
 use buildfile::Build;
 use client::{Brought, Host, Seat};
-use glam::DQuat;
+use glam::{DQuat, DVec3};
 use part::{Part, PartId, Shape};
 use serde::{Deserialize, Serialize};
 use topology::SurfacePoint;
@@ -102,6 +102,8 @@ pub struct Standing {
     /// The ground it stood on, and its columns that did, turned.
     ground: Vec<Read>,
     step: i32,
+    /// The box its cells and its parts fill, from the origin, not turned.
+    filled: Span,
     feet: Vec<Foot>,
     stage: Stage,
     /// Whether it lands as soon as it is worked out.
@@ -120,6 +122,36 @@ pub struct Stands {
     pub ready: bool,
     /// Why it cannot stand where it is.
     pub refusal: Option<Refusal>,
+}
+
+/// The box a build's cells and its parts fill, from the origin.
+fn filled(build: &Build) -> Span {
+    let cells = build.chunks().flat_map(|(span, cells)| {
+        let held = span.cells().zip(cells);
+        held.filter(|(_, cell)| !cell.is_air()).map(|(at, _)| at)
+    });
+    let cells = cells.map(Span::cell);
+    let parts = build.parts().iter().map(part_box);
+    let all = cells.chain(parts).reduce(|a, b| a.with(b.min).with(b.max));
+    all.unwrap_or(Span::cell([0; 3]))
+}
+
+/// The cells the box of a part reaches into.
+fn part_box(part: &Part) -> Span {
+    let stands = part.placed();
+    let corners = (0..8).map(|n| {
+        let side = |bit: u32| f64::from(n >> bit & 1);
+        stands.transform_point3(DVec3::new(side(0) - 0.5, side(1) - 0.5, side(2)))
+    });
+    let (low, high) = corners.fold(
+        (DVec3::INFINITY, DVec3::NEG_INFINITY),
+        |(low, high), corner| (low.min(corner), high.max(corner)),
+    );
+    let low = low.floor().as_ivec3();
+    Span {
+        min: low.to_array(),
+        max: (high.ceil().as_ivec3() - 1).max(low).to_array(),
+    }
 }
 
 /// A cell turned a quarter about the origin, from `u` toward `v`, so many
@@ -150,12 +182,38 @@ impl Standing {
             at: None,
             ground: Vec::new(),
             step: 1,
+            filled: Span::cell([0; 3]),
             feet: Vec::new(),
             stage: Stage::Moving { for_s: 0.0 },
             wanted: false,
         };
         standing.read_build();
         standing
+    }
+
+    /// A build stood with its lowest cell at a height and its middle over a
+    /// column, whatever the ground: how it is seen alone. The box it fills
+    /// is said with it.
+    pub fn stood(
+        build: Build,
+        host: &Host<'_>,
+        (seat, over): Place,
+    ) -> Result<(Brought, Span), Refusal> {
+        let mut standing = Standing::of(build);
+        let size = standing.size();
+        let middle = |axis: usize| (size.min[axis] + size.max[axis]).div_euclid(2);
+        let at = [
+            over[0] - middle(0),
+            over[1] - middle(1),
+            over[2] - size.min[2],
+        ];
+        standing.footing = Footing::Floating;
+        standing.held = Some((seat, at));
+        standing.turn_over(host, f64::INFINITY, usize::MAX);
+        match standing.stage {
+            Stage::Done(done) => done.map(|build| (build, size.moved(at))),
+            _ => Err(Refusal::Busy),
+        }
     }
 
     /// Reads which of its columns stood on the ground, and where the ground
@@ -170,7 +228,11 @@ impl Standing {
                 }
             }
         }
-        let floor = lowest.values().map(|(z, _)| *z).min().unwrap_or(0);
+        let parts = self.build.parts().iter();
+        let parts = parts.map(|part| part.pose.at[2].floor() as i32);
+        let floor = lowest.values().map(|(z, _)| *z).min();
+        let floor = floor.or(parts.min()).unwrap_or(0);
+        self.filled = filled(&self.build);
         let ground = self.build.ground.as_ref();
         self.step = ground.map_or(1, |ground| ground.step as i32);
         // Of a build that says nothing of its ground, the lowest cells stood
@@ -249,16 +311,9 @@ impl Standing {
 
     /// The box it fills, from the origin, turned as it is.
     fn size(&self) -> Span {
-        let cells = self.build.chunks().map(|(span, _)| (span.min, span.max));
-        let parts = self.build.parts().iter().map(|part| {
-            let at = part.pose.at.map(|n| n.floor() as i32);
-            (at, at)
-        });
-        let ends = cells.chain(parts).map(|(low, high)| {
-            Span::between(turned(low, self.quarters), turned(high, self.quarters))
-        });
-        ends.reduce(|a, b| a.with(b.min).with(b.max))
-            .unwrap_or(Span::cell([0; 3]))
+        let ends = [self.filled.min, self.filled.max];
+        let [low, high] = ends.map(|end| turned(end, self.quarters));
+        Span::between(low, high)
     }
 
     /// Where it is now: the cell its origin is at, before the ground says

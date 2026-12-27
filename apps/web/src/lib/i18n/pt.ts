@@ -23,6 +23,9 @@ export const pt: Messages = {
 
 	'world.seed': 'Semente',
 
+	'alone.title': 'Um arquivo sozinho',
+	'alone.canvas': 'O que o arquivo guarda, visto de fora. Arraste para girar.',
+
 	'engine.canvas': 'O planeta. Clique para assumir o controle.',
 	'engine.shaping': 'Buscando o terreno que da forma a este mundo',
 	'engine.loading': 'Iniciando o motor',

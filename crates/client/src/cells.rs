@@ -84,6 +84,10 @@ const GUIDES: u64 = u64::MAX - 1;
 /// The first id of the meshes of a build shown where it would stand, under
 /// those of the guides: the next ones count down from it.
 const SHOWN: u64 = GUIDES - (1 << 16);
+/// The floor of a build seen alone, under the ids of a build shown.
+const FLOOR: VolumeMeshId = VolumeMeshId(SHOWN - (1 << 16));
+/// What it is drawn in, and how much it shines: not at all.
+const FLOOR_COLOR: [u8; 4] = [92, 95, 99, 0];
 /// What marks the mesh of a chunk's glass, beside the mesh of its cubes.
 const GLASS: u64 = 1 << 62;
 /// Cells along a side of the quads a guide is made of, at most: few enough
@@ -1700,6 +1704,19 @@ impl Cells {
                 break;
             }
         }
+    }
+
+    /// Draws the sides of the floor under a build seen alone, in place of the
+    /// floor before: one pale grey, no edge.
+    pub(crate) fn lay_floor(&mut self, seat: Seat, generator: &Generator, sides: &[Quad]) {
+        let look = |_| (FLOOR_COLOR, 0);
+        let floor = mesh(seat.sector(), seat.sphere(generator), 1, sides, look, 0.0);
+        self.changes.push(VolumeChange::Add(FLOOR, floor));
+    }
+
+    /// That floor, to draw.
+    pub(crate) fn floor_drawn(&self, seat: Seat) -> VolumeDraw {
+        self.draw(FLOOR, seat)
     }
 
     /// The guides shown now.

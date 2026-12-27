@@ -1,4 +1,5 @@
 use std::cell::RefCell;
+use std::collections::HashMap;
 use std::rc::Rc;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
@@ -162,8 +163,8 @@ pub(crate) struct State {
     link: Option<Link>,
     /// Building, the right button is held: the pointer turns the camera.
     looking: bool,
-    /// Where the world's files are read from: what `asset://` stands for.
-    pub(crate) files: String,
+    /// Where the files parts show are read from.
+    pub(crate) files: Files,
     /// Where the secondary button went down, in client pixels, while it is
     /// down: let go within a few pixels of it, it was a tap.
     secondary_down: Option<(f64, f64)>,
@@ -211,6 +212,26 @@ const ASSET_ROOT: &str = "/assets/";
 /// Where a world's files are until the page says: the world serves them
 /// itself when no bucket is set.
 const FILES: &str = "/files";
+/// Where on the placeholder world what is seen alone stands: dry land, in the
+/// middle of its sector.
+const ALONE: &str = "4-77AEYRG";
+
+/// Where the files parts show are read from.
+pub(crate) struct Files {
+    /// What `asset://` stands for, unless the page gave the file.
+    base: String,
+    /// The files the page gave, each by its name, and where it is read.
+    given: HashMap<String, String>,
+}
+
+impl Default for Files {
+    fn default() -> Files {
+        Files {
+            base: FILES.to_owned(),
+            given: HashMap::new(),
+        }
+    }
+}
 
 #[wasm_bindgen]
 impl Engine {
@@ -282,7 +303,7 @@ impl Engine {
             lost: lost.clone(),
             link: None,
             looking: false,
-            files: FILES.to_owned(),
+            files: Files::default(),
             secondary_down: None,
             primary: mouse::Primary::default(),
             fingers: touch::Fingers::default(),
@@ -439,7 +460,25 @@ impl Engine {
     /// Where the world's files are: the base an `asset://` reference is read
     /// under, as `GET /api/world` says it.
     pub fn set_files(&self, base: &str) {
-        self.state.borrow_mut().files = base.trim_end_matches('/').to_owned();
+        self.state.borrow_mut().files.base = base.trim_end_matches('/').to_owned();
+    }
+
+    /// Gives a file the page holds, `<sha256>.<kind>`, by a URL it is read
+    /// at: what a view with no world shows a part's picture from.
+    pub fn give_file(&self, name: &str, url: &str) {
+        let given = &mut self.state.borrow_mut().files.given;
+        given.insert(name.to_owned(), url.to_owned());
+    }
+
+    /// Shows what is built alone, with no world: no ground, no body and no
+    /// life, a floor and an eye that turns about it. The page opens no
+    /// socket after.
+    pub fn stand_alone(&self) -> Result<(), JsError> {
+        self.state
+            .borrow_mut()
+            .client
+            .stand_alone(ALONE)
+            .map_err(|e| JsError::new(&e))
     }
 
     /// How loud each group of what is heard is, as JSON (`audio::Loudness`):
@@ -602,9 +641,10 @@ fn fetch_assets(state: &Rc<RefCell<State>>) {
 /// An asset reference as a URL: a world's file (`asset://`) is under the
 /// files base, an absolute one (a user's own avatar) passes through, a
 /// relative one lives under the asset root.
-pub(crate) fn resolve(reference: &str, files: &str) -> String {
+pub(crate) fn resolve(reference: &str, files: &Files) -> String {
     if let Some(name) = reference.strip_prefix("asset://") {
-        format!("{files}/{name}")
+        let given = files.given.get(name).cloned();
+        given.unwrap_or_else(|| format!("{}/{name}", files.base))
     } else if reference.starts_with('/') || reference.contains("://") {
         reference.to_owned()
     } else {
@@ -1141,6 +1181,12 @@ fn listen(canvas: &HtmlCanvasElement, state: &Rc<RefCell<State>>) -> Vec<Listene
                     .down(event.pointer_id(), offset(&event), size, reads);
                 return;
             }
+            // Seen alone, what is built turns under either button.
+            if state.client.is_alone() {
+                let _ = canvas.set_pointer_capture(event.pointer_id());
+                state.looking = true;
+                return;
+            }
             if event.button() == SECONDARY {
                 state.secondary_down = Some((event.client_x().into(), event.client_y().into()));
             }
@@ -1194,6 +1240,10 @@ fn listen(canvas: &HtmlCanvasElement, state: &Rc<RefCell<State>>) -> Vec<Listene
                     .fingers
                     .up(event.pointer_id(), lifted, &mut state.input)
             {
+                return;
+            }
+            if state.client.is_alone() {
+                state.looking = false;
                 return;
             }
             // Let go still, while the controls are lent, the primary clicks

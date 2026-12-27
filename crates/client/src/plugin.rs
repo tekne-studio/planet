@@ -22,6 +22,7 @@ use worldgen::Generator;
 
 use crate::Passage;
 use crate::Trunks;
+use crate::alone::Alone;
 use crate::animals::{self, Animals, Near};
 use crate::bring::{self, Bringing, Brought};
 use crate::carts::Carts;
@@ -331,6 +332,7 @@ pub(crate) struct Lent<'a> {
     pub trunks: &'a Trunks,
     pub history: &'a mut History,
     /// The build being stood here, while one is.
+    pub alone: &'a mut Option<Alone>,
     pub bringing: &'a mut Bringing,
     pub controller: &'a mut Controller,
     pub level: Option<Level>,
@@ -416,6 +418,7 @@ impl<'a> Lent<'a> {
             trunks: self.trunks,
             history: self.history,
             bringing: self.bringing,
+            alone: self.alone,
             controller: self.controller,
             level: self.level,
             pointer: self.pointer,
@@ -1178,6 +1181,21 @@ impl Host<'_> {
         };
         self.lent.bringing.begin(seat, build, on);
         Ok(())
+    }
+
+    /// Whether this client shows what is built alone, with no world
+    /// ([`crate::Client::stand_alone`]).
+    pub fn is_alone(&self) -> bool {
+        self.lent.alone.is_some()
+    }
+
+    /// Turns the eye about a box of a seat's cells, on a floor under it, in
+    /// a client that shows what is built alone. Nothing in any other.
+    pub fn see_alone(&mut self, seat: Seat, span: Span) {
+        if self.lent.alone.is_some() {
+            let seen = Alone::of(seat, span, self.lent.cells, self.lent.generator);
+            *self.lent.alone = Some(seen);
+        }
     }
 
     /// Closes the volume over a column of a seat with all the parts whose

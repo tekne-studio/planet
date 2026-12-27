@@ -19,6 +19,9 @@ export const zh: Messages = {
 
 	'world.seed': '种子',
 
+	'alone.title': '单独查看文件',
+	'alone.canvas': '从外面查看文件内容。拖动可旋转。',
+
 	'engine.canvas': '星球。点击即可操控。',
 	'engine.shaping': '正在获取塑造这个世界的地形',
 	'engine.loading': '正在启动引擎',
