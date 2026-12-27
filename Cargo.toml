@@ -31,6 +31,7 @@ voxel = { path = "crates/voxel" }
 vox = { path = "crates/vox" }
 part = { path = "crates/part" }
 seat = { path = "crates/seat" }
+buildfile = { path = "crates/buildfile" }
 gaia = { path = "crates/gaia" }
 world = { path = "crates/world" }
 plugins-client = { path = "crates/plugins-client" }

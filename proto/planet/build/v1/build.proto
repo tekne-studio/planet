@@ -1,0 +1,87 @@
+// A build in a file: what stood around a point of a world, cells and parts,
+// said from that point, so it stands again around any point of any world.
+// This is the file's manifest; the files its parts show follow it.
+//
+// Every place is counted from the origin, the point the build was gathered
+// around, in blocks: along the sector's `u` and `v`, and up. The origin is a
+// corner of a cell, so a cell of the file is a cell wherever it lands.
+syntax = "proto3";
+
+package planet.build.v1;
+
+import "planet/parts/v1/parts.proto";
+
+option go_package = "github.com/tekne-studio/planet/server/internal/protocol/build;build";
+
+message Build {
+  // The generator of the world it left, for a person to read: a build lands
+  // on any.
+  uint32 generator = 1;
+  // What its cells are made of. A chunk's runs name a paint by its place
+  // here, counted from 1.
+  repeated Paint paints = 2;
+  repeated Chunk chunks = 3;
+  // Its parts, as a world keeps them, but for two things: a part has no
+  // seat, its pose counted from the origin, and a portal's `to` is the place
+  // of its landmark in this list, counted from 1, 0 leading nowhere.
+  repeated planet.parts.v1.Part parts = 4;
+  Ground ground = 5;
+  // The files its parts show, in the order their bytes follow the manifest,
+  // one after the other.
+  repeated File files = 6;
+}
+
+// A paint in its three parts, so a file outlives a change of the byte a
+// world keeps a cell in.
+message Paint {
+  // Of the world's palette.
+  uint32 color = 1;
+  Finish finish = 2;
+  Edge edge = 3;
+}
+
+enum Finish {
+  FINISH_UNSPECIFIED = 0;
+  FINISH_MATTE = 1;
+  FINISH_GLASS = 2;
+  FINISH_LIGHT = 3;
+}
+
+enum Edge {
+  EDGE_UNSPECIFIED = 0;
+  EDGE_NONE = 1;
+  EDGE_BLACK = 2;
+  EDGE_WHITE = 3;
+}
+
+// Sixteen cells each way that hold something, the chunks counted from the
+// origin: chunk 0 starts at it and chunk -1 ends there.
+message Chunk {
+  sint32 x = 1;
+  sint32 y = 2;
+  sint32 z = 3;
+  // Its cells, `x` first, then `y`, then `z`, as pairs of bytes: how many
+  // in a row, and what they are, 0 for air, else a paint.
+  bytes runs = 4;
+}
+
+// How high the ground stood under the build: what tells a wall that stood on
+// the ground from a balcony, where the ground is another.
+message Ground {
+  // The first column read.
+  sint32 x = 1;
+  sint32 y = 2;
+  // Blocks from a column read to the next, both ways.
+  uint32 step = 3;
+  // Columns read along `x`; the heights run row by row.
+  uint32 across = 4;
+  // Over the origin, in blocks.
+  repeated float heights = 5;
+}
+
+// A file a part shows, named as every world names it: the SHA-256 of its
+// bytes, in hex, and its kind.
+message File {
+  string name = 1;
+  uint64 length = 2;
+}

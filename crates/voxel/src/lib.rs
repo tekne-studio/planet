@@ -212,7 +212,7 @@ impl Span {
     }
 
     /// Where a cell of the box comes in [`Span::cells`] order.
-    pub(crate) fn index(self, at: [i32; 3]) -> usize {
+    pub fn index(self, at: [i32; 3]) -> usize {
         let [sx, sy, _] = self.size().map(|n| n as usize);
         let [x, y, z] = [0, 1, 2].map(|i| (at[i] - self.min[i]) as usize);
         (z * sy + y) * sx + x

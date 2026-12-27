@@ -1,0 +1,22 @@
+[package]
+name = "buildfile"
+description = "A build in a file: cells and parts said from a point, with the files they show inside, read back on any world or refused whole."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[dependencies]
+voxel.workspace = true
+part.workspace = true
+seat.workspace = true
+protocol.workspace = true
+sha2.workspace = true
+
+[dev-dependencies]
+glam.workspace = true
+
+[lints]
+workspace = true

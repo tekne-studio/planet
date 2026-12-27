@@ -98,6 +98,17 @@ pub mod parts {
     pub const CHARTED: &str = "charted";
 }
 
+/// A build in a file, generated from `proto/planet/build/v1/build.proto`:
+/// the manifest of what leaves a world and stands again in another.
+pub mod build {
+    pub mod v1 {
+        #![allow(clippy::all, clippy::pedantic)]
+        include!("gen/planet/build/v1/planet.build.v1.rs");
+    }
+
+    pub use v1::*;
+}
+
 /// The life of a world on the wire, generated from
 /// `proto/planet/life/v1/life.proto`: the payloads of the envelopes whose
 /// owner is [`life::OWNER`], the pets the world keeps.
