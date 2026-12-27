@@ -4,7 +4,7 @@
 //! the chord that takes one back. It builds on the planet and on the moon
 //! alike: wherever the body stands is a seat. What it lays is a paint: a
 //! colour in hand, in a finish, with an edge or none. While it builds it shows where cells are: the
-//! volume the body is in, and with the volume tool the slab one would
+//! volume the body is in, and with the platform tool the slab one would
 //! lay. The cells are the core's: this half reads them and asks for
 //! gestures through its host, and holds none.
 //!
@@ -77,15 +77,17 @@ pub use build_world::{NAME, PLATFORMS, VERSION};
 /// What a hand does while building. Three make a stroke in a volume: fill
 /// air with the paint, from what is built, its ground or its sides, empty
 /// cells, or repaint what is solid, and one drag is one stroke, however many
-/// cells it covers. The fourth works with the volume where the body stands:
-/// it opens it, closes it, or shows the slab a platform would lay there
-/// until a base is asked for.
+/// cells it covers. The fourth shows the slab a platform would lay where the
+/// body stands until a base is asked for, and the fifth works with what
+/// stands whole: it opens a volume and closes it, and copies what is built
+/// and stands it again.
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Tool {
     Create,
     Delete,
     Paint,
+    Platform,
     Volume,
 }
 
@@ -424,6 +426,7 @@ mod key {
     pub const CREATE: &str = "create";
     pub const DELETE: &str = "delete";
     pub const PAINT: &str = "paint";
+    pub const PLATFORM: &str = "platform";
     pub const VOLUME: &str = "volume";
     /// Each time it goes down, the stroke turns to the next of the three
     /// layers through its start: on its side, then standing one way, then
@@ -571,7 +574,7 @@ pub struct Build {
     /// The platform asked for whose ground is still being read.
     laying: Option<Laying>,
     /// The ground under the square the body is over, read while the
-    /// volume tool is in hand: what the slab of the next one is shown by.
+    /// platform tool is in hand: what the slab of the next one is shown by.
     survey: Option<Survey>,
     /// Whether laying a slab would make a cell, as last worked out: the
     /// slab, and the count of the cells' changes it was read at.
@@ -604,7 +607,7 @@ impl Default for Build {
     fn default() -> Self {
         Build {
             tool: None,
-            last_tool: Tool::Volume,
+            last_tool: Tool::Platform,
             paint: 0,
             finish: Finish::Matte,
             edge: Edge::None,
@@ -686,6 +689,9 @@ impl Build {
             host.guide(&[]);
             self.survey = None;
             self.lays = None;
+        }
+        // The box of a copy is the volume tool's to show.
+        if tool != Some(Tool::Volume) {
             self.reaching = false;
         }
         self.say_hand(host);
@@ -773,7 +779,7 @@ impl Build {
     }
 
     /// Shows where cells are while a tool is in hand: the volume the body is
-    /// in, as room to build in, and with the volume tool the slab one
+    /// in, as room to build in, and with the platform tool the slab one
     /// would lay where the body stands, in the colour in hand, wherever
     /// laying it would make a cell. The ground under the slab is read `rows`
     /// rows a turn, and the slab shows once all of it is.
@@ -791,15 +797,14 @@ impl Build {
                 span,
                 paint: None,
             });
-        // What a copy would take is shown in place of what a platform would
-        // lay: one thing asked of the ground at a time.
+        // What a copy would take is shown in place of the volume.
         if self.reaching {
             let span = copy::shown(feet, self.reach);
             let paint = None;
             return host.guide(&[Guide { seat, span, paint }]);
         }
         let slab = match self.tool {
-            Some(Tool::Volume) => self.slab(feet, host, rows),
+            Some(Tool::Platform) => self.slab(feet, host, rows),
             _ => {
                 self.survey = None;
                 None
@@ -1234,7 +1239,8 @@ impl Plugin for Build {
             KeyAsk::pressed(key::CREATE, "Digit1"),
             KeyAsk::pressed(key::DELETE, "Digit2"),
             KeyAsk::pressed(key::PAINT, "Digit3"),
-            KeyAsk::pressed(key::VOLUME, "Digit4"),
+            KeyAsk::pressed(key::PLATFORM, "Digit4"),
+            KeyAsk::pressed(key::VOLUME, "Digit5"),
             KeyAsk::pressed(key::CANCEL, "Escape"),
             KeyAsk::held(key::TURN, "AltLeft"),
             KeyAsk::held(key::TURN, "AltRight"),
@@ -1253,6 +1259,7 @@ impl Plugin for Build {
             key::CREATE => self.take(Some(Tool::Create), host),
             key::DELETE => self.take(Some(Tool::Delete), host),
             key::PAINT => self.take(Some(Tool::Paint), host),
+            key::PLATFORM => self.take(Some(Tool::Platform), host),
             key::VOLUME => self.take(Some(Tool::Volume), host),
             // A build in hand goes first, then a stroke half drawn, then the
             // tool itself.

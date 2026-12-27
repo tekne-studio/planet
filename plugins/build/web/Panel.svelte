@@ -9,14 +9,14 @@
 	// while a tool is in hand. It shows what its layer says is picked and asks
 	// for another. What is always at hand sits in its head: take back, put
 	// back, close. Under the tools, each with the key that takes it, comes
-	// what the tool in hand works with. The volume tool: the size of the
-	// platform, the volume under the body, to open with nothing in it or to
-	// delete, the bases a platform is laid on, and a copy of what stands
-	// around the body, to save to a file or place again, or one from a file.
-	// A build in hand to be placed takes the panel until it stands or is let
-	// go. Then the material a stroke
-	// or a platform lays: the palette shows every colour in the finish and
-	// with the edge picked, as it will be laid. The foot says how many cells
+	// what the tool in hand works with. The platform tool: the size of the
+	// platform and the bases it is laid on. The volume tool: a copy of what
+	// stands around the body, to place again or save to a file, a build opened
+	// from one, and the volume under the body, to open with nothing in it or
+	// to delete. A build in hand to be placed takes the panel until it stands
+	// or is let go. Then the material a stroke or a platform lays: the palette
+	// shows every colour in the finish and with the edge picked, as it will be
+	// laid. The foot says how many cells
 	// the stroke being drawn covers.
 	interface Props {
 		/** The tool in hand, null when not building. */
@@ -134,8 +134,8 @@
 	}
 
 	// Building again takes the tool put down last, as B does in the engine:
-	// the volume tool the first time.
-	let last = $state<Tool>('volume');
+	// the platform tool the first time.
+	let last = $state<Tool>('platform');
 	$effect(() => {
 		if (tool) last = tool;
 	});
@@ -158,43 +158,42 @@
 				<Segmented options={toolOptions} value={tool} label={t('tool')} onselect={(value) => onbuild(value)} />
 			</div>
 		{/if}
-		{#if !brought && tool === 'volume'}
+		{#if !brought && tool === 'platform'}
 			<section>
 				<h3>{t('size')}</h3>
 				<Segmented options={platformOptions} value={String(platform)} label={t('size')} onselect={(value) => onplatform(Number(value))} />
-			</section>
-			<section>
-				<h3>{t('volume')}</h3>
-				<div class="volume">
-					{#if volume}
-						<Button variant="danger" type="button" onclick={onclosevolume}>{t('close')}</Button>
-					{:else}
-						<Button variant="ghost" type="button" onclick={onopenvolume}>{t('open')}</Button>
-					{/if}
-				</div>
-			</section>
-			<section>
-				<h3>{t('platform')}</h3>
 				<div class="lay" role="group" aria-label={t('platform.lay')}>
 					{#each bases as base (base)}
 						<Button variant="ghost" type="button" onclick={() => onlay(base)}>{t(`lay.${base}`)}</Button>
 					{/each}
 				</div>
 			</section>
+		{:else if !brought && tool === 'volume'}
 			<section>
 				<h3>{t('copy.around')}</h3>
 				<Segmented options={reachOptions} value={String(reach ?? '')} label={t('copy.around')} onselect={(value) => onreach(Number(value))} />
-				<div class="copy">
+				<div class="pair">
 					<Button variant="ghost" type="button" disabled={reach === null || busy === 'save'} loading={busy === 'copy'} onclick={oncopy}>{t('copy')}</Button>
 					<Button variant="ghost" type="button" disabled={!copied || busy !== null} onclick={onbring}>{t('copy.bring')}</Button>
 				</div>
-				<Button variant="ghost" type="button" disabled={!copied} loading={busy === 'save'} onclick={onsave}>{t('copy.save')}</Button>
-				<Button variant="ghost" type="button" disabled={busy !== null && busy !== 'open'} loading={busy === 'open'} onclick={() => picker?.click()}>{t('bring.open')}</Button>
-				<input bind:this={picker} type="file" accept=".build" hidden onchange={chosen} />
 				{#if copied}
 					<p role="status">{t('copy.holds', { cells: copied.cells, parts: copied.parts, files: copied.files.length })}</p>
 					{#if copied.cut}<Alert variant="info">{t('copy.cut')}</Alert>{/if}
 					{#if copied.astray}<Alert variant="info">{t('copy.astray', { n: copied.astray })}</Alert>{/if}
+				{/if}
+			</section>
+			<section>
+				<h3>{t('bring.file')}</h3>
+				<Button variant="ghost" type="button" disabled={busy !== null && busy !== 'open'} loading={busy === 'open'} onclick={() => picker?.click()}>{t('bring.open')}</Button>
+				<Button variant="ghost" type="button" disabled={!copied} loading={busy === 'save'} onclick={onsave}>{t('copy.save')}</Button>
+				<input bind:this={picker} type="file" accept=".build" hidden onchange={chosen} />
+			</section>
+			<section>
+				<h3>{t('volume')}</h3>
+				{#if volume}
+					<Button variant="danger" type="button" onclick={onclosevolume}>{t('close')}</Button>
+				{:else}
+					<Button variant="ghost" type="button" onclick={onopenvolume}>{t('open')}</Button>
 				{/if}
 			</section>
 		{/if}
@@ -204,7 +203,7 @@
 		{#if refused && refused !== brought?.refusal}
 			<Alert variant="info">{t(`refused.${refused}`)}</Alert>
 		{/if}
-		{#if !brought && tool !== 'delete'}
+		{#if !brought && tool !== 'delete' && tool !== 'volume'}
 			<section>
 				<h3>{t('material')}</h3>
 				<Palette colors={palette} {paint} {finish} {edge} label={t('paint')} pick={(n) => t('paint.pick', { n: String(n) })} onpick={onpaint} />
@@ -224,7 +223,7 @@
 				<span>{t('stroke.cells', { n: stroke[0] * stroke[1] * stroke[2] })}</span>
 			</p>
 		{:else if !brought}
-			<p class="foot">{t(tool === 'volume' ? 'help.volume' : 'help.stroke')}</p>
+			<p class="foot">{t(tool === 'platform' ? 'help.platform' : tool === 'volume' ? 'help.volume' : 'help.stroke')}</p>
 		{/if}
 	</Panel>
 {:else}
@@ -251,11 +250,14 @@
 		display: flex;
 		gap: var(--sp-1);
 	}
-	/* Four tools, two to a row: they fit the panel in every language. */
+	/* Two tools to a row, the last one a row of its own: they fit the panel in every language. */
 	.tools :global(.segmented) {
 		display: grid;
 		grid-template-columns: 1fr 1fr;
 		align-self: stretch;
+	}
+	.tools :global(button:last-child) {
+		grid-column: 1 / -1;
 	}
 	section {
 		display: flex;
@@ -288,14 +290,10 @@
 	.lay :global(button) {
 		padding-inline: 0;
 	}
-	.copy {
+	.pair {
 		display: grid;
 		grid-template-columns: 1fr 1fr;
 		gap: var(--sp-2);
-	}
-	/* The volume under the body: one thing to do with it, as wide as the panel. */
-	.volume {
-		display: grid;
 	}
 	.foot {
 		padding-top: var(--sp-3);

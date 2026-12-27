@@ -51,8 +51,8 @@
 			if (kind === 'hand') {
 				const hand = parseHand(event);
 				if (hand) ({ tool, paint, finish, edge, platform } = hand);
-				// The engine shows no reach once the tool is put down.
-				if (!tool) [reach, copied] = [null, null];
+				// The engine shows a reach with the volume tool alone.
+				if (tool !== 'volume') reach = null;
 			} else if (kind === 'over') volume = parseOver(event) ?? volume;
 			else if (kind === 'stroke') stroke = parseStroke(event);
 			else if (kind === 'refused') {
@@ -83,7 +83,7 @@
 		seam.command('lay', { base });
 	}
 
-	function setReach(next: number | null) {
+	function setReach(next: number) {
 		[refused, failed, copied, reach] = [null, null, null, next];
 		seam.command('reach', { reach: next });
 	}
@@ -174,10 +174,7 @@
 		onpaint={(next) => seam.command('paint', { paint: next })}
 		onfinish={(next) => seam.command('finish', { finish: next })}
 		onedge={(next) => seam.command('edge', { edge: next })}
-		onplatform={(side) => {
-			if (reach !== null) setReach(null);
-			seam.command('platform', { side });
-		}}
+		onplatform={(side) => seam.command('platform', { side })}
 		onreach={setReach}
 		oncopy={copy}
 		onsave={save}

@@ -19,14 +19,14 @@ pub(crate) enum Mark {
 }
 
 impl Tool {
-    /// What a stroke of the tool does. None for the volume tool, which
-    /// makes no stroke.
+    /// What a stroke of the tool does. None for the platform
+    /// and the volume tools, which make no stroke.
     pub(crate) fn mark(self) -> Option<Mark> {
         match self {
             Tool::Create => Some(Mark::Create),
             Tool::Delete => Some(Mark::Delete),
             Tool::Paint => Some(Mark::Paint),
-            Tool::Volume => None,
+            Tool::Platform | Tool::Volume => None,
         }
     }
 }

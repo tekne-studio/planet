@@ -9,7 +9,7 @@ const build: WebPlugin = {
 	Layer,
 	hints: [
 		{ keys: 'B', does: () => t('hint.build') },
-		{ keys: '1 2 3 4', does: () => t('hint.tools') },
+		{ keys: '1 2 3 4 5', does: () => t('hint.tools') },
 		{ keys: () => t('hint.look.keys'), does: () => t('hint.look') },
 		{ keys: () => t('hint.turn.keys'), does: () => t('hint.turn') },
 		{ keys: 'Esc', does: () => t('hint.cancel') }
