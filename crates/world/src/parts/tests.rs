@@ -582,3 +582,116 @@ fn a_record_kept_by_the_name_alone_reads_and_says_no_account() {
     assert_eq!(kept.placed_by.as_ref(), Some(&ana), "kept as it was known");
     assert_eq!(kept.placed_name, "", "and no longer by the name alone");
 }
+
+fn portal(point: SurfacePoint, to: u64) -> wire::Part {
+    let mut part = cube(point, 4.0);
+    part.shape = Some(wire::Shape {
+        shape: Some(wire::shape::Shape::Portal(wire::Portal { to, rim: 20 })),
+    });
+    part.solid = false;
+    part
+}
+
+fn place_all(
+    parts: &mut Parts,
+    stage: &mut Stage,
+    who: &Who,
+    asked: Vec<wire::Part>,
+    joins: bool,
+) -> Option<String> {
+    stage.refused = None;
+    let place = wire::PlaceAll {
+        parts: asked,
+        joins,
+    };
+    parts.op(wire::PLACE_ALL, &place.encode_to_vec(), who, stage);
+    stage.refused.clone()
+}
+
+fn leads_to(record: &wire::Record) -> Option<u64> {
+    match record.part.as_ref()?.shape.as_ref()?.shape.as_ref()? {
+        wire::shape::Shape::Portal(portal) => Some(portal.to),
+        _ => None,
+    }
+}
+
+/// The parts of a build come together, its portals led to its landmarks by
+/// the names the world gives them, over the several ops it takes, and go
+/// back whole and in order.
+#[test]
+fn the_parts_of_a_build_are_placed_and_taken_back_together() {
+    let (mut stage, point) = stage();
+    let who = stage.here[0].clone();
+    let mut parts = Parts::default();
+    let alone = wire::Place {
+        part: Some(cube(point, 1.0)),
+    };
+    parts.op(wire::PLACE, &alone.encode_to_vec(), &who, &mut stage);
+    stage.told.clear();
+
+    let first = vec![
+        landmark(point, "square"),
+        portal(point, 1),
+        portal(point, 0),
+    ];
+    assert_eq!(place_all(&mut parts, &mut stage, &who, first, false), None);
+    let second = vec![portal(point, 1), cube(point, 9.0)];
+    assert_eq!(place_all(&mut parts, &mut stage, &who, second, true), None);
+    let seen = told::<wire::Seen>(&mut stage, wire::SEEN);
+    assert_eq!(seen.len(), 2);
+    assert_eq!(seen[0].1, [1], "the visitor far away hears nothing");
+    let records: Vec<wire::Record> = seen
+        .into_iter()
+        .flat_map(|(seen, _)| seen.records)
+        .collect();
+    let ids: Vec<u64> = records.iter().map(|record| record.id).collect();
+    assert_eq!(ids, [2, 3, 4, 5, 6]);
+    let led: Vec<Option<u64>> = records.iter().map(leads_to).collect();
+    assert_eq!(led, [None, Some(2), Some(0), Some(2), None]);
+
+    assert!(restore(&mut parts, &mut stage, &who, true));
+    assert!(restore(&mut parts, &mut stage, &who, true));
+    let gone: Vec<u64> = told::<wire::Seen>(&mut stage, wire::SEEN)
+        .into_iter()
+        .flat_map(|(seen, _)| seen.gone)
+        .collect();
+    assert_eq!(gone, [5, 6, 2, 3, 4]);
+    assert_eq!(
+        parts.index(&mut stage).len(),
+        1,
+        "the one placed alone stays"
+    );
+
+    assert!(restore(&mut parts, &mut stage, &who, false));
+    assert!(restore(&mut parts, &mut stage, &who, false));
+    let again: Vec<u64> = told::<wire::Seen>(&mut stage, wire::SEEN)
+        .into_iter()
+        .flat_map(|(seen, _)| seen.records)
+        .map(|record| record.id)
+        .collect();
+    assert_eq!(again, [2, 3, 4, 5, 6]);
+}
+
+#[test]
+fn parts_that_cannot_be_placed_together_are_not_placed_at_all() {
+    let (mut stage, point) = stage();
+    let who = stage.here[0].clone();
+    let mut parts = Parts::default();
+    let mut refused = |asked: Vec<wire::Part>, joins: bool| {
+        let code = place_all(&mut parts, &mut stage, &who, asked, joins);
+        assert!(stage.store.is_empty() && stage.told.is_empty());
+        code.expect("refused")
+    };
+    let away = SurfacePoint::new(point.sector, -20.0, point.v);
+    assert_eq!(
+        refused(vec![cube(point, 1.0), cube(away, 1.0)], false),
+        "pose"
+    );
+    assert_eq!(refused(vec![cube(point, 1.0)], true), "joins");
+    assert_eq!(refused(vec![portal(point, 2)], false), "message");
+    assert_eq!(refused(Vec::new(), false), "message");
+    assert_eq!(
+        refused(vec![cube(point, 1.0); PLACED_PARTS + 1], false),
+        "size"
+    );
+}

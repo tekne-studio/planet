@@ -76,6 +76,23 @@ pub struct Change {
     #[prost(message, repeated, tag="2")]
     pub gestures: ::prost::alloc::vec::Vec<Gesture>,
 }
+/// `lay`: cells of a build brought here, as one change. What is solid in its
+/// chunks lands over what stands, and their air leaves it alone. A plot with
+/// no volume is opened, and taking the change back closes what it opened, if
+/// nothing else stands in it. A build too large for one is laid by several,
+/// each joined to the one before.
+#[derive(Clone, PartialEq, ::prost::Message)]
+pub struct Lay {
+    #[prost(message, optional, tag="1")]
+    pub seat: ::core::option::Option<Seat>,
+    /// Each named by its lowest corner, none named twice.
+    #[prost(message, repeated, tag="2")]
+    pub chunks: ::prost::alloc::vec::Vec<Chunk>,
+    /// Goes on with the session's last change, which was a `lay`: the world
+    /// keeps all of them to be taken back, or none.
+    #[prost(bool, tag="3")]
+    pub joins: bool,
+}
 /// `close`: closes the volume over a plot. What was built in it goes with it
 /// and the plot is nature again: a change of this session's, taken back as
 /// one. Everyone near is told with `seen`, the volume gone.
@@ -159,6 +176,23 @@ pub struct Changed {
     #[prost(message, repeated, tag="3")]
     pub gestures: ::prost::alloc::vec::Vec<Gesture>,
     /// The volumes they landed in, at the version each has now.
+    #[prost(message, repeated, tag="4")]
+    pub stood: ::prost::alloc::vec::Vec<Stood>,
+}
+/// `laid`: a `lay` landed, or was taken back or put back, to everyone near it
+/// and the asker: the chunks it reached as they are now. Volumes it opened
+/// were told before it with `opened`, and those it closed go with `seen`.
+#[derive(Clone, PartialEq, ::prost::Message)]
+pub struct Laid {
+    /// Who asked.
+    #[prost(uint32, tag="1")]
+    pub session: u32,
+    #[prost(message, optional, tag="2")]
+    pub seat: ::core::option::Option<Seat>,
+    #[prost(message, repeated, tag="3")]
+    pub chunks: ::prost::alloc::vec::Vec<Chunk>,
+    /// The volumes it landed in, at the version each has now: said by the last
+    /// of the messages one takes.
     #[prost(message, repeated, tag="4")]
     pub stood: ::prost::alloc::vec::Vec<Stood>,
 }

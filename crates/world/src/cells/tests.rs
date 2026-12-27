@@ -665,3 +665,195 @@ fn a_volume_stands_on_the_moon_and_is_told_to_whoever_is_there() {
         shown.len()
     );
 }
+
+/// A bar of a build three plots long over the tests' ground, one cell thick
+/// and air round it, as the chunks a session lays.
+fn bar(stage: &Stage, point: SurfacePoint, paint: u8) -> (Span, Vec<wire::Chunk>) {
+    let span = boxed(stage, point, [-20, 5, 0], [90, 5, 0]);
+    let mut chunks: BTreeMap<[i32; 3], Vec<Cell>> = BTreeMap::new();
+    for at in span.cells() {
+        let corner = at.map(|n| n.div_euclid(CHUNK as i32) * CHUNK as i32);
+        let cells = chunks
+            .entry(corner)
+            .or_insert_with(|| vec![Cell::AIR; CHUNK_CELLS]);
+        cells[Volumes::chunk_span(corner).index(at)] = Cell::solid(paint);
+    }
+    let chunks = chunks.into_iter().map(|([x, y, z], cells)| wire::Chunk {
+        x,
+        y,
+        z,
+        cells: pack(&cells),
+    });
+    (span, chunks.collect())
+}
+
+fn lay(
+    cells: &mut Cells,
+    stage: &mut Stage,
+    point: SurfacePoint,
+    chunks: &[wire::Chunk],
+    joins: bool,
+) {
+    let lay = wire::Lay {
+        seat: seat_of(point),
+        chunks: chunks.to_vec(),
+        joins,
+    };
+    stage.told.clear();
+    ask(cells, stage, 1, wire::LAY, &lay);
+}
+
+fn take_back(cells: &mut Cells, stage: &mut Stage) {
+    stage.told.clear();
+    ask(cells, stage, 1, wire::TAKE_BACK, &wire::TakeBack {});
+}
+
+#[test]
+fn a_build_laid_opens_its_volumes_and_taken_back_leaves_what_stood() {
+    let (mut stage, point) = stage();
+    let mut cells = Cells::default();
+    open(&mut cells, &mut stage, 1, point);
+    // A post stands through the bar and one cell over it, beside its air.
+    let post = boxed(&stage, point, [30, 5, 0], [30, 5, 3]);
+    let made = [Gesture::Create {
+        span: post,
+        paint: 9,
+    }];
+    change(&mut cells, &mut stage, 1, point, &made);
+    let before = stage.store.clone();
+    let (span, chunks) = bar(&stage, point, 5);
+
+    lay(&mut cells, &mut stage, point, &chunks, false);
+    assert_eq!(stage.refused, None);
+    let kinds: Vec<&str> = stage.told.iter().map(|(kind, ..)| kind.as_str()).collect();
+    assert_eq!(kinds, [wire::OPENED, wire::OPENED, wire::LAID]);
+    let laid = wire::Laid::decode(stage.told[2].1.as_slice()).unwrap();
+    assert_eq!((laid.session, laid.stood.len()), (1, 3));
+    let bar_cells = shown(&mut cells, &mut stage, 1, span);
+    assert!(bar_cells.iter().all(|cell| cell.paint() == Some(5)));
+    let over = boxed(&stage, point, [30, 5, 1], [30, 5, 3]);
+    let kept = shown(&mut cells, &mut stage, 1, over);
+    assert!(
+        kept.iter().all(|cell| cell.paint() == Some(9)),
+        "its air leaves the post"
+    );
+
+    // Taken back whole: the post is as it was, and the volumes it opened go.
+    take_back(&mut cells, &mut stage);
+    assert_eq!(stage.refused, None);
+    let kinds: Vec<&str> = stage.told.iter().map(|(kind, ..)| kind.as_str()).collect();
+    assert_eq!(kinds, [wire::LAID, wire::SEEN, wire::SEEN]);
+    let keys = |store: &BTreeMap<Vec<u8>, Vec<u8>>| store.keys().cloned().collect::<Vec<_>>();
+    assert_eq!(keys(&stage.store), keys(&before));
+    let chunks_of = |store: &BTreeMap<Vec<u8>, Vec<u8>>| {
+        let chunks = store.iter().filter(|(key, _)| key[0] == b'c');
+        chunks
+            .map(|(key, cells)| (key.clone(), cells.clone()))
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(chunks_of(&stage.store), chunks_of(&before));
+
+    // Put back, it stands again; and a new instance reads it from the store.
+    ask(&mut cells, &mut stage, 1, wire::PUT_BACK, &wire::PutBack {});
+    let mut again = Cells::default();
+    assert_eq!(shown(&mut again, &mut stage, 1, span), bar_cells);
+}
+
+#[test]
+fn a_build_taken_back_leaves_what_another_built_over_it_since() {
+    let (mut stage, point) = stage();
+    let second = body(stage.ground.as_ref().unwrap(), 3, point, Level::Builder);
+    stage.here.push(second);
+    let mut cells = Cells::default();
+    let (span, chunks) = bar(&stage, point, 5);
+    lay(&mut cells, &mut stage, point, &chunks, false);
+    // Another paints a cell of it and builds one beside it, in a plot it
+    // opened.
+    let painted = boxed(&stage, point, [70, 5, 0], [70, 5, 0]);
+    let made = [Gesture::Paint {
+        span: painted,
+        paint: 7,
+    }];
+    change(&mut cells, &mut stage, 3, point, &made);
+    take_back(&mut cells, &mut stage);
+    let left = shown(&mut cells, &mut stage, 1, span);
+    let solid: Vec<u8> = left.iter().filter_map(|cell| cell.paint()).collect();
+    assert_eq!(solid, [7], "the cell another painted stays, in its volume");
+}
+
+#[test]
+fn a_build_laid_by_several_is_joined_or_refused_whole() {
+    let (mut stage, point) = stage();
+    let mut cells = Cells::default();
+    let (span, chunks) = bar(&stage, point, 5);
+    // Nothing to join.
+    lay(&mut cells, &mut stage, point, &chunks, true);
+    assert_eq!(stage.refused.as_deref(), Some("joins"));
+    assert!(stage.store.is_empty() && stage.told.is_empty());
+
+    let (first, second) = chunks.split_at(3);
+    lay(&mut cells, &mut stage, point, first, false);
+    lay(&mut cells, &mut stage, point, second, true);
+    assert_eq!(stage.refused, None);
+    let laid = shown(&mut cells, &mut stage, 1, span);
+    assert!(laid.iter().all(|cell| !cell.is_air()));
+    take_back(&mut cells, &mut stage);
+    take_back(&mut cells, &mut stage);
+    assert!(stage.store.is_empty(), "both taken back, nature again");
+
+    // The history lets go of joined changes together, never of one of them.
+    let history = cells.histories.get_mut(&1).unwrap();
+    let kept = |joins| Kept::Laid {
+        seat: point.sector.into(),
+        joins,
+        chunks: Vec::new(),
+        opened: Vec::new(),
+    };
+    for _ in 0..HISTORY / 2 {
+        history.did(kept(false));
+        history.did(kept(true));
+    }
+    history.did(kept(false));
+    assert_eq!(history.done.len(), HISTORY - 1);
+    assert!(!history.done[0].joins());
+}
+
+#[test]
+fn a_lay_that_cannot_land_whole_changes_nothing() {
+    let (mut stage, point) = stage();
+    let mut cells = Cells::default();
+    let (_, chunks) = bar(&stage, point, 5);
+    let refused = |cells: &mut Cells, stage: &mut Stage, chunks: &[wire::Chunk]| {
+        lay(cells, stage, point, chunks, false);
+        assert!(stage.store.is_empty() && stage.told.is_empty());
+        stage.refused.clone().expect("refused")
+    };
+    // Under what a volume holds, twice the same chunk, off the grid of
+    // chunks, cells that are no chunk, none, and more than one op takes.
+    let moved = |by: [i32; 3]| {
+        let mut chunks = chunks.clone();
+        let last = chunks.last_mut().unwrap();
+        (last.x, last.y, last.z) = (last.x + by[0], last.y + by[1], last.z + by[2]);
+        chunks
+    };
+    assert_eq!(
+        refused(&mut cells, &mut stage, &moved([0, 0, -4096])),
+        "volume"
+    );
+    let twice = [chunks.clone(), chunks.clone()].concat();
+    assert_eq!(refused(&mut cells, &mut stage, &twice), "message");
+    assert_eq!(
+        refused(&mut cells, &mut stage, &moved([1, 0, 0])),
+        "message"
+    );
+    let mut broken = chunks.clone();
+    broken[0].cells.pop();
+    assert_eq!(refused(&mut cells, &mut stage, &broken), "message");
+    assert_eq!(refused(&mut cells, &mut stage, &[]), "message");
+    let many = vec![chunks[0].clone(); LAID_CHUNKS + 1];
+    assert_eq!(refused(&mut cells, &mut stage, &many), "reach");
+    // On the edge of the sector, where no volume stands.
+    let x = chunks.last().unwrap().x;
+    let edge = moved([-x, 0, 0]);
+    assert_eq!(refused(&mut cells, &mut stage, &edge), "seam");
+}

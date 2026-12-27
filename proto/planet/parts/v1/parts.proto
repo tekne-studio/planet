@@ -2,8 +2,8 @@
 // world says of them, each the payload of an Envelope whose owner is
 // `parts`.
 //
-// Up, the ops: `place`, `set`, `remove`, `take_back`, `put_back`, `look`,
-// `chart`, `favour`, `home`. Down, the events: `placed`, `changed`,
+// Up, the ops: `place`, `place_all`, `set`, `remove`, `take_back`,
+// `put_back`, `look`, `chart`, `favour`, `home`. Down, the events: `placed`, `changed`,
 // `removed`, `seen`, `charted`.
 syntax = "proto3";
 
@@ -180,6 +180,20 @@ message By {
 // were asked, so the first `placed` of its own is its first place.
 message Place {
   Part part = 1;
+}
+
+// `place_all`: places the parts of a build brought here, as one change. The
+// world names them and tells everyone near, and the asker, with `seen`. A
+// build of more parts than one op takes is placed by several, each joined to
+// the one before.
+message PlaceAll {
+  // A portal's `to` is the place of its landmark among the parts of the
+  // whole build, counted from 1, 0 leading nowhere: a landmark goes no later
+  // than what leads to it.
+  repeated Part parts = 1;
+  // Goes on with the session's last change, which was a `place_all`: the
+  // world keeps all of them to be taken back, or none.
+  bool joins = 2;
 }
 
 // `set`: sets a part by its name: moved, turned, stretched, repainted, made

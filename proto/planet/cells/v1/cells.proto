@@ -2,8 +2,8 @@
 // world says of them, each the payload of an Envelope whose owner is
 // `cells`.
 //
-// Up, the ops: `open`, `change`, `close`, `take_back`, `put_back`, `look`.
-// Down, the events: `opened`, `changed`, `restored`, `seen`.
+// Up, the ops: `open`, `change`, `lay`, `close`, `take_back`, `put_back`,
+// `look`. Down, the events: `opened`, `changed`, `laid`, `restored`, `seen`.
 syntax = "proto3";
 
 package planet.cells.v1;
@@ -70,6 +70,20 @@ message Change {
   repeated Gesture gestures = 2;
 }
 
+// `lay`: cells of a build brought here, as one change. What is solid in its
+// chunks lands over what stands, and their air leaves it alone. A plot with
+// no volume is opened, and taking the change back closes what it opened, if
+// nothing else stands in it. A build too large for one is laid by several,
+// each joined to the one before.
+message Lay {
+  Seat seat = 1;
+  // Each named by its lowest corner, none named twice.
+  repeated Chunk chunks = 2;
+  // Goes on with the session's last change, which was a `lay`: the world
+  // keeps all of them to be taken back, or none.
+  bool joins = 3;
+}
+
 // `close`: closes the volume over a plot. What was built in it goes with it
 // and the plot is nature again: a change of this session's, taken back as
 // one. Everyone near is told with `seen`, the volume gone.
@@ -130,6 +144,19 @@ message Changed {
   Seat seat = 2;
   repeated Gesture gestures = 3;
   // The volumes they landed in, at the version each has now.
+  repeated Stood stood = 4;
+}
+
+// `laid`: a `lay` landed, or was taken back or put back, to everyone near it
+// and the asker: the chunks it reached as they are now. Volumes it opened
+// were told before it with `opened`, and those it closed go with `seen`.
+message Laid {
+  // Who asked.
+  uint32 session = 1;
+  Seat seat = 2;
+  repeated Chunk chunks = 3;
+  // The volumes it landed in, at the version each has now: said by the last
+  // of the messages one takes.
   repeated Stood stood = 4;
 }
 

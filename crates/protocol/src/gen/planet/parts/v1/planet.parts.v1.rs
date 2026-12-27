@@ -212,6 +212,22 @@ pub struct Place {
     #[prost(message, optional, tag="1")]
     pub part: ::core::option::Option<Part>,
 }
+/// `place_all`: places the parts of a build brought here, as one change. The
+/// world names them and tells everyone near, and the asker, with `seen`. A
+/// build of more parts than one op takes is placed by several, each joined to
+/// the one before.
+#[derive(Clone, PartialEq, ::prost::Message)]
+pub struct PlaceAll {
+    /// A portal's `to` is the place of its landmark among the parts of the
+    /// whole build, counted from 1, 0 leading nowhere: a landmark goes no later
+    /// than what leads to it.
+    #[prost(message, repeated, tag="1")]
+    pub parts: ::prost::alloc::vec::Vec<Part>,
+    /// Goes on with the session's last change, which was a `place_all`: the
+    /// world keeps all of them to be taken back, or none.
+    #[prost(bool, tag="2")]
+    pub joins: bool,
+}
 /// `set`: sets a part by its name: moved, turned, stretched, repainted, made
 /// solid or not, or seated elsewhere.
 #[derive(Clone, PartialEq, ::prost::Message)]

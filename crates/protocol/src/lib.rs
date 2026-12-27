@@ -56,6 +56,7 @@ pub mod cells {
     /// The ops a client asks of the cells.
     pub const OPEN: &str = "open";
     pub const CHANGE: &str = "change";
+    pub const LAY: &str = "lay";
     pub const CLOSE: &str = "close";
     pub const TAKE_BACK: &str = "take_back";
     pub const PUT_BACK: &str = "put_back";
@@ -63,6 +64,7 @@ pub mod cells {
     /// The events the world says of them.
     pub const OPENED: &str = "opened";
     pub const CHANGED: &str = "changed";
+    pub const LAID: &str = "laid";
     pub const RESTORED: &str = "restored";
     pub const SEEN: &str = "seen";
 }
@@ -82,6 +84,7 @@ pub mod parts {
     pub const OWNER: &str = "parts";
     /// The ops a client asks of the parts.
     pub const PLACE: &str = "place";
+    pub const PLACE_ALL: &str = "place_all";
     pub const SET: &str = "set";
     pub const REMOVE: &str = "remove";
     pub const TAKE_BACK: &str = "take_back";

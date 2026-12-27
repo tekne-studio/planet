@@ -1,8 +1,8 @@
 //! The cells of a world where the world is decided: a system of the core,
 //! an owner as a plugin is. It seats a volume by the ground under its plot,
 //! applies the gestures a session asks for, keeps what they made in its
-//! store, tells whoever is near, closes a volume, and takes a change back
-//! for the one who made it.
+//! store, lays a build brought from elsewhere, tells whoever is near, closes
+//! a volume, and takes a change back for the one who made it.
 //!
 //! It holds no cell between two ops: a change reads the chunks it reaches
 //! from the store and writes back those it changed. What it holds in memory
@@ -37,6 +37,9 @@ const HISTORY_BYTES: usize = 4 << 20;
 const LOOK_BYTES: usize = 4 << 20;
 /// The most bytes of chunks one message of a volume carries.
 const SEEN_BYTES: usize = 400_000;
+/// The most chunks one `lay` carries: each is read and kept within the call,
+/// and its volume with it.
+const LAID_CHUNKS: usize = 256;
 const CHUNK_CELLS: usize = (CHUNK * CHUNK * CHUNK) as usize;
 
 type Plot = (Seat, [i32; 2]);
@@ -78,6 +81,24 @@ enum Kept {
         stood: Stood,
         chunks: Vec<(Vec<u8>, Vec<u8>)>,
     },
+    /// Chunks of a build laid.
+    Laid {
+        seat: Seat,
+        /// It goes on with the change before it: they are kept together, or
+        /// let go together.
+        joins: bool,
+        chunks: Vec<Laid>,
+        /// The volumes opened for it, as they stood.
+        opened: Vec<([i32; 2], Stood)>,
+    },
+}
+
+/// A chunk a build was laid in, by its lowest corner: its cells before and
+/// after, packed.
+struct Laid {
+    at: [i32; 3],
+    before: Vec<u8>,
+    after: Vec<u8>,
 }
 
 impl Kept {
@@ -90,8 +111,18 @@ impl Kept {
                 .iter()
                 .map(|(key, cells)| key.len() + cells.len())
                 .sum(),
+            Kept::Laid { chunks, .. } => laid_bytes(chunks),
         }
     }
+
+    fn joins(&self) -> bool {
+        matches!(self, Kept::Laid { joins: true, .. })
+    }
+}
+
+fn laid_bytes(chunks: &[Laid]) -> usize {
+    let bytes = |laid: &Laid| laid.before.len() + laid.after.len();
+    chunks.iter().map(bytes).sum()
 }
 
 /// What a session may take back, the last change last, and put back.
@@ -103,13 +134,39 @@ struct History {
 
 impl History {
     /// Keeps a change that landed as the last to take back, and lets go of
-    /// the oldest over what a session may keep.
+    /// the oldest over what a session may keep: whole, with every change
+    /// joined to it.
     fn did(&mut self, kept: Kept) {
         self.done.push(kept);
         let mut bytes: usize = self.done.iter().map(Kept::bytes).sum();
-        while self.done.len() > HISTORY || (bytes > HISTORY_BYTES && self.done.len() > 1) {
-            bytes -= self.done.remove(0).bytes();
+        while self.done.len() > HISTORY || bytes > HISTORY_BYTES {
+            let joined = self.done.iter().skip(1).take_while(|kept| kept.joins());
+            let oldest = 1 + joined.count();
+            if oldest == self.done.len() {
+                break;
+            }
+            bytes -= self
+                .done
+                .drain(..oldest)
+                .map(|kept| kept.bytes())
+                .sum::<usize>();
         }
+    }
+
+    /// How many bytes the last change is kept in, with those it joins.
+    /// `None` when the last is no `lay`, which nothing joins.
+    fn laid(&self) -> Option<usize> {
+        let mut bytes = 0;
+        for kept in self.done.iter().rev() {
+            let Kept::Laid { joins, .. } = kept else {
+                return None;
+            };
+            bytes += kept.bytes();
+            if !joins {
+                return Some(bytes);
+            }
+        }
+        None
     }
 }
 
@@ -333,6 +390,259 @@ impl Cells {
         room.tell(wire::CHANGED, changed.encode_to_vec(), &to);
     }
 
+    /// Lays chunks of a build: their solid cells over what stands, in the
+    /// volumes of their plots, opened where none stands. All of it lands, or
+    /// none does.
+    fn lay(&mut self, payload: &[u8], who: &Who, room: &mut dyn Room) {
+        let Ok(lay) = wire::Lay::decode(payload) else {
+            return room.refuse("message");
+        };
+        if lay.chunks.len() > LAID_CHUNKS {
+            return room.refuse("reach");
+        }
+        let brought: Option<BTreeMap<[i32; 3], Vec<Cell>>> = lay
+            .chunks
+            .iter()
+            .map(|chunk| {
+                let at = [chunk.x, chunk.y, chunk.z];
+                let named = at.iter().all(|n| n.rem_euclid(CHUNK as i32) == 0);
+                let cells = unpack(&chunk.cells, CHUNK_CELLS).filter(|_| named)?;
+                Some((at, cells))
+            })
+            .collect();
+        let (Some(seat), Some(brought)) = (Seat::from_wire(lay.seat.as_ref()), brought) else {
+            return room.refuse("message");
+        };
+        if brought.is_empty() || brought.len() < lay.chunks.len() {
+            return room.refuse("message");
+        }
+        let history = self.histories.entry(who.session).or_default();
+        let joined = match lay.joins {
+            true => match history.laid() {
+                Some(bytes) => bytes,
+                None => return room.refuse("joins"),
+            },
+            false => 0,
+        };
+        let opened = match self.opened_for(room, seat, brought.keys()) {
+            Ok(opened) => opened,
+            Err(why) => return room.refuse(why),
+        };
+        let spans: Vec<Span> = brought.keys().map(|&at| Volumes::chunk_span(at)).collect();
+        let mut volumes = self.load(room, seat, &spans);
+        for (plot, stood) in &opened {
+            volumes.open(*plot, stood.stand.low, stood.stand.height);
+        }
+        let mut chunks = Vec::with_capacity(brought.len());
+        for (&at, cells) in &brought {
+            let span = Volumes::chunk_span(at);
+            let solid = || {
+                cells
+                    .iter()
+                    .zip(span.cells())
+                    .filter(|(cell, _)| !cell.is_air())
+            };
+            let held = volumes.held(span);
+            if solid().any(|(_, at)| held.is_none_or(|held| !held.contains(at))) {
+                return room.refuse("volume");
+            }
+            let before = volumes.cells(span);
+            let mut after = before.clone();
+            for (cell, at) in solid() {
+                after[span.index(at)] = *cell;
+            }
+            volumes.restore(span, &after);
+            chunks.push(Laid {
+                at,
+                before: pack(&before),
+                after: pack(&after),
+            });
+        }
+        if joined + laid_bytes(&chunks) > HISTORY_BYTES {
+            return room.refuse("size");
+        }
+        self.stand_all(room, seat, &opened);
+        self.say_laid(room, who, seat, &volumes, &spans);
+        let history = self.histories.entry(who.session).or_default();
+        history.undone.clear();
+        history.did(Kept::Laid {
+            seat,
+            joins: lay.joins,
+            chunks,
+            opened,
+        });
+    }
+
+    /// The volumes a build needs opened where none stands, seated by the
+    /// ground of the first of its chunks a volume can stand by. Or the code
+    /// of why one cannot be.
+    fn opened_for<'a>(
+        &mut self,
+        room: &mut dyn Room,
+        seat: Seat,
+        chunks: impl Iterator<Item = &'a [i32; 3]>,
+    ) -> Result<Vec<([i32; 2], Stood)>, &'static str> {
+        let mut columns: BTreeMap<[i32; 2], BTreeSet<[i32; 2]>> = BTreeMap::new();
+        for &[x, y, _] in chunks {
+            let plot = [x >> PLOT_BITS, y >> PLOT_BITS];
+            columns.entry(plot).or_default().insert([x, y]);
+        }
+        let index = self.index(room);
+        columns.retain(|&plot, _| !index.contains_key(&(seat, plot)));
+        if columns.is_empty() {
+            return Ok(Vec::new());
+        }
+        let ground = room.ground().ok_or("ground")?;
+        let middle = |n: i32| f64::from(n) + f64::from(CHUNK) / 2.0;
+        let stand = |columns: BTreeSet<[i32; 2]>| {
+            let mut why = "ground";
+            for [x, y] in columns {
+                let point = SurfacePoint::new(seat.sector(), middle(x), middle(y));
+                match seat::survey(ground, seat, point) {
+                    Ok(stand) => return Ok(stand),
+                    Err(refused) => why = refused.code(),
+                }
+            }
+            Err(why)
+        };
+        columns
+            .into_iter()
+            .map(|(plot, columns)| {
+                let stood = Stood {
+                    stand: stand(columns)?,
+                    version: 0,
+                };
+                Ok((plot, stood))
+            })
+            .collect()
+    }
+
+    /// Stands volumes with nothing in them where none stands, and tells
+    /// whoever is near.
+    fn stand_all(&mut self, room: &mut dyn Room, seat: Seat, opened: &[([i32; 2], Stood)]) {
+        for &(plot, stood) in opened {
+            room.keep(&volume_key(seat, plot), stood.wire(plot).encode_to_vec());
+            self.index(room).insert((seat, plot), stood);
+            let to = near(room, seat, &[(plot, stood)], TELL_M);
+            tell_opened(room, seat, plot, stood, &to);
+        }
+    }
+
+    /// Keeps chunks as they are now, counts the change in each volume they
+    /// are in, and tells whoever is near, and the asker.
+    fn say_laid(
+        &mut self,
+        room: &mut dyn Room,
+        who: &Who,
+        seat: Seat,
+        volumes: &Volumes,
+        spans: &[Span],
+    ) {
+        let mut said = vec![wire::Laid {
+            session: who.session,
+            seat: Some(seat.wire()),
+            ..Default::default()
+        }];
+        let (mut bytes, mut plots) = (0, BTreeSet::new());
+        for &span in spans {
+            let cells = volumes.cells(span);
+            let packed = pack(&cells);
+            let key = chunk_key(seat, span.min);
+            match cells.iter().all(|cell| cell.is_air()) {
+                true => room.forget(&key),
+                false => room.keep(&key, packed.clone()),
+            }
+            let [x, y, z] = span.min;
+            plots.insert([x >> PLOT_BITS, y >> PLOT_BITS]);
+            if bytes > SEEN_BYTES {
+                let next = wire::Laid {
+                    chunks: Vec::new(),
+                    ..said[0].clone()
+                };
+                said.push(next);
+                bytes = 0;
+            }
+            bytes += packed.len();
+            let chunk = wire::Chunk {
+                x,
+                y,
+                z,
+                cells: packed,
+            };
+            said.last_mut().expect("one at least").chunks.push(chunk);
+        }
+        let index = self.index(room);
+        let mut touched = Vec::new();
+        for plot in plots {
+            if let Some(stood) = index.get_mut(&(seat, plot)) {
+                stood.version += 1;
+                touched.push((plot, *stood));
+            }
+        }
+        for (plot, stood) in &touched {
+            room.keep(&volume_key(seat, *plot), stood.wire(*plot).encode_to_vec());
+        }
+        let stood = touched.iter().map(|(plot, stood)| stood.wire(*plot));
+        said.last_mut().expect("one at least").stood = stood.collect();
+        let mut to = near(room, seat, &touched, TELL_M);
+        if !to.contains(&who.session) {
+            to.push(who.session);
+        }
+        for laid in said {
+            room.tell(wire::LAID, laid.encode_to_vec(), &to);
+        }
+    }
+
+    /// Takes a `lay` back, or puts it back, cell by cell as any change is.
+    /// Taken back, the volumes it opened close again if nothing stands in
+    /// them; put back, they open where none stands since.
+    fn restore_laid(
+        &mut self,
+        back: bool,
+        who: &Who,
+        room: &mut dyn Room,
+        (seat, chunks, opened): (Seat, &[Laid], &[([i32; 2], Stood)]),
+    ) {
+        if !back {
+            let index = self.index(room);
+            let gone = |plot: &[i32; 2]| !index.contains_key(&(seat, *plot));
+            let again: Vec<([i32; 2], Stood)> = opened
+                .iter()
+                .filter(|(plot, _)| gone(plot))
+                .copied()
+                .collect();
+            self.stand_all(room, seat, &again);
+        }
+        let spans: Vec<Span> = chunks
+            .iter()
+            .map(|laid| Volumes::chunk_span(laid.at))
+            .collect();
+        let mut volumes = self.load(room, seat, &spans);
+        for (laid, &span) in chunks.iter().zip(&spans) {
+            let (from, to) = match back {
+                true => (&laid.after, &laid.before),
+                false => (&laid.before, &laid.after),
+            };
+            let (from, to) = (unpack(from, CHUNK_CELLS), unpack(to, CHUNK_CELLS));
+            let (Some(from), Some(to)) = (from, to) else {
+                continue;
+            };
+            let now = volumes.cells(span);
+            let next: Vec<Cell> = (0..CHUNK_CELLS)
+                .map(|at| if now[at] == from[at] { to[at] } else { now[at] })
+                .collect();
+            volumes.restore(span, &next);
+        }
+        self.say_laid(room, who, seat, &volumes, &spans);
+        if back {
+            for &(plot, _) in opened {
+                if room.scan(&chunks_key(seat, plot)).is_empty() {
+                    self.shut(seat, plot, room);
+                }
+            }
+        }
+    }
+
     fn close(&mut self, payload: &[u8], who: &Who, room: &mut dyn Room) {
         let Ok(close) = wire::Close::decode(payload) else {
             return room.refuse("message");
@@ -444,6 +754,26 @@ impl Cells {
                     (Some(kept), true) => history.undone.push(kept),
                     (Some(kept), false) => history.did(kept),
                     (None, _) => {}
+                }
+                return;
+            }
+            Some(Kept::Laid {
+                seat,
+                joins,
+                chunks,
+                opened,
+            }) => {
+                self.restore_laid(back, who, room, (seat, &chunks, &opened));
+                let kept = Kept::Laid {
+                    seat,
+                    joins,
+                    chunks,
+                    opened,
+                };
+                let history = self.histories.entry(who.session).or_default();
+                match back {
+                    true => history.undone.push(kept),
+                    false => history.did(kept),
                 }
                 return;
             }
@@ -748,6 +1078,7 @@ impl Plugin for Cells {
         let builder = [
             wire::OPEN,
             wire::CHANGE,
+            wire::LAY,
             wire::CLOSE,
             wire::TAKE_BACK,
             wire::PUT_BACK,
@@ -770,6 +1101,7 @@ impl Plugin for Cells {
         match kind {
             wire::OPEN => self.open(payload, who, room),
             wire::CHANGE => self.change(payload, who, room),
+            wire::LAY => self.lay(payload, who, room),
             wire::CLOSE => self.close(payload, who, room),
             wire::TAKE_BACK => self.restore(true, who, room),
             wire::PUT_BACK => self.restore(false, who, room),
