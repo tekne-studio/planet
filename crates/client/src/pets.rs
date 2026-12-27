@@ -16,12 +16,8 @@ use protocol::Message;
 use protocol::life as wire;
 use serde::{Deserialize, Serialize};
 
+use crate::asks::Asker;
 use crate::cells::Ask;
-
-/// Where the numbers this client asks life's ops under start: an answer
-/// names no owner, so each owner's numbers keep apart from the cells' and
-/// the parts', which count up from one.
-const ASKS_FROM: u32 = 1 << 31;
 
 /// Where a pet stands and which way it faces, since when: a sector, a
 /// place in it in blocks, the heading in radians from the sector's `+u`
@@ -278,8 +274,8 @@ impl Pets {
         if self.link.is_none() || !self.on {
             return false;
         }
-        self.asked = self.asked.wrapping_add(1) % ASKS_FROM;
-        let id = ASKS_FROM + self.asked;
+        self.asked = Asker::Pets.after(self.asked);
+        let id = self.asked;
         self.waiting.insert(id, kind);
         self.asks.push(Ask {
             kind,
@@ -698,7 +694,6 @@ mod tests {
 
         assert!(pets.release());
         let ask = pets.drain_asks().remove(0);
-        assert!(ask.id >= ASKS_FROM, "apart from the cells' and the parts'");
         assert_eq!(pets.answered(ask.id, ""), Some(wire::RELEASE));
         assert_eq!(pets.answered(ask.id, ""), None);
         pets.unlink();

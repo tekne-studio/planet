@@ -7,6 +7,7 @@
 //! drives the same type and simply never renders.
 
 mod animals;
+mod asks;
 mod assets;
 mod boom;
 mod box_figure;

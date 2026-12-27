@@ -56,6 +56,7 @@ use worldgen::Generator;
 pub use seat::Seat;
 pub(crate) use seat::ground;
 
+use crate::asks::Asker;
 use crate::collision::{self, Footing, STEP_M};
 use crate::terrain::Touched;
 
@@ -464,7 +465,7 @@ struct Link {
 impl Link {
     /// Queues an op for the world, under the next number.
     fn ask<M: Message>(&mut self, kind: &'static str, op: &M, waiting: Option<Waiting>) -> u32 {
-        self.asked = self.asked.wrapping_add(1).max(1);
+        self.asked = Asker::Cells.after(self.asked);
         let id = self.asked;
         self.asks.push(Ask {
             kind,

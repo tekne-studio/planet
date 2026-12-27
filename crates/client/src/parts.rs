@@ -53,6 +53,7 @@ use topology::{BLOCK_M, SurfacePoint};
 use voxel::{Finish, Paint};
 use worldgen::Generator;
 
+use crate::asks::Asker;
 use crate::assets::{Purpose, Requests};
 use crate::cabinet;
 use crate::cells::{
@@ -300,7 +301,7 @@ impl By {
 impl Link {
     /// Queues an op for the world, under the next number.
     fn ask<M: Message>(&mut self, kind: &'static str, op: &M) -> u32 {
-        self.asked = self.asked.wrapping_add(1).max(1);
+        self.asked = Asker::Parts.after(self.asked);
         let id = self.asked;
         self.asks.push(Ask {
             kind,
