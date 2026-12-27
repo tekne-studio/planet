@@ -6,6 +6,9 @@
 // built carts after them (`roms.ts`). Run beside a `bun run dev
 // --cart`, it offers that run's extra carts again, read afresh from their
 // paths: a rebuild never drops what the running world offers.
+// The names of its functions stay out, as the image leaves them: they are a
+// sixteenth of what a visitor downloads, and a panic says its file and line.
+// `bun run names` puts them back in a browser's stack (`names.ts`).
 import { mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
 import { $ } from 'bun';
@@ -49,7 +52,7 @@ export async function buildWasm(extra: string[] = []): Promise<void> {
 	if (!Bun.which('wasm-bindgen')) throw new Error('wasm-bindgen not found: run `bun run setup`');
 	$.cwd(ROOT);
 	await $`cargo build --release --target wasm32-unknown-unknown -p shell-web`;
-	await $`wasm-bindgen --target web --out-dir ${OUT} target/wasm32-unknown-unknown/release/shell_web.wasm`;
+	await $`wasm-bindgen --target web --remove-name-section --out-dir ${OUT} target/wasm32-unknown-unknown/release/shell_web.wasm`;
 	copyEmulator(`${OUT}/emulator`);
 	const titles = await shipRoms(extra);
 	console.log(`engine and emulator -> ${OUT}; ${titles.join(', ')} -> assets/carts`);

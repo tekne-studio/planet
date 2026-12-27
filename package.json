@@ -12,6 +12,7 @@
 		"server": "bun scripts/server.ts",
 		"web": "bun run --cwd apps/web dev",
 		"wasm": "bun scripts/wasm.ts",
+		"names": "bun scripts/names.ts",
 		"assets": "bun scripts/assets.ts",
 		"field": "bun scripts/field.ts",
 		"trees": "bun scripts/trees.ts",

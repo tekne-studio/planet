@@ -31,7 +31,7 @@ COPY arcade/emulator arcade/emulator
 RUN --mount=type=cache,target=/usr/local/cargo/registry \
 	--mount=type=cache,target=/src/target \
 	cargo build --release --target wasm32-unknown-unknown -p shell-web -p module \
-	&& wasm-bindgen --target web --out-dir /pkg target/wasm32-unknown-unknown/release/shell_web.wasm \
+	&& wasm-bindgen --target web --remove-name-section --out-dir /pkg target/wasm32-unknown-unknown/release/shell_web.wasm \
 	&& cp target/wasm32-unknown-unknown/release/module.wasm /world.wasm
 
 # What the server judges a cartridge by: the pinned emulator's manifest and

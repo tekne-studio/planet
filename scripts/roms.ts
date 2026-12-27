@@ -70,7 +70,7 @@ export const nameOf = (file: string): string => basename(file, '.wasm');
 export const isName = (name: string): boolean => NAME.test(name);
 
 /** A LEB128 number at `at` in `bytes`, and where it ends. */
-function leb128(bytes: Uint8Array, at: number): [number, number] {
+export function leb128(bytes: Uint8Array, at: number): [number, number] {
 	let value = 0;
 	for (let shift = 0; shift < 35; shift += 7) {
 		if (at >= bytes.length) break;
