@@ -128,6 +128,9 @@ pub enum Refusal {
     /// The destination given is no landmark this client holds, or the part
     /// picked is no portal.
     Nowhere,
+    /// A build is being stood by this hand: nothing else changes until it
+    /// has.
+    Busy,
 }
 
 impl From<client::ModelRefusal> for Refusal {
@@ -148,6 +151,7 @@ impl From<client::PartRefusal> for Refusal {
             client::PartRefusal::Level => Refusal::Level,
             client::PartRefusal::Pose => Refusal::Pose,
             client::PartRefusal::Gone => Refusal::Gone,
+            client::PartRefusal::Busy => Refusal::Busy,
         }
     }
 }

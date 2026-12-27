@@ -200,6 +200,39 @@ fn columns(build: &Build) -> Option<[[i32; 2]; 2]> {
     })
 }
 
+/// The bytes base64 says, whole groups of four digits. `None` for what is
+/// none.
+pub fn from_base64(text: &str) -> Option<Vec<u8>> {
+    let digit = |c: u8| {
+        let value = match c {
+            b'A'..=b'Z' => c - b'A',
+            b'a'..=b'z' => c - b'a' + 26,
+            b'0'..=b'9' => c - b'0' + 52,
+            b'+' => 62,
+            b'/' => 63,
+            _ => return None,
+        };
+        Some(u32::from(value))
+    };
+    if text.len() % 4 != 0 {
+        return None;
+    }
+    let held = text.trim_end_matches('=');
+    if text.len() - held.len() > 2 {
+        return None;
+    }
+    let mut out = Vec::with_capacity(held.len() / 4 * 3 + 2);
+    for four in held.as_bytes().chunks(4) {
+        let mut bits = 0;
+        for at in 0..4 {
+            bits = bits << 6 | four.get(at).map_or(Some(0), |&c| digit(c))?;
+        }
+        let bytes = bits.to_be_bytes();
+        out.extend(&bytes[1..four.len()]);
+    }
+    Some(out)
+}
+
 /// Bytes as JSON carries them: base64.
 pub fn base64(bytes: &[u8]) -> String {
     const DIGITS: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
@@ -219,12 +252,18 @@ pub fn base64(bytes: &[u8]) -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::base64;
+    use super::{base64, from_base64};
 
     #[test]
     fn bytes_go_as_base64() {
         let said = ["", "f", "fo", "foo", "foob"].map(|text| base64(text.as_bytes()));
         assert_eq!(said, ["", "Zg==", "Zm8=", "Zm9v", "Zm9vYg=="]);
         assert_eq!(base64(&[0xff, 0xef, 0xbe]), "/+++");
+        for bytes in [&b""[..], b"f", b"fo", b"foo", b"foob", &[0xff, 0xef, 0xbe]] {
+            assert_eq!(from_base64(&base64(bytes)).as_deref(), Some(bytes));
+        }
+        for wrong in ["Zg=", "Z===", "Zm9*", "Zg==Zg=="] {
+            assert_eq!(from_base64(wrong), None, "{wrong}");
+        }
     }
 }

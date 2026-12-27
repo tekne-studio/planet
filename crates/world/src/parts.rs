@@ -27,8 +27,7 @@ pub const VERSION: u32 = 1;
 pub const HOLD_M: f64 = 8192.0;
 /// The most records one look is answered with.
 const LOOK_RECORDS: usize = 4096;
-/// The most parts one `place_all` carries, and a build, over all that join.
-const PLACED_PARTS: usize = 512;
+/// The most parts a build has, over every `place_all` that joins.
 const BUILD_PARTS: usize = 4096;
 /// The most records one message of a build placed carries.
 const SEEN_RECORDS: usize = 512;
@@ -367,7 +366,7 @@ impl Parts {
             },
             false => Vec::new(),
         };
-        if place.parts.len() > PLACED_PARTS || before.len() + place.parts.len() > BUILD_PARTS {
+        if place.parts.len() > seat::PLACE_PARTS || before.len() + place.parts.len() > BUILD_PARTS {
             return room.refuse("size");
         }
         let parts: Option<Vec<(Seat, part::Part)>> =

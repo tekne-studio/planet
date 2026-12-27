@@ -42,6 +42,10 @@ pub fn height(body: Body) -> i32 {
 /// The most cells the box of one change holds: what is read of it to take
 /// it back, on both sides.
 pub const CHANGE_CELLS: u64 = 1 << 23;
+/// The most chunks of a build one `lay` carries, and the most of its parts
+/// one `place_all` does: each is read and kept within the call.
+pub const LAY_CHUNKS: usize = 256;
+pub const PLACE_PARTS: usize = 512;
 /// Blocks between the columns whose ground is read to find how low and how
 /// high the ground of a plot stands.
 const SURVEY: i32 = 8;

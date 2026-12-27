@@ -691,7 +691,7 @@ fn parts_that_cannot_be_placed_together_are_not_placed_at_all() {
     assert_eq!(refused(vec![portal(point, 2)], false), "message");
     assert_eq!(refused(Vec::new(), false), "message");
     assert_eq!(
-        refused(vec![cube(point, 1.0); PLACED_PARTS + 1], false),
+        refused(vec![cube(point, 1.0); seat::PLACE_PARTS + 1], false),
         "size"
     );
 }

@@ -11,6 +11,7 @@ mod asks;
 mod assets;
 mod boom;
 mod box_figure;
+mod bring;
 pub mod cabinet;
 mod carts;
 mod cells;
@@ -43,6 +44,7 @@ mod plugin;
 mod seam;
 mod session;
 mod shed;
+mod showing;
 mod sound;
 mod speakers;
 mod spring;
@@ -65,6 +67,8 @@ use animals::{Animals, Rider};
 pub use animals::{BUILT, Keeping, Near};
 pub use assets::{AssetRequest, Form};
 use assets::{MANIFEST_PATH, Manifest, Purpose, Requests};
+use bring::Bringing;
+pub use bring::Brought;
 use carts::Carts;
 pub use carts::{GAME_LONGEST, GAME_WAITS_S, PADS, Running, UPDATES_PER_S};
 pub use cells::{Aim, Cells, Guide, Met, PALETTE, REACH_M, Refusal, Seat, Sight};
@@ -110,6 +114,7 @@ pub use seam::{
     Anchor, Animal, Command, DayRefused, Event, Label, Level, Mode, PeerInfo, PetOf, PluginOn,
     Pointed, SessionStatus, Waiting,
 };
+pub use seat::PLOT_BITS;
 pub use session::Outbound;
 use session::Session;
 pub use sound::{
@@ -220,6 +225,8 @@ pub struct Client {
     /// Every change a hand made here, in order, of whatever owner, to take
     /// back and put back as one list.
     history: History,
+    /// The build being stood here, while one is.
+    bringing: Bringing,
     /// What the last world to welcome this client said it may do. `None`
     /// until one has: with no world, nothing is changed.
     level: Option<Level>,
@@ -390,6 +397,7 @@ impl Client {
             living: false,
             trunks: Trunks::default(),
             history: History::default(),
+            bringing: Bringing::default(),
             level: None,
             pointer: None,
             controls: Controls::default(),
@@ -1243,6 +1251,7 @@ impl Client {
             parts: &mut self.parts,
             trunks: self.trunks.drawn(self.effects.trees),
             history: &mut self.history,
+            bringing: &mut self.bringing,
             controller: &mut self.controller,
             level: self.level,
             pointer: &mut self.pointer,
@@ -2156,7 +2165,15 @@ impl Client {
                         message: format!("the world refused {kind} of a pet: {}", answer.code),
                     });
                 }
-                if (cells || parts) && !answer.code.is_empty() {
+                let on = bring::Ground {
+                    generator: &self.generator,
+                    cells: &mut self.cells,
+                    parts: &mut self.parts,
+                    history: &mut self.history,
+                };
+                // Of a build, whoever brought it hears.
+                let brought = self.bringing.answered(answer.id, &answer.code, on);
+                if (cells || parts) && !brought && !answer.code.is_empty() {
                     let what = if cells { "cells" } else { "parts" };
                     self.events.push(Event::Rejected {
                         message: format!(
@@ -2218,6 +2235,7 @@ impl Client {
         // What the world kept went with it.
         self.cells.unlink();
         self.parts.unlink();
+        self.bringing.lost();
         self.history.clear();
         self.peers.clear();
         self.dress_all();
@@ -2321,20 +2339,14 @@ impl Client {
     /// Takes back the last change a hand made here, whatever owner it was
     /// of: the owner takes its own back, here or in the world.
     pub fn take_back(&mut self) {
-        match self.history.take_back() {
-            Some(Owner::Cells) => self.cells.take_back(&self.generator),
-            Some(Owner::Parts) => self.parts.restore(&self.generator, true),
-            None => {}
-        }
+        let (_, mut lent) = self.lend();
+        lent.take_back();
     }
 
     /// Puts back the last change taken back.
     pub fn put_back(&mut self) {
-        match self.history.put_back() {
-            Some(Owner::Cells) => self.cells.put_back(),
-            Some(Owner::Parts) => self.parts.restore(&self.generator, false),
-            None => {}
-        }
+        let (_, mut lent) = self.lend();
+        lent.put_back();
     }
 
     pub fn drain_terrain_changes(&mut self) -> Vec<TerrainChange> {
@@ -2542,6 +2554,7 @@ impl Client {
         self.strikes.hear(camera.position);
         self.sustains.hear(camera.position);
         self.say_choices();
+        self.cells.update_shown(&self.generator, false);
         self.cells.update(eye.position);
         let through = self.through(&camera);
         // The cells near the star a portal leads to are looked at too, so
@@ -2776,6 +2789,7 @@ impl Client {
         let eye = self.controller.camera(&self.generator).position;
         let (plugins, lent) = self.lend();
         plugins.settle(lent);
+        self.cells.update_shown(&self.generator, true);
         self.cells.settle(eye);
         // As the person sees it: a holder of the controls holds the eye.
         let camera = self.controls.eye(self.controller.camera(&self.generator));

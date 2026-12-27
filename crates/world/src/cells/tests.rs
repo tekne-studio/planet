@@ -850,7 +850,7 @@ fn a_lay_that_cannot_land_whole_changes_nothing() {
     broken[0].cells.pop();
     assert_eq!(refused(&mut cells, &mut stage, &broken), "message");
     assert_eq!(refused(&mut cells, &mut stage, &[]), "message");
-    let many = vec![chunks[0].clone(); LAID_CHUNKS + 1];
+    let many = vec![chunks[0].clone(); seat::LAY_CHUNKS + 1];
     assert_eq!(refused(&mut cells, &mut stage, &many), "reach");
     // On the edge of the sector, where no volume stands.
     let x = chunks.last().unwrap().x;

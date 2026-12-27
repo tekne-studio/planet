@@ -39,6 +39,14 @@ pub fn asked(asked: &[u8]) -> Vec<u8> {
     Rows { rows }.encode_to_vec()
 }
 
+/// Empties the store.
+pub fn forget() {
+    STORE
+        .lock()
+        .unwrap_or_else(|held| held.into_inner())
+        .clear();
+}
+
 /// Writes what a call kept.
 pub fn keep(said: &[Vec<u8>]) {
     let mut store = STORE.lock().expect("one call at a time");

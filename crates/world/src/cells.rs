@@ -37,12 +37,11 @@ const HISTORY_BYTES: usize = 4 << 20;
 const LOOK_BYTES: usize = 4 << 20;
 /// The most bytes of chunks one message of a volume carries.
 const SEEN_BYTES: usize = 400_000;
-/// The most chunks one `lay` carries: each is read and kept within the call,
-/// and its volume with it.
-const LAID_CHUNKS: usize = 256;
 const CHUNK_CELLS: usize = (CHUNK * CHUNK * CHUNK) as usize;
 
 type Plot = (Seat, [i32; 2]);
+/// A volume opened for a build, by its plot, as it stood then.
+type Opened = ([i32; 2], Stood);
 
 /// A volume as the world keeps it: where it stands, and how many changes
 /// it has taken.
@@ -89,7 +88,7 @@ enum Kept {
         joins: bool,
         chunks: Vec<Laid>,
         /// The volumes opened for it, as they stood.
-        opened: Vec<([i32; 2], Stood)>,
+        opened: Vec<Opened>,
     },
 }
 
@@ -397,7 +396,7 @@ impl Cells {
         let Ok(lay) = wire::Lay::decode(payload) else {
             return room.refuse("message");
         };
-        if lay.chunks.len() > LAID_CHUNKS {
+        if lay.chunks.len() > seat::LAY_CHUNKS {
             return room.refuse("reach");
         }
         let brought: Option<BTreeMap<[i32; 3], Vec<Cell>>> = lay
@@ -481,7 +480,7 @@ impl Cells {
         room: &mut dyn Room,
         seat: Seat,
         chunks: impl Iterator<Item = &'a [i32; 3]>,
-    ) -> Result<Vec<([i32; 2], Stood)>, &'static str> {
+    ) -> Result<Vec<Opened>, &'static str> {
         let mut columns: BTreeMap<[i32; 2], BTreeSet<[i32; 2]>> = BTreeMap::new();
         for &[x, y, _] in chunks {
             let plot = [x >> PLOT_BITS, y >> PLOT_BITS];
@@ -519,7 +518,7 @@ impl Cells {
 
     /// Stands volumes with nothing in them where none stands, and tells
     /// whoever is near.
-    fn stand_all(&mut self, room: &mut dyn Room, seat: Seat, opened: &[([i32; 2], Stood)]) {
+    fn stand_all(&mut self, room: &mut dyn Room, seat: Seat, opened: &[Opened]) {
         for &(plot, stood) in opened {
             room.keep(&volume_key(seat, plot), stood.wire(plot).encode_to_vec());
             self.index(room).insert((seat, plot), stood);
@@ -601,12 +600,12 @@ impl Cells {
         back: bool,
         who: &Who,
         room: &mut dyn Room,
-        (seat, chunks, opened): (Seat, &[Laid], &[([i32; 2], Stood)]),
+        (seat, chunks, opened): (Seat, &[Laid], &[Opened]),
     ) {
         if !back {
             let index = self.index(room);
             let gone = |plot: &[i32; 2]| !index.contains_key(&(seat, *plot));
-            let again: Vec<([i32; 2], Stood)> = opened
+            let again: Vec<Opened> = opened
                 .iter()
                 .filter(|(plot, _)| gone(plot))
                 .copied()

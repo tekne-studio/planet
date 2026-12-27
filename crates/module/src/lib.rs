@@ -46,6 +46,14 @@ pub fn serve(call: &[u8]) -> Vec<Vec<u8>> {
     said
 }
 
+/// Starts the module over, as a new process would, with nothing kept: the
+/// next world is another one.
+#[cfg(not(target_family = "wasm"))]
+pub fn forget() {
+    *HOST.lock().unwrap_or_else(|held| held.into_inner()) = None;
+    alone::forget();
+}
+
 /// How a recipe says the size of its bodies. The wire's recipe carries no
 /// size of its own (OPEN), so every world a server hosts is measured at the
 /// generator's default, whatever else its recipe says.

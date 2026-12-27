@@ -148,6 +148,9 @@ pub enum PartRefusal {
     Pose,
     /// No part of that name stands.
     Gone,
+    /// A build is being stood by this hand: nothing else changes until it
+    /// has.
+    Busy,
 }
 
 /// The models of the core's own shapes have ids under this; a model of a
@@ -232,6 +235,17 @@ enum Change {
     Set(PartId, Seat, Part),
     /// A part removed: as it was.
     Removed(PartId, Seat, Part),
+    /// Parts of a build placed together, in order. `joins`: with those of
+    /// the change before it, which is another.
+    PlacedAll {
+        joins: bool,
+        ids: Vec<PartId>,
+    },
+    /// Parts of a build taken back together, as they were.
+    RemovedAll {
+        joins: bool,
+        parts: Vec<(PartId, Option<(Seat, Part)>)>,
+    },
 }
 
 /// The parts as a world keeps them, from where this client stands.
@@ -634,6 +648,20 @@ impl Parts {
                 self.mesh(&part);
                 before.map(|(seat, part)| Change::Set(id, seat, part))
             }
+            Change::PlacedAll { joins, ids } => {
+                let parts = ids.into_iter().map(|id| (id, self.let_go(id))).collect();
+                Some(Change::RemovedAll { joins, parts })
+            }
+            Change::RemovedAll { joins, parts } => {
+                let ids = parts.iter().map(|(id, _)| *id).collect();
+                for (id, was) in parts {
+                    if let Some((seat, part)) = was {
+                        self.hold(generator, id, seat, part);
+                        self.mesh(&part);
+                    }
+                }
+                Some(Change::PlacedAll { joins, ids })
+            }
         };
         if let Some(inverse) = inverse {
             match back {
@@ -950,10 +978,7 @@ impl Parts {
         };
         link.since_set_s += dt;
         if link.since_set_s >= SET_S {
-            link.since_set_s = 0.0;
-            for (local, (seat, part)) in core::mem::take(&mut link.dirty) {
-                self.send(local, Deferred::Set(Box::new((seat, part))));
-            }
+            self.send_sets();
         }
         let Some(link) = &mut self.link else {
             return;
@@ -983,6 +1008,17 @@ impl Parts {
             .map(|(&id, &version)| wire::Held { id, version })
             .collect();
         link.ask(wire::LOOK, &wire::Look { held });
+    }
+
+    /// Sends the world the sets that waited for the cadence.
+    pub(crate) fn send_sets(&mut self) {
+        let Some(link) = &mut self.link else {
+            return;
+        };
+        link.since_set_s = 0.0;
+        for (local, (seat, part)) in core::mem::take(&mut link.dirty) {
+            self.send(local, Deferred::Set(Box::new((seat, part))));
+        }
     }
 
     /// An event of the world's parts.
@@ -1352,6 +1388,58 @@ impl Parts {
             }
         }
         id
+    }
+
+    /// Places the parts of a build on a seat as one change, `joins` with the
+    /// one before: a portal leads to the place of its landmark among them
+    /// all, counted from 1. In a world the world places and names them, and
+    /// says so: the number it was asked under. Alone, they stand at once.
+    pub(crate) fn place_all(
+        &mut self,
+        generator: &Generator,
+        seat: Seat,
+        parts: &[Part],
+        joins: bool,
+    ) -> Option<u32> {
+        if let Some(link) = &mut self.link {
+            let place = wire::PlaceAll {
+                parts: parts
+                    .iter()
+                    .map(|part| seat::part_wire(seat, part))
+                    .collect(),
+                joins,
+            };
+            let asked = link.ask(wire::PLACE_ALL, &place);
+            // It is of no part held: refused, there is nothing to ask again.
+            link.waiting.insert(asked, 0);
+            return Some(asked);
+        }
+        let mut before = Vec::new();
+        for change in self.done.iter().rev().take_while(|_| joins) {
+            let Change::PlacedAll { joins, ids } = change else {
+                break;
+            };
+            before.splice(0..0, ids.iter().copied());
+            if !joins {
+                break;
+            }
+        }
+        let first = self.next + 1;
+        self.next += parts.len() as u64;
+        let ids: Vec<PartId> = (first..=self.next).map(PartId).collect();
+        let names: Vec<PartId> = before.into_iter().chain(ids.iter().copied()).collect();
+        for (&id, part) in ids.iter().zip(parts) {
+            let mut part = *part;
+            if let Shape::Portal(portal) = &mut part.shape {
+                let place = portal.to.and_then(|PartId(place)| place.checked_sub(1));
+                portal.to = place.and_then(|at| names.get(at as usize)).copied();
+            }
+            self.hold(generator, id, seat, part);
+            self.mesh(&part);
+        }
+        self.undone.clear();
+        self.done.push(Change::PlacedAll { joins, ids });
+        None
     }
 
     /// Replaces a part, kept by its name: moved, turned, stretched,

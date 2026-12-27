@@ -49,7 +49,7 @@ use seat::{DROP_M, PLOT_BITS, Stand, Unseated, plot_of};
 use topology::{BLOCK_M, QuadSphere, Sector, SurfacePoint};
 use voxel::{
     AFAR, CHUNK, Cell, Columns, Edge, Face, Finish, Gesture, Hit, Paint, Quad, Span, Volumes,
-    crossing, unpack,
+    crossing, pack, unpack,
 };
 use worldgen::Generator;
 
@@ -57,7 +57,9 @@ pub use seat::Seat;
 pub(crate) use seat::ground;
 
 use crate::asks::Asker;
+use crate::bring::Brought;
 use crate::collision::{self, Footing, STEP_M};
+use crate::showing::Showing;
 use crate::terrain::Touched;
 
 /// Metres between the points of a line of sight where the ground is asked
@@ -79,6 +81,9 @@ const GHOST_LIFT_M: f32 = 0.012;
 const GHOST: VolumeMeshId = VolumeMeshId(u64::MAX);
 /// The first guide's id: the next ones count down from it.
 const GUIDES: u64 = u64::MAX - 1;
+/// The first id of the meshes of a build shown where it would stand, under
+/// those of the guides: the next ones count down from it.
+const SHOWN: u64 = GUIDES - (1 << 16);
 /// What marks the mesh of a chunk's glass, beside the mesh of its cubes.
 const GLASS: u64 = 1 << 62;
 /// Cells along a side of the quads a guide is made of, at most: few enough
@@ -161,6 +166,9 @@ pub enum Refusal {
     Sea,
     /// The plot is on the edge of a sector: a volume stays inside one.
     Seam,
+    /// A build is being stood by this hand: nothing else changes until it
+    /// has.
+    Busy,
 }
 
 /// Where a volume over the plot a column of a seat is on starts and ends,
@@ -406,6 +414,20 @@ enum Change {
         span: Span,
         chunks: Vec<([i32; 3], Vec<Cell>)>,
     },
+    /// Chunks of a build were laid: the cells of each before and after, and
+    /// the volumes opened for them.
+    Laid {
+        seat: Seat,
+        chunks: Vec<LaidChunk>,
+        opened: Vec<([i32; 2], Stand)>,
+    },
+}
+
+/// A chunk a build was laid in, by its lowest corner.
+struct LaidChunk {
+    at: [i32; 3],
+    before: Vec<Cell>,
+    after: Vec<Cell>,
 }
 
 /// A change made here and asked of the world, which has not answered: its
@@ -421,6 +443,7 @@ struct Pending {
 /// What else was asked of the world and waits for its answer.
 enum Waiting {
     Open(Seat, [i32; 2]),
+    Lay,
     Close,
     TakeBack,
     PutBack,
@@ -491,6 +514,8 @@ pub struct Cells {
     ghost: Option<(Seat, Gesture)>,
     /// The guides shown now, each under the id its place in the list gives.
     guides: Vec<Guide>,
+    /// The build shown where it would stand, while one is.
+    showing: Option<Showing>,
     /// One more for every change to what the cells hold.
     revision: u64,
     /// The meshes of cubes drawn, each with the seat it is of.
@@ -820,6 +845,68 @@ impl Cells {
         true
     }
 
+    /// Lays whole chunks of a build, each by its lowest corner: what is
+    /// solid in them over what stands, in the volumes of their plots, opened
+    /// where none stands. In a world the world lays them, and says what the
+    /// cells are then: the number it was asked under. Alone, they are laid
+    /// at once, as one change.
+    pub(crate) fn lay(
+        &mut self,
+        generator: &Generator,
+        seat: Seat,
+        chunks: Vec<([i32; 3], Vec<Cell>)>,
+        joins: bool,
+    ) -> Option<u32> {
+        if let Some(link) = &mut self.link {
+            let chunks = chunks.iter().map(|&([x, y, z], ref cells)| wire::Chunk {
+                x,
+                y,
+                z,
+                cells: pack(cells),
+            });
+            let lay = wire::Lay {
+                seat: Some(seat.wire()),
+                chunks: chunks.collect(),
+                joins,
+            };
+            return Some(link.ask(wire::LAY, &lay, Some(Waiting::Lay)));
+        }
+        let mut opened = Vec::new();
+        for &([x, y, _], _) in &chunks {
+            let middle = |n: i32| f64::from(n) + f64::from(CHUNK) / 2.0;
+            let point = SurfacePoint::new(seat.sector(), middle(x), middle(y));
+            if !self.covers(seat, point)
+                && let Ok(stand) = survey(generator, seat, point)
+            {
+                self.stand(generator, seat, plot_of(point), stand);
+                opened.push((plot_of(point), stand));
+            }
+        }
+        let site = self.site(seat)?;
+        let mut laid = Vec::with_capacity(chunks.len());
+        for (at, cells) in chunks {
+            let span = Volumes::chunk_span(at);
+            let before = self.sites[site].volumes.cells(span);
+            let over = before.iter().zip(&cells);
+            let after: Vec<Cell> = over
+                .map(|(&stood, &cell)| if cell.is_air() { stood } else { cell })
+                .collect();
+            self.put(site, span, &after);
+            laid.push(LaidChunk { at, before, after });
+        }
+        self.landed = true;
+        self.done.push(Change::Laid {
+            seat,
+            chunks: laid,
+            opened,
+        });
+        if self.done.len() > HISTORY {
+            self.done.remove(0);
+        }
+        self.undone.clear();
+        None
+    }
+
     /// Takes away the volume over a plot, cells, picture and all.
     fn remove(&mut self, seat: Seat, plot: [i32; 2]) {
         self.leaving.remove(&(seat, plot, 1));
@@ -932,6 +1019,9 @@ impl Cells {
         for slot in 0..core::mem::take(&mut self.guides).len() {
             self.changes.push(VolumeChange::Remove(guide_id(slot)));
         }
+        if let Some(shown) = self.showing.take() {
+            shown.clear(&mut self.changes);
+        }
         self.revision += 1;
         self.sites.clear();
         self.stale.clear();
@@ -997,6 +1087,16 @@ impl Cells {
                         self.put(site, Volumes::chunk_span(*chunk), cells);
                     }
                 }
+                Change::Laid {
+                    seat,
+                    chunks,
+                    opened,
+                } => {
+                    self.put_laid(*seat, chunks, |laid| &laid.before);
+                    for (plot, _) in opened {
+                        self.remove(*seat, *plot);
+                    }
+                }
             }
             self.undone.push(change);
         }
@@ -1010,8 +1110,17 @@ impl Cells {
         }
     }
 
+    /// Makes chunks of a build laid what they were at another time.
+    fn put_laid(&mut self, seat: Seat, chunks: &[LaidChunk], at: impl Fn(&LaidChunk) -> &[Cell]) {
+        if let Some(site) = self.site(seat) {
+            for laid in chunks {
+                self.put(site, Volumes::chunk_span(laid.at), at(laid));
+            }
+        }
+    }
+
     /// Puts back the last change taken back.
-    pub(crate) fn put_back(&mut self) {
+    pub(crate) fn put_back(&mut self, generator: &Generator) {
         if let Some(link) = &mut self.link {
             if link.history.1 > 0 {
                 link.ask(wire::PUT_BACK, &wire::PutBack {}, Some(Waiting::PutBack));
@@ -1024,6 +1133,16 @@ impl Cells {
                     site, span, after, ..
                 } => self.put(*site, *span, after),
                 Change::Closed { seat, plot, .. } => self.remove(*seat, *plot),
+                Change::Laid {
+                    seat,
+                    chunks,
+                    opened,
+                } => {
+                    for &(plot, stand) in opened {
+                        self.stand(generator, *seat, plot, stand);
+                    }
+                    self.put_laid(*seat, chunks, |laid| &laid.after);
+                }
             }
             self.done.push(change);
         }
@@ -1060,7 +1179,7 @@ impl Cells {
 
     /// Whether every chunk that changed is drawn as it is now.
     pub fn settled(&self) -> bool {
-        self.stale.is_empty()
+        self.stale.is_empty() && self.showing.as_ref().is_none_or(Showing::whole)
     }
 
     /// Meshes every chunk owed one: for a picture that must show all of it.
@@ -1401,37 +1520,12 @@ impl Cells {
             return;
         };
         let seated = &self.sites[site];
-        let rgb = match gesture {
+        let rgb = |_| match gesture {
             Gesture::Create { paint, .. } | Gesture::Paint { paint, .. } => paint_rgb(paint),
             Gesture::Delete { .. } => DELETE_COLOR,
         };
-        let (color, ink) = ghost_look(rgb);
-        let rim = [0; 4];
         let quads = seated.volumes.ghost(gesture);
-        let sector = seated.seat.sector();
-        let sides = mesh(sector, seated.sphere, 1, &quads, paint_look, GHOST_LIFT_M);
-        // Each corner says where it is on its side, counted from a corner of
-        // the frame every plot has, as the lines of a guide are.
-        let plot = (1 << PLOT_BITS) - 1;
-        let lattice = quads.iter().flat_map(|quad| {
-            let (b, c) = ((quad.face.axis + 1) % 3, (quad.face.axis + 2) % 3);
-            let from = [quad.cell[b] & !plot, quad.cell[c] & !plot];
-            quad.corners()
-                .map(|p| [(p[b] - from[0]) as f32, (p[c] - from[1]) as f32])
-        });
-        let corners = lattice.zip(&sides.vertices);
-        let vertices = corners.map(|(lattice, corner)| GuideVertex {
-            position: corner.position,
-            lattice,
-            color,
-            ink,
-            rim,
-        });
-        let mesh = GuideMesh {
-            origin: sides.origin,
-            vertices: vertices.collect(),
-            indices: sides.indices,
-        };
+        let mesh = ghost_mesh(seated.seat.sector(), seated.sphere, &quads, rgb);
         self.changes.push(VolumeChange::Guide(GHOST, mesh));
     }
 
@@ -1576,6 +1670,25 @@ impl Cells {
         self.ghost.map(|(seat, _)| self.draw(GHOST, seat))
     }
 
+    /// Shows a build where it would stand, in place of the one shown before,
+    /// and none with none to show.
+    pub(crate) fn show_build(&mut self, build: Option<(Seat, &Brought)>) {
+        if let Some(shown) = self.showing.take() {
+            shown.clear(&mut self.changes);
+        }
+        self.showing = build.map(|(seat, build)| Showing::of(seat, build, SHOWN));
+    }
+
+    /// Meshes some more of the build shown, or with `whole` all of it.
+    pub(crate) fn update_shown(&mut self, generator: &Generator, whole: bool) {
+        while let Some(showing) = self.showing.as_mut().filter(|showing| !showing.whole()) {
+            showing.update(generator, &mut self.changes);
+            if !whole {
+                break;
+            }
+        }
+    }
+
     /// The guides shown now.
     pub fn guides(&self) -> &[Guide] {
         &self.guides
@@ -1584,8 +1697,13 @@ impl Cells {
     /// The mesh of every guide to draw.
     pub fn guides_drawn(&self) -> Vec<VolumeDraw> {
         let guides = self.guides.iter().enumerate();
+        let shown = self.showing.iter().flat_map(|build| {
+            let draws = build.drawn().iter();
+            draws.map(|&id| self.draw(id, build.seat()))
+        });
         guides
             .map(|(slot, guide)| self.draw(guide_id(slot), guide.seat))
+            .chain(shown)
             .collect()
     }
 }
@@ -1718,6 +1836,11 @@ impl Cells {
                     self.changed(&changed, me);
                 }
             }
+            wire::LAID => {
+                if let Ok(laid) = wire::Laid::decode(payload) {
+                    self.laid(&laid);
+                }
+            }
             wire::RESTORED => {
                 if let Ok(restored) = wire::Restored::decode(payload) {
                     self.restored(&restored);
@@ -1772,6 +1895,20 @@ impl Cells {
             });
         }
         self.counted(seat, &changed.stood);
+    }
+
+    /// Chunks of a build landed, or were taken back or put back: they are as
+    /// the world says, under what this client made and the world has not
+    /// answered.
+    fn laid(&mut self, laid: &wire::Laid) {
+        let Some(seat) = Seat::from_wire(laid.seat.as_ref()) else {
+            return;
+        };
+        if let Some(site) = self.site(seat) {
+            self.rebase(site, None, |volumes| restore_chunks(volumes, &laid.chunks));
+            self.landed = true;
+        }
+        self.counted(seat, &laid.stood);
     }
 
     /// A change was taken back or put back: the cells of its box are as the
@@ -1859,17 +1996,7 @@ impl Cells {
             // What is drawn again is what the chunks shown changed: a volume
             // is mostly air, and air owes no mesh.
             self.rebase(site, Some(bounds), |volumes| {
-                let mut changed: Option<Span> = None;
-                for chunk in &volume.chunks {
-                    if let Some(cells) = unpack(&chunk.cells, CHUNK_CELLS) {
-                        let span = Volumes::chunk_span([chunk.x, chunk.y, chunk.z]);
-                        if let Some(made) = volumes.restore(span, &cells) {
-                            let so_far = changed.unwrap_or(made);
-                            changed = Some(so_far.with(made.min).with(made.max));
-                        }
-                    }
-                }
-                changed
+                restore_chunks(volumes, &volume.chunks)
             });
         }
         for gone in seen.gone {
@@ -2148,6 +2275,11 @@ impl Cells {
                     self.remove(seat, plot);
                 }
             }
+            Some(Waiting::Lay) => {
+                if landed {
+                    link.history = (link.history.0 + 1, 0);
+                }
+            }
             // A volume the world kept is asked for again at once.
             Some(Waiting::Close) => match landed {
                 true => link.history = (link.history.0 + 1, 0),
@@ -2169,6 +2301,16 @@ impl Cells {
         }
         true
     }
+}
+
+/// Makes chunks what the world says they are. The box around every cell that
+/// changed.
+fn restore_chunks(volumes: &mut Volumes, chunks: &[wire::Chunk]) -> Option<Span> {
+    let made = chunks.iter().filter_map(|chunk| {
+        let cells = unpack(&chunk.cells, CHUNK_CELLS)?;
+        volumes.restore(Volumes::chunk_span([chunk.x, chunk.y, chunk.z]), &cells)
+    });
+    made.reduce(|a, b| a.with(b.min).with(b.max))
 }
 
 /// A colour of the palette for each a paint can be.
@@ -2231,6 +2373,83 @@ fn lamp(sector: Sector, sphere: QuadSphere, quads: &[Quad]) -> Option<Lamp> {
         size_m: LAMP_SIZE_M,
         beam: None,
     })
+}
+
+/// Sides of cells as what a hand would make is drawn, each in the colour of
+/// its paint, a line between each cell and the next.
+pub(crate) fn ghost_mesh(
+    sector: Sector,
+    sphere: QuadSphere,
+    quads: &[Quad],
+    rgb: impl Fn(u8) -> [u8; 3],
+) -> GuideMesh {
+    let rim = [0; 4];
+    let sides = mesh(sector, sphere, 1, quads, paint_look, GHOST_LIFT_M);
+    // Each corner says where it is on its side, counted from a corner of
+    // the frame every plot has, as the lines of a guide are.
+    let plot = (1 << PLOT_BITS) - 1;
+    let lattice = quads.iter().flat_map(|quad| {
+        let (color, ink) = ghost_look(rgb(quad.paint));
+        let (b, c) = ((quad.face.axis + 1) % 3, (quad.face.axis + 2) % 3);
+        let from = [quad.cell[b] & !plot, quad.cell[c] & !plot];
+        quad.corners().map(|p| {
+            let lattice = [(p[b] - from[0]) as f32, (p[c] - from[1]) as f32];
+            (lattice, color, ink)
+        })
+    });
+    let corners = lattice.zip(&sides.vertices);
+    let vertices = corners.map(|((lattice, color, ink), corner)| GuideVertex {
+        position: corner.position,
+        lattice,
+        color,
+        ink,
+        rim,
+    });
+    GuideMesh {
+        origin: sides.origin,
+        vertices: vertices.collect(),
+        indices: sides.indices,
+    }
+}
+
+/// Boxes of the world, each by its eight corners, `x` first, then `y`, then
+/// `z`: see-through and pale, a line along each edge.
+pub(crate) fn boxes_mesh(boxes: &[[DVec3; 8]]) -> GuideMesh {
+    // The corners of each side, counter clockwise from out of the box.
+    const SIDES: [[usize; 4]; 6] = [
+        [0, 2, 3, 1],
+        [4, 5, 7, 6],
+        [0, 1, 5, 4],
+        [2, 6, 7, 3],
+        [0, 4, 6, 2],
+        [1, 3, 7, 5],
+    ];
+    let mut mesh = GuideMesh {
+        origin: boxes.first().map_or(DVec3::ZERO, |corners| corners[0]),
+        vertices: Vec::with_capacity(boxes.len() * 24),
+        indices: Vec::with_capacity(boxes.len() * 36),
+    };
+    let (color, ink) = ghost_look(ROOM_COLOR);
+    for corners in boxes {
+        for side in SIDES {
+            let base = mesh.vertices.len() as u32;
+            let round = [[0.0, 0.0], [1.0, 0.0], [1.0, 1.0], [0.0, 1.0]];
+            let vertices = side
+                .into_iter()
+                .zip(round)
+                .map(|(corner, lattice)| GuideVertex {
+                    position: (corners[corner] - mesh.origin).as_vec3().to_array(),
+                    lattice,
+                    color,
+                    ink,
+                    rim: [0; 4],
+                });
+            let vertices: Vec<GuideVertex> = vertices.collect();
+            mesh.vertices.extend(vertices);
+            mesh.indices.extend([0, 1, 2, 0, 2, 3].map(|n| base + n));
+        }
+    }
+    mesh
 }
 
 fn guide_id(slot: usize) -> VolumeMeshId {
@@ -3148,7 +3367,7 @@ mod tests {
         cells.take_back(&generator);
         assert!(cells.cell(sector, middle).is_air());
         assert_eq!(cells.history(), (false, true));
-        cells.put_back();
+        cells.put_back(&generator);
         assert!(!cells.cell(sector, middle).is_air());
         // A new change forgets what was taken back.
         cells.take_back(&generator);

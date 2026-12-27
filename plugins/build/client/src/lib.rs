@@ -24,6 +24,14 @@
 //! {"type":"build.reach","reach":128}
 //! {"type":"build.copy"}
 //! {"type":"build.write","lengths":[10240]}
+//! {"type":"build.read","head":"iUJMRA0K...","length":48211}
+//! {"type":"build.bring"}
+//! {"type":"build.turn","quarters":1}
+//! {"type":"build.shift","by":[4,0,0]}
+//! {"type":"build.meet","footing":"floating"}
+//! {"type":"build.hold","on":true}
+//! {"type":"build.stand"}
+//! {"type":"build.drop"}
 //! {"type":"build.state"}
 //! ```
 //!
@@ -37,9 +45,13 @@
 //! {"type":"build.history","undo":true,"redo":false}
 //! {"type":"build.copied","cells":9120,"parts":3,"astray":0,"cut":false,"files":["<sha256>.webp"]}
 //! {"type":"build.written","head":"iUJMRA0K..."}
+//! {"type":"build.needs","bytes":9120}
+//! {"type":"build.brought","now":{"quarters":0,"by":[0,0,0],"footing":"ground","held":false,"ready":true,"refusal":null}}
+//! {"type":"build.stood"}
 //! ```
 
 mod copy;
+mod stand;
 mod stroke;
 
 use build_world::Platform;
@@ -53,6 +65,9 @@ use voxel::Span;
 pub use voxel::{Edge, Finish};
 
 use copy::{Copied, Copying, REACHES};
+pub use copy::{base64, from_base64};
+pub use stand::Footing;
+use stand::{Standing, Stands};
 use stroke::Stroke;
 
 /// The plugin's name, its version and the sides a platform can have are said
@@ -119,6 +134,42 @@ pub enum Refusal {
     Far,
     /// More stands within reach than a file holds.
     Size,
+    /// A build is being stood: nothing else changes until it has.
+    Busy,
+    /// Part of a build would stand under what a volume holds, deep in the
+    /// ground.
+    Low,
+    /// A file is no build.
+    Format,
+    /// A file was made by a later engine, and holds what this one does not
+    /// know.
+    Newer,
+    /// A file is cut short, or changed since it was made.
+    Damaged,
+    /// The world did not take a build, and nothing of it stands.
+    World,
+}
+
+impl From<buildfile::Refusal> for Refusal {
+    fn from(refusal: buildfile::Refusal) -> Refusal {
+        match refusal {
+            buildfile::Refusal::Format => Refusal::Format,
+            buildfile::Refusal::Newer => Refusal::Newer,
+            buildfile::Refusal::Damaged => Refusal::Damaged,
+            buildfile::Refusal::Size => Refusal::Size,
+        }
+    }
+}
+
+/// Why the world refused a build, by the code it said.
+fn refused_by(code: &str) -> Refusal {
+    match code {
+        "sea" => Refusal::Sea,
+        "seam" => Refusal::Seam,
+        "level" => Refusal::Level,
+        "size" => Refusal::Size,
+        _ => Refusal::World,
+    }
 }
 
 impl From<client::Refusal> for Refusal {
@@ -127,6 +178,7 @@ impl From<client::Refusal> for Refusal {
             client::Refusal::Level => Refusal::Level,
             client::Refusal::Sea => Refusal::Sea,
             client::Refusal::Seam => Refusal::Seam,
+            client::Refusal::Busy => Refusal::Busy,
         }
     }
 }
@@ -172,6 +224,30 @@ pub const COPY: &str = "copy";
 /// file it shows is, in the order [`COPIED`] named them. Answered with
 /// [`WRITTEN`].
 pub const WRITE: &str = "write";
+/// `build.read`: reads a build from a file as what was copied, given its
+/// first bytes in base64 and how long the whole of it is. Answered with
+/// [`COPIED`], with [`NEEDS`] when it takes more of its first bytes, or
+/// refused, and then what was copied before stays.
+pub const READ: &str = "read";
+/// `build.bring`: takes what was copied in hand, to stand it: it is shown
+/// see-through around the body, and goes where the body does.
+pub const BRING: &str = "bring";
+/// `build.turn`: turns the build in hand so many quarters.
+pub const TURN: &str = "turn";
+/// `build.shift`: moves the build in hand, in blocks along each way of the
+/// seat.
+pub const SHIFT: &str = "shift";
+/// `build.meet`: how the build in hand meets the ground: on it, or
+/// `floating` at the height of the feet.
+pub const MEET: &str = "meet";
+/// `build.hold`: holds the build in hand around where the body is now, or
+/// lets it follow the body again.
+pub const HOLD: &str = "hold";
+/// `build.stand`: stands the build in hand where it is shown, as one change.
+/// Answered with [`STOOD`], or refused, and then nothing of it stands.
+pub const STAND: &str = "stand";
+/// `build.drop`: puts the build in hand down. What was copied stays.
+pub const DROP: &str = "drop";
 /// `build.state`: asks what is in hand, what the body is over and what there
 /// is to take back. It changes nothing, and is answered with [`HAND`],
 /// [`OVER`] and [`HISTORY`].
@@ -197,11 +273,20 @@ pub const HISTORY: &str = "history";
 /// `build.copied`: what was copied: how many cells and parts, how many
 /// portals lead to a landmark that is not among them, whether something
 /// built goes on past the reach and is cut there, and the files the parts
-/// show, by name.
+/// show, by name; with, for a build read from a file, the first byte and
+/// how many of each in it.
 pub const COPIED: &str = "copied";
 /// `build.written`: the first bytes of the file of what was copied, in
 /// base64: the bytes of each file it shows follow them, in order.
 pub const WRITTEN: &str = "written";
+/// `build.needs`: how many of the first bytes of a file it takes to read it.
+pub const NEEDS: &str = "needs";
+/// `build.brought`: the build in hand: how it is turned, moved and meets the
+/// ground, whether it is held still, whether it would land where it is
+/// shown, and why not. Whenever that changes, and `null` once it is down.
+pub const BROUGHT: &str = "brought";
+/// `build.stood`: the build in hand stands, and is in hand no more.
+pub const STOOD: &str = "stood";
 
 #[derive(Deserialize)]
 struct Take {
@@ -244,6 +329,45 @@ struct Write {
     lengths: Vec<u64>,
 }
 
+#[derive(Deserialize)]
+struct Read {
+    head: String,
+    length: u64,
+}
+
+#[derive(Deserialize)]
+struct Quarters {
+    quarters: i32,
+}
+
+#[derive(Deserialize)]
+struct Shift {
+    by: [i32; 3],
+}
+
+#[derive(Deserialize)]
+struct Meet {
+    footing: Footing,
+}
+
+#[derive(Deserialize)]
+struct Hold {
+    on: bool,
+}
+
+#[derive(Serialize)]
+struct Needs {
+    bytes: usize,
+}
+
+#[derive(Serialize)]
+struct InHand {
+    now: Option<Stands>,
+}
+
+#[derive(Serialize)]
+struct Empty {}
+
 #[derive(Serialize)]
 struct Taken {
     cells: usize,
@@ -251,6 +375,10 @@ struct Taken {
     astray: usize,
     cut: bool,
     files: Vec<String>,
+    /// Where each is in the file it was read from: its first byte, and how
+    /// many.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    inside: Vec<[u64; 2]>,
 }
 
 #[derive(Serialize)]
@@ -456,6 +584,13 @@ pub struct Build {
     copying: Option<Copying>,
     /// What was copied last.
     copied: Option<Copied>,
+    /// The build in hand to be stood, and what was last said of it.
+    standing: Option<Standing>,
+    stands: Option<Stands>,
+    /// Whether the world is standing it.
+    landing: bool,
+    /// The clock at the last turn, seconds.
+    now_s: f64,
     /// Whether a volume stood under the body, as last said.
     over: bool,
     /// How many cells the stroke being drawn covered each way, as last said.
@@ -486,6 +621,10 @@ impl Default for Build {
             reaching: false,
             copying: None,
             copied: None,
+            standing: None,
+            stands: None,
+            landing: false,
+            now_s: 0.0,
             over: false,
             drawn: None,
             history: (false, false),
@@ -639,7 +778,7 @@ impl Build {
     /// laying it would make a cell. The ground under the slab is read `rows`
     /// rows a turn, and the slab shows once all of it is.
     fn guide(&mut self, host: &mut Host<'_>, rows: usize) {
-        if self.tool.is_none() {
+        if self.tool.is_none() || self.standing.is_some() {
             return;
         }
         let feet = host.feet();
@@ -731,6 +870,11 @@ impl Build {
             return;
         };
         self.copying = None;
+        self.take_copied(copied, Vec::new(), host);
+    }
+
+    /// Keeps what was copied, and says what it is.
+    fn take_copied(&mut self, copied: Copied, inside: Vec<[u64; 2]>, host: &mut Host<'_>) {
         let build = &copied.build;
         let taken = Taken {
             cells: build.solid(),
@@ -738,9 +882,122 @@ impl Build {
             astray: copied.astray,
             cut: copied.cut,
             files: build.files(),
+            inside,
         };
         host.emit(COPIED, &taken);
         self.copied = Some(copied);
+    }
+
+    /// Reads a build from the first bytes of a file, as what was copied.
+    fn read(&mut self, head: &[u8], length: u64, host: &mut Host<'_>) -> Result<(), Refusal> {
+        let bytes = buildfile::needs(head)?;
+        if head.len() < bytes && (head.len() as u64) < length {
+            host.emit(NEEDS, &Needs { bytes });
+            return Ok(());
+        }
+        let opened = buildfile::open(head, length)?;
+        if opened.build.is_empty() {
+            return Err(Refusal::Nothing);
+        }
+        let inside = |name: &String| {
+            let held = opened.files.iter().find(|held| held.name == *name);
+            held.map(|held| [held.bytes.start, held.bytes.end - held.bytes.start])
+        };
+        let files = opened.build.files();
+        let inside: Option<Vec<[u64; 2]>> = files.iter().map(inside).collect();
+        let inside = inside.ok_or(Refusal::Damaged)?;
+        let copied = Copied {
+            build: opened.build,
+            astray: 0,
+            cut: false,
+        };
+        self.copying = None;
+        self.take_copied(copied, inside, host);
+        Ok(())
+    }
+
+    /// Takes what was copied in hand, to stand it.
+    fn bring(&mut self, host: &mut Host<'_>) -> Result<(), Refusal> {
+        if !host.may_change() {
+            return Err(Refusal::Level);
+        }
+        if self.landing {
+            return Err(Refusal::Busy);
+        }
+        let copied = self.copied.as_ref().ok_or(Refusal::Nothing)?;
+        self.standing = Some(Standing::of(copied.build.clone()));
+        self.cancel();
+        self.reaching = false;
+        host.preview(None);
+        host.point(false);
+        Ok(())
+    }
+
+    /// Does something to the build in hand, unless the world is standing it.
+    fn on_standing(&mut self, host: &mut Host<'_>, act: impl FnOnce(&mut Standing, &Host<'_>)) {
+        match &mut self.standing {
+            _ if self.landing => refuse(host, Refusal::Busy),
+            Some(standing) => act(standing, host),
+            None => refuse(host, Refusal::Nothing),
+        }
+    }
+
+    /// Puts the build in hand down.
+    fn put_down(&mut self, host: &mut Host<'_>) {
+        if self.standing.take().is_some() {
+            host.show_build(None);
+            host.guide(&[]);
+            host.point(self.tool.is_some());
+        }
+        self.say_standing(host);
+    }
+
+    /// Works out where the build in hand would stand, `columns` columns of
+    /// ground a turn, shows it there, and lands it once it is asked for.
+    fn stand(&mut self, host: &mut Host<'_>, dt_s: f64, columns: usize) {
+        let ended = self.landing.then(|| host.take_brought()).flatten();
+        if let Some(ended) = ended {
+            self.landing = false;
+            match ended {
+                Ok(()) => {
+                    self.put_down(host);
+                    host.emit(STOOD, &Empty {});
+                }
+                Err(code) => refuse(host, refused_by(&code)),
+            }
+        }
+        let Some(standing) = self.standing.as_mut().filter(|_| !self.landing) else {
+            return;
+        };
+        if standing.turn_over(host, dt_s, columns) {
+            host.show_build(standing.shown());
+        }
+        // Until it is shown whole, the box it stands in.
+        let boxed = standing.shown().is_none().then(|| standing.around(host));
+        let boxed = boxed.map(|(seat, span)| Guide {
+            seat,
+            span,
+            paint: None,
+        });
+        host.guide(boxed.as_slice());
+        match standing.take_wanted() {
+            Some(Ok((seat, build))) => match host.bring(seat, build) {
+                Ok(()) => self.landing = true,
+                Err(refusal) => refuse(host, refusal.into()),
+            },
+            Some(Err(refusal)) => refuse(host, refusal),
+            None => {}
+        }
+        self.say_standing(host);
+    }
+
+    /// Says how the build in hand is, when that changed.
+    fn say_standing(&mut self, host: &mut Host<'_>) {
+        let now = self.standing.as_ref().map(Standing::state);
+        if now != self.stands {
+            self.stands = now;
+            host.emit(BROUGHT, &InHand { now });
+        }
     }
 
     /// Writes what was copied to a file, all but the bytes of the files it
@@ -917,6 +1174,46 @@ impl Plugin for Build {
                     self.write(&lengths, host);
                 }
             }
+            READ => {
+                if let Some(Read { head, length }) = read(body, host) {
+                    let Some(head) = copy::from_base64(&head) else {
+                        return host.reject("the first bytes of a file in base64".to_owned());
+                    };
+                    if let Err(reason) = self.read(&head, length, host) {
+                        refuse(host, reason);
+                    }
+                }
+            }
+            BRING => {
+                if let Err(reason) = self.bring(host) {
+                    refuse(host, reason);
+                }
+            }
+            TURN => {
+                if let Some(Quarters { quarters }) = read(body, host) {
+                    self.on_standing(host, |standing, _| standing.turn(quarters));
+                }
+            }
+            SHIFT => {
+                if let Some(Shift { by }) = read(body, host) {
+                    self.on_standing(host, |standing, _| standing.shift(by));
+                }
+            }
+            MEET => {
+                if let Some(Meet { footing }) = read(body, host) {
+                    self.on_standing(host, |standing, _| standing.meet(footing));
+                }
+            }
+            HOLD => {
+                if let Some(Hold { on }) = read(body, host) {
+                    self.on_standing(host, |standing, host| standing.hold(on, host));
+                }
+            }
+            STAND => self.on_standing(host, |standing, host| standing.want(host)),
+            DROP => match self.landing {
+                true => refuse(host, Refusal::Busy),
+                false => self.put_down(host),
+            },
             UNDO => self.undo(host),
             REDO => self.redo(host),
             STATE => {
@@ -957,7 +1254,13 @@ impl Plugin for Build {
             key::DELETE => self.take(Some(Tool::Delete), host),
             key::PAINT => self.take(Some(Tool::Paint), host),
             key::VOLUME => self.take(Some(Tool::Volume), host),
-            // A stroke half drawn goes first, then the tool itself.
+            // A build in hand goes first, then a stroke half drawn, then the
+            // tool itself.
+            key::CANCEL if self.standing.is_some() => {
+                if !self.landing {
+                    self.put_down(host);
+                }
+            }
             key::CANCEL if !self.cancel() && self.tool.is_some() => self.take(None, host),
             _ => {}
         }
@@ -971,8 +1274,13 @@ impl Plugin for Build {
         if turn.interrupted {
             self.cancel();
         }
-        self.handle(turn, host);
+        let dt_s = (turn.now_s - self.now_s).clamp(0.0, 0.1);
+        self.now_s = turn.now_s;
+        if self.standing.is_none() {
+            self.handle(turn, host);
+        }
         self.say_stroke(host);
+        self.stand(host, dt_s, GROUND_COLUMNS_PER_TURN);
         self.read_ground(host, GROUND_ROWS_PER_TURN);
         self.read_copy(host, GROUND_COLUMNS_PER_TURN);
         self.guide(host, GROUND_ROWS_PER_TURN);
@@ -984,12 +1292,18 @@ impl Plugin for Build {
 
     fn busy(&self) -> bool {
         let reading = |survey: &Survey| survey.room.is_some() && !survey.read();
-        self.laying.is_some() || self.copying.is_some() || self.survey.as_ref().is_some_and(reading)
+        let placing = self.standing.as_ref().is_some_and(Standing::working);
+        placing
+            || self.landing
+            || self.laying.is_some()
+            || self.copying.is_some()
+            || self.survey.as_ref().is_some_and(reading)
     }
 
     fn settle(&mut self, host: &mut Host<'_>) {
         self.read_ground(host, usize::MAX);
         self.read_copy(host, usize::MAX);
+        self.stand(host, f64::INFINITY, usize::MAX);
         self.guide(host, usize::MAX);
         self.say_history(host);
     }
@@ -997,6 +1311,8 @@ impl Plugin for Build {
     fn rest(&mut self, host: &mut Host<'_>) {
         self.laying = None;
         self.copying = None;
+        self.landing = false;
+        self.put_down(host);
         self.using = false;
         self.over = false;
         if self.tool.is_some() {

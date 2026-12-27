@@ -25,6 +25,8 @@ struct Entry {
     /// one change, as the world counts them.
     set_of: Option<u64>,
     ask: Option<u32>,
+    /// It goes on with the entry before it: they are one change.
+    joins: bool,
 }
 
 /// What a hand may take back, the last change last, and put back.
@@ -45,7 +47,21 @@ impl History {
             owner,
             set_of: None,
             ask,
+            joins: false,
         });
+    }
+
+    /// A change that took several of the owners' landed, whose each was, in
+    /// order.
+    pub(crate) fn did_all(&mut self, owners: &[Owner]) {
+        for (at, &owner) in owners.iter().enumerate() {
+            self.record(Entry {
+                owner,
+                set_of: None,
+                ask: None,
+                joins: at > 0,
+            });
+        }
     }
 
     /// A part was set, by its name here: one change with the sets of the
@@ -61,14 +77,17 @@ impl History {
             owner: Owner::Parts,
             set_of: Some(part),
             ask,
+            joins: false,
         });
     }
 
     fn record(&mut self, entry: Entry) {
         self.undone.clear();
         self.done.push(entry);
-        if self.done.len() > HISTORY {
-            self.done.remove(0);
+        while self.done.len() > HISTORY {
+            let joined = self.done.iter().skip(1).take_while(|entry| entry.joins);
+            let oldest = 1 + joined.count();
+            self.done.drain(..oldest);
         }
     }
 
@@ -80,19 +99,30 @@ impl History {
     }
 
     /// Whose the last change to take back is, which moves to the ones to
-    /// put back. `None` with none.
-    pub(crate) fn take_back(&mut self) -> Option<Owner> {
-        let entry = self.done.pop()?;
-        self.undone.push(entry);
-        Some(entry.owner)
+    /// put back: each owner to ask, in order. Empty with none.
+    pub(crate) fn take_back(&mut self) -> Vec<Owner> {
+        let first = self.done.iter().rposition(|entry| !entry.joins);
+        let change = self.done.drain(first.unwrap_or(0)..).rev();
+        let from = self.undone.len();
+        self.undone.extend(change);
+        self.undone[from..]
+            .iter()
+            .map(|entry| entry.owner)
+            .collect()
     }
 
     /// Whose the last change to put back is, which moves to the ones to
     /// take back.
-    pub(crate) fn put_back(&mut self) -> Option<Owner> {
-        let entry = self.undone.pop()?;
-        self.done.push(entry);
-        Some(entry.owner)
+    pub(crate) fn put_back(&mut self) -> Vec<Owner> {
+        let from = self.done.len();
+        while let Some(entry) = self.undone.pop() {
+            self.done.push(entry);
+            // The next begins with an entry that joins none.
+            if self.undone.last().is_none_or(|next| !next.joins) {
+                break;
+            }
+        }
+        self.done[from..].iter().map(|entry| entry.owner).collect()
     }
 
     /// Whether there is a change to take back, and one to put back.
@@ -120,22 +150,44 @@ mod tests {
         history.set(7, None);
         history.set(9, None);
         assert_eq!(history.state(), (true, false));
-        assert_eq!(history.take_back(), Some(Owner::Parts));
+        assert_eq!(history.take_back(), [Owner::Parts]);
         assert_eq!(
             history.take_back(),
-            Some(Owner::Parts),
+            [Owner::Parts],
             "the two sets of 7 as one"
         );
-        assert_eq!(history.take_back(), Some(Owner::Parts));
-        assert_eq!(history.take_back(), Some(Owner::Cells));
-        assert_eq!(history.take_back(), None);
-        assert_eq!(history.put_back(), Some(Owner::Cells));
+        assert_eq!(history.take_back(), [Owner::Parts]);
+        assert_eq!(history.take_back(), [Owner::Cells]);
+        assert_eq!(history.take_back(), []);
+        assert_eq!(history.put_back(), [Owner::Cells]);
         assert_eq!(history.state(), (true, true));
         // A new change forgets what was to put back.
         history.did(Owner::Parts, Some(3));
         assert_eq!(history.state(), (true, false));
         // Refused, a change leaves the list.
         history.refused(3);
-        assert_eq!(history.take_back(), Some(Owner::Cells));
+        assert_eq!(history.take_back(), [Owner::Cells]);
+    }
+
+    #[test]
+    fn a_change_of_several_owners_goes_back_and_comes_again_whole() {
+        use Owner::{Cells, Parts};
+        let mut history = History::default();
+        history.did(Cells, None);
+        history.did_all(&[Cells, Cells, Parts]);
+        history.did(Parts, None);
+        assert_eq!(history.take_back(), [Parts]);
+        assert_eq!(history.take_back(), [Parts, Cells, Cells]);
+        assert_eq!(history.take_back(), [Cells]);
+        assert_eq!(history.state(), (false, true));
+        assert_eq!(history.put_back(), [Cells]);
+        assert_eq!(history.put_back(), [Cells, Cells, Parts]);
+        assert_eq!(history.put_back(), [Parts]);
+        assert_eq!(history.put_back(), []);
+        // The oldest is let go of whole.
+        for _ in 0..HISTORY - 1 {
+            history.did(Cells, None);
+        }
+        assert!(!history.done[0].joins);
     }
 }

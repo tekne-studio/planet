@@ -23,6 +23,7 @@ use worldgen::Generator;
 use crate::Passage;
 use crate::Trunks;
 use crate::animals::{self, Animals, Near};
+use crate::bring::{self, Bringing, Brought};
 use crate::carts::Carts;
 use crate::cells::{self, Cells, Guide, Refusal, Seat, Sight};
 use crate::collision;
@@ -329,6 +330,8 @@ pub(crate) struct Lent<'a> {
     /// draws no tree.
     pub trunks: &'a Trunks,
     pub history: &'a mut History,
+    /// The build being stood here, while one is.
+    pub bringing: &'a mut Bringing,
     pub controller: &'a mut Controller,
     pub level: Option<Level>,
     /// The plugin that has the pointer, while one does.
@@ -375,6 +378,34 @@ pub(crate) struct Lent<'a> {
 }
 
 impl<'a> Lent<'a> {
+    /// Takes back the last change a hand made here, whatever owner it was
+    /// of: the owner takes its own back, here or in the world. None goes
+    /// back while a build is being stood.
+    pub(crate) fn take_back(&mut self) {
+        if self.bringing.busy() {
+            return;
+        }
+        for owner in self.history.take_back() {
+            match owner {
+                Owner::Cells => self.cells.take_back(self.generator),
+                Owner::Parts => self.parts.restore(self.generator, true),
+            }
+        }
+    }
+
+    /// Puts back the last change taken back.
+    pub(crate) fn put_back(&mut self) {
+        if self.bringing.busy() {
+            return;
+        }
+        for owner in self.history.put_back() {
+            match owner {
+                Owner::Cells => self.cells.put_back(self.generator),
+                Owner::Parts => self.parts.restore(self.generator, false),
+            }
+        }
+    }
+
     fn again(&mut self) -> Lent<'_> {
         Lent {
             session: self.session,
@@ -384,6 +415,7 @@ impl<'a> Lent<'a> {
             parts: self.parts,
             trunks: self.trunks,
             history: self.history,
+            bringing: self.bringing,
             controller: self.controller,
             level: self.level,
             pointer: self.pointer,
@@ -1080,9 +1112,10 @@ impl Host<'_> {
     }
 
     fn permitted(&self) -> Result<(), Refusal> {
-        match self.may_change() {
-            true => Ok(()),
-            false => Err(Refusal::Level),
+        match (self.may_change(), self.lent.bringing.busy()) {
+            (true, false) => Ok(()),
+            (true, true) => Err(Refusal::Busy),
+            (false, _) => Err(Refusal::Level),
         }
     }
 
@@ -1117,6 +1150,40 @@ impl Host<'_> {
             self.did_cells();
         }
         Ok(closed)
+    }
+
+    /// Whether a part may stand on a seat as its pose says.
+    pub fn fits(&self, seat: Seat, part: &Part) -> bool {
+        self.sound(seat, part).is_ok()
+    }
+
+    /// Shows a build where it would stand on a seat, see-through, in place of
+    /// the one shown before, and none with none to show. It is where it
+    /// says, whatever stands there, and changes nothing.
+    pub fn show_build(&mut self, build: Option<(Seat, &Brought)>) {
+        self.lent.cells.show_build(build);
+    }
+
+    /// Stands a build on a seat: its cells, in the volumes of their plots,
+    /// opened where none stands, and its parts. It is one change, taken back
+    /// as one, and in a world it takes a while: nothing else is changed by
+    /// this hand until [`Host::take_brought`] says how it ended.
+    pub fn bring(&mut self, seat: Seat, build: Brought) -> Result<(), Refusal> {
+        self.permitted()?;
+        let on = bring::Ground {
+            generator: self.lent.generator,
+            cells: self.lent.cells,
+            parts: self.lent.parts,
+            history: self.lent.history,
+        };
+        self.lent.bringing.begin(seat, build, on);
+        Ok(())
+    }
+
+    /// How the build last brought ended, once: it stands, or the code of why
+    /// the world refused it, and then nothing of it does.
+    pub fn take_brought(&mut self) -> Option<Result<(), String>> {
+        self.lent.bringing.take_ended()
     }
 
     /// Applies gestures to the cells of a seat as one change, taken back as
@@ -1236,9 +1303,10 @@ impl Host<'_> {
 
     /// Whether this session may change the parts, in the parts' words.
     fn may_place(&self) -> Result<(), PartRefusal> {
-        match self.may_change() {
-            true => Ok(()),
-            false => Err(PartRefusal::Level),
+        match self.permitted() {
+            Ok(()) => Ok(()),
+            Err(Refusal::Busy) => Err(PartRefusal::Busy),
+            Err(_) => Err(PartRefusal::Level),
         }
     }
 
@@ -1350,22 +1418,14 @@ impl Host<'_> {
     /// Takes back the last change that landed, whatever owner it was of.
     pub fn take_back(&mut self) -> Result<(), Refusal> {
         self.permitted()?;
-        match self.lent.history.take_back() {
-            Some(Owner::Cells) => self.lent.cells.take_back(self.lent.generator),
-            Some(Owner::Parts) => self.lent.parts.restore(self.lent.generator, true),
-            None => {}
-        }
+        self.lent.take_back();
         Ok(())
     }
 
     /// Puts back the last change taken back.
     pub fn put_back(&mut self) -> Result<(), Refusal> {
         self.permitted()?;
-        match self.lent.history.put_back() {
-            Some(Owner::Cells) => self.lent.cells.put_back(),
-            Some(Owner::Parts) => self.lent.parts.restore(self.lent.generator, false),
-            None => {}
-        }
+        self.lent.put_back();
         Ok(())
     }
 }
