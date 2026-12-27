@@ -14,8 +14,11 @@
 	padding: 0;
 }
 
+/* Fingers scroll a panel and never scale the page: the world under it takes
+   every finger, so a page left scaled would have no way back. */
 html {
 	height: 100%;
+	touch-action: pan-x pan-y;
 	-webkit-text-size-adjust: 100%;
 }
 
