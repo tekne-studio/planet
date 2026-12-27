@@ -33,6 +33,12 @@ export function kindOf(head: Uint8Array): Kind | null {
 	return null;
 }
 
+/** The name a file has by its content, `<sha256>`. */
+export async function hashOf(file: Blob): Promise<string> {
+	const hash = await crypto.subtle.digest('SHA-256', await file.arrayBuffer());
+	return [...new Uint8Array(hash)].map((byte) => byte.toString(16).padStart(2, '0')).join('');
+}
+
 /** Whether a string is an asset's name. */
 export const isAsset = (name: unknown): name is Asset =>
 	typeof name === 'string' && /^asset:\/\/[0-9a-f]{64}\.[a-z0-9]{2,5}$/.test(name);

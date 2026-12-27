@@ -1,13 +1,13 @@
 import { describe, expect, test } from 'bun:test';
 import type { Seam } from '$lib/plugins/plugin';
-import { buildFile, nameOf, openFile, send } from './file';
+import { aloneFile, buildFile, nameOf, openFile, send } from './file';
 import type { Copied } from './protocol';
 
 const copied: Copied = { cells: 9, parts: 2, astray: 0, cut: false, files: ['aa.webp', 'bb.png'], inside: [] };
 const bytes: Record<string, number[]> = { 'asset://aa.webp': [1, 2, 3], 'asset://bb.png': [4, 5] };
 
-/** A seam whose engine answers `write` with an event, and what it was asked. */
-function seamOf(answer: [string, Record<string, unknown>]) {
+/** A seam whose engine answers what it is asked with one event each, the last again, and what it was asked. */
+function seamOf(...answers: [string, Record<string, unknown>][]) {
 	const asked: unknown[] = [];
 	const hearing = new Set<Parameters<Seam['listen']>[0]>();
 	const seam = {
@@ -17,6 +17,7 @@ function seamOf(answer: [string, Record<string, unknown>]) {
 		},
 		command(kind, body) {
 			asked.push([kind, body]);
+			const answer = answers.length > 1 ? answers.shift()! : answers[0]!;
 			for (const hear of [...hearing]) hear(...answer);
 		},
 		read: async (asset) => new Blob([new Uint8Array(bytes[asset])])
@@ -29,7 +30,7 @@ describe('a copy saved to a file', () => {
 		const { seam, asked, hearing } = seamOf(['written', { head: btoa('\x89BLD') }]);
 		const file = await buildFile(seam, copied);
 		expect([...new Uint8Array(await file.arrayBuffer())]).toEqual([0x89, 0x42, 0x4c, 0x44, 1, 2, 3, 4, 5]);
-		expect(asked).toEqual([['write', { lengths: [3, 2] }]]);
+		expect(asked).toEqual([['write', { lengths: [3, 2], whole: false }]]);
 		expect(hearing.size).toBe(0);
 	});
 
@@ -37,6 +38,15 @@ describe('a copy saved to a file', () => {
 		const { seam, hearing } = seamOf(['refused', { reason: 'size' }]);
 		await expect(buildFile(seam, copied)).rejects.toThrow('size');
 		expect(hearing.size).toBe(0);
+	});
+
+	test('of all that is seen alone is gathered first, and written whole', async () => {
+		const { seam, asked } = seamOf(['gathered', { ...copied, files: [] }], ['written', { head: btoa('\x89BLD') }]);
+		await aloneFile(seam);
+		expect(asked).toEqual([
+			['gather', undefined],
+			['write', { lengths: [], whole: true }]
+		]);
 	});
 
 	test('is named by its day', () => {

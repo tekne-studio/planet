@@ -20,6 +20,7 @@ function counted(readings: Readings) {
 const readings: Readings = {
 	online: true,
 	dropped: false,
+	alone: false,
 	me: 7,
 	builds: false,
 	touch: false,

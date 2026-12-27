@@ -576,8 +576,12 @@ impl Host<'_> {
     }
 
     /// How high the ground of a seat stands at a column of it, in blocks:
-    /// the ground in full detail, as a body stands on it.
+    /// the ground in full detail, as a body stands on it. Where a build is
+    /// seen alone the ground is its floor.
     pub fn ground(&self, seat: Seat, point: SurfacePoint) -> f64 {
+        if let Some(alone) = &*self.lent.alone {
+            return alone.floor_m() / topology::BLOCK_M;
+        }
         cells::ground(self.lent.generator, seat, point)
     }
 
@@ -914,10 +918,10 @@ impl Host<'_> {
         let hits = self.bodies_near(from, toward, reach_m).filter_map(|body| {
             let sphere = seat::sphere_of(generator, body);
             let from = from - self.lent.cells.centre(body);
-            let under = |at: DVec3| {
-                let direction = at.normalize_or(DVec3::Y).to_array();
-                at.length() - sphere.radius_m() < seat::ground_m(generator, body, direction)
-            };
+            if self.lent.cells.under_floor(generator, body, from) {
+                return None;
+            }
+            let under = |at: DVec3| self.lent.cells.in_ground(generator, body, at);
             let hit_m = collision::ground_run_m(from, toward, reach_m, under)?;
             let at = from + toward * hit_m;
             let point = sphere.blocks().surface_point(at.to_array());
@@ -1200,17 +1204,34 @@ impl Host<'_> {
         self.lent.alone.is_some()
     }
 
-    /// Turns the eye about a box of cells over [`Host::alone_over`], on a
-    /// floor under it, in a client that shows what is built alone. Nothing in any other.
-    pub fn see_alone(&mut self, span: Span) {
-        if let Some(home) = self.alone_over() {
-            let seen = Alone::of(home, span, self.lent.cells, self.lent.generator);
-            *self.lent.alone = Some(seen);
-        }
+    /// Stands a build over [`Host::alone_over`], in place of all that was
+    /// there and with nothing to take back, and turns the eye about the box
+    /// it fills, on a floor under it. Nothing in a client that shows a world.
+    pub fn see_alone(&mut self, build: Brought, span: Span) {
+        let Some(home) = self.alone_over() else {
+            return;
+        };
+        self.lent.cells.clear();
+        self.lent.parts.unlink();
+        let on = bring::Ground {
+            generator: self.lent.generator,
+            cells: self.lent.cells,
+            parts: self.lent.parts,
+            history: self.lent.history,
+        };
+        self.lent.bringing.begin(home.seat, build, on);
+        self.lent.bringing.take_ended();
+        self.lent.history.clear();
+        let seen = Alone::of(home, span, self.lent.cells, self.lent.generator);
+        self.lent
+            .cells
+            .open_all(self.lent.generator, home.seat, &seen.plots());
+        *self.lent.alone = Some(seen);
     }
 
-    /// The place on the ground what is seen alone stands over, wherever a
-    /// body walks it now; `None` in a client that shows a world.
+    /// Where what is seen alone stands: the height of its floor and the
+    /// column its middle is over, wherever a body walks it now. `None` in a
+    /// client that shows a world.
     pub fn alone_over(&self) -> Option<Feet> {
         self.lent.alone.as_ref().map(Alone::home)
     }
@@ -1482,6 +1503,13 @@ impl Host<'_> {
     /// whatever owner.
     pub fn history(&self) -> (bool, bool) {
         self.lent.history.state()
+    }
+
+    /// Where the changes made here stand, as a number. The same one again
+    /// says that all that landed since was taken back: a front end keeps the
+    /// one it saved at, to say whether anything is not saved.
+    pub fn history_mark(&self) -> u64 {
+        self.lent.history.mark()
     }
 
     /// Takes back the last change that landed, whatever owner it was of.

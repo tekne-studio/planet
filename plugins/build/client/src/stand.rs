@@ -6,7 +6,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::f64::consts::FRAC_PI_2;
 
-use buildfile::Build;
+use buildfile::{Build, Ground};
 use client::{Brought, Host, Seat};
 use glam::{DQuat, DVec3};
 use part::{Part, PartId, Shape};
@@ -85,6 +85,33 @@ enum Stage {
     },
     /// All of it, or why it cannot stand here.
     Done(Result<Brought, Refusal>),
+}
+
+/// What a build seen alone was as it came: where its origin stands, and the
+/// ground it stood on and the world it left, which the floor says nothing of.
+#[derive(Clone)]
+pub struct Stood {
+    pub at: [i32; 3],
+    ground: Option<Ground>,
+    pub generator: u32,
+}
+
+impl Stood {
+    /// How high the ground it came with stood at a column of the seat, in
+    /// blocks. `None` past where that was read.
+    pub fn ground(&self, column: [i32; 2]) -> Option<f64> {
+        let ground = self.ground.as_ref()?;
+        let along = |axis: usize| {
+            let from = self.at[axis] + ground.corner[axis];
+            f64::from(column[axis] - from) / f64::from(ground.step)
+        };
+        let (x, y) = (along(0), along(1));
+        let rows = ground.heights.len() / ground.across.max(1) as usize;
+        let within = |n: f64, many: usize| (0.0..=many as f64 - 1.0).contains(&n);
+        let read = within(x, ground.across as usize) && within(y, rows);
+        let height = read.then(|| height_at(ground, x, y)).flatten()?;
+        Some(f64::from(self.at[2]) + height)
+    }
 }
 
 /// A build in hand to be stood.
@@ -193,12 +220,13 @@ impl Standing {
 
     /// A build stood with its lowest cell at a height and its middle over a
     /// column, whatever the ground: how it is seen alone. The box it fills
-    /// is said with it.
+    /// is said with it, and what a file made of it again keeps.
     pub fn stood(
         build: Build,
         host: &Host<'_>,
         (seat, over): Place,
-    ) -> Result<(Brought, Span), Refusal> {
+    ) -> Result<(Brought, Span, Stood), Refusal> {
+        let (ground, generator) = (build.ground.clone(), build.generator);
         let mut standing = Standing::of(build);
         let size = standing.size();
         let middle = |axis: usize| (size.min[axis] + size.max[axis]).div_euclid(2);
@@ -211,7 +239,14 @@ impl Standing {
         standing.held = Some((seat, at));
         standing.turn_over(host, f64::INFINITY, usize::MAX);
         match standing.stage {
-            Stage::Done(done) => done.map(|build| (build, size.moved(at))),
+            Stage::Done(done) => {
+                let stood = Stood {
+                    at,
+                    ground,
+                    generator,
+                };
+                done.map(|build| (build, size.moved(at), stood))
+            }
             _ => Err(Refusal::Busy),
         }
     }
@@ -243,12 +278,7 @@ impl Standing {
                 let at =
                     |n: i32, corner: i32| (f64::from(n - corner) + 0.5) / f64::from(ground.step);
                 let (x, y) = (at(x, ground.corner[0]), at(y, ground.corner[1]));
-                let height = between(x, y, |x, y| {
-                    let across = ground.across as usize;
-                    let at = (x < across).then(|| ground.heights.get(y * across + x));
-                    at.flatten().map(|&height| f64::from(height))
-                });
-                height.is_some_and(|height| f64::from(z) <= height + 1.0)
+                height_at(ground, x, y).is_some_and(|height| f64::from(z) <= height + 1.0)
             }
         };
         let feet: Vec<([i32; 2], (i32, Cell))> = lowest
@@ -692,6 +722,16 @@ pub(crate) fn room(host: &Host<'_>, seat: Seat, columns: &[[i32; 2]]) -> Result<
         }
     }
     Err(why)
+}
+
+/// How high the ground under a build was between the places it was read at,
+/// in steps from the first of them.
+fn height_at(ground: &Ground, x: f64, y: f64) -> Option<f64> {
+    between(x, y, |x, y| {
+        let across = ground.across as usize;
+        let at = (x < across).then(|| ground.heights.get(y * across + x));
+        at.flatten().map(|&height| f64::from(height))
+    })
 }
 
 /// A height between the four places it was read at around a point, in steps

@@ -558,11 +558,15 @@ mod tests {
         placed(&mut client);
         client.command_json(r#"{"type":"items.edit","on":false}"#);
         client.stand_alone(LAND).unwrap();
-        let id = cabinet_of(&client);
-        let part = client.parts().get(id).unwrap().1;
+        let part = *client.parts().get(cabinet_of(&client)).unwrap().1;
         let [u, v, h] = part.pose.at.map(|n| n.floor() as i32);
         let round = voxel::Span::between([u - 2, v - 2, h], [u + 2, v + 2, h + 3]);
-        client.host("items").see_alone(round);
+        let build = client::Brought {
+            chunks: Vec::new(),
+            parts: vec![part],
+        };
+        client.host("items").see_alone(build, round);
+        let id = cabinet_of(&client);
         let mut input = Input::default();
         // No body is near it: it is offered under the pointer alone.
         input.pointer = Some([0.02, 0.02]);

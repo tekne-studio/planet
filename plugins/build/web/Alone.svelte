@@ -1,88 +1,114 @@
 <script lang="ts">
-	import { Alert, Button, Panel } from '$lib/ds';
+	import { Alert, Badge, Button, Dialog, Panel } from '$lib/ds';
 	import { Refused } from '$lib/instance';
 	import type { AloneProps } from '$lib/plugins/plugin';
 	import { onMount } from 'svelte';
-	import { buildFile, download, nameOf, openFile } from './file';
-	import { parseRefused, type Copied, type Refusal } from './protocol';
+	import { aloneFile, download, nameOf, openFile, seeAlone } from './file';
+	import { parseRefused, type Refusal } from './protocol';
 	import { t } from './words';
 
 	// A build seen alone: opened from a file chosen, dropped on the page or
-	// handed over by a world, looked at from every side, and saved again.
-	// Nothing of it can be changed here.
+	// handed over by a world, or begun from nothing, and saved to a file of
+	// its own. The file it came from is never written. What changes it is the
+	// plugin's own layer, beside this.
 	let { seam, give, walks, file }: AloneProps = $props();
 
-	let copied = $state<Copied | null>(null);
+	/** Whether a build was opened here, or anything changed. */
+	let begun = $state(false);
+	/** Whether anything was changed since it was opened or saved, as the engine says it. */
+	let changed = $state(false);
+	/** Whether it came from a world and is in no file yet. */
+	let fresh = $state(false);
+	const unsaved = $derived(changed || fresh);
 	let busy = $state<'open' | 'save' | null>(null);
-	let refused = $state<Refusal | null>(null);
+	let failed = $state<Refusal | 'unread' | null>(null);
 	let picker = $state<HTMLInputElement>();
+	/** The file to open once losing what is not saved is agreed to. */
+	let next = $state.raw<Blob>();
+	let asking = $state(false);
 
-	async function open(from: Blob) {
+	async function open(from: Blob, handed = false) {
 		if (busy) return;
-		[busy, refused] = ['open', null];
+		[busy, failed] = ['open', null];
 		try {
-			const opened = await openFile(seam, from);
-			for (const [name, held] of opened.along) give(name, held);
-			copied = opened.copied;
-			seam.command('alone');
+			const { along } = await openFile(seam, from);
+			for (const [name, held] of along) give(name, held);
+			await seeAlone(seam);
+			[begun, fresh] = [true, handed];
 		} catch (error) {
-			refused = parseRefused({ reason: error instanceof Refused ? error.code : 'damaged' });
+			failed = parseRefused({ reason: error instanceof Refused ? error.code : 'damaged' }) ?? 'damaged';
 		} finally {
 			busy = null;
 		}
 	}
 
 	async function save() {
-		if (!copied || busy) return;
-		[busy, refused] = ['save', null];
+		if (busy) return;
+		[busy, failed] = ['save', null];
 		try {
-			download(await buildFile(seam, copied), nameOf(new Date()));
+			download(await aloneFile(seam), nameOf(new Date()));
+			fresh = false;
 		} catch (error) {
-			refused = parseRefused({ reason: error instanceof Refused ? error.code : 'damaged' });
+			failed = parseRefused({ reason: error instanceof Refused ? error.code : null }) ?? 'unread';
 		} finally {
 			busy = null;
 		}
 	}
 
+	/** Opens a file, once losing what is not saved is agreed to. */
+	function choose(from: Blob | undefined) {
+		if (!from || busy) return;
+		if (!unsaved) return void open(from);
+		[next, asking] = [from, true];
+	}
+
 	function chosen() {
 		const from = picker?.files?.[0];
-		if (from) void open(from);
 		// The same file chosen again is a change too.
 		if (picker) picker.value = '';
+		choose(from);
 	}
 
 	function dropped(event: DragEvent) {
 		event.preventDefault();
-		const from = event.dataTransfer?.files[0];
-		if (from) void open(from);
+		choose(event.dataTransfer?.files[0]);
 	}
 
 	onMount(() => {
-		// What the engine refuses once a build is read: it does not stand.
 		const stop = seam.listen((kind, event) => {
-			if (kind === 'refused') refused = parseRefused(event);
+			if (kind !== 'unsaved') return;
+			changed = event.on === true;
+			begun ||= changed;
 		});
-		if (file) void open(file);
+		if (file) void open(file, true);
 		return stop;
 	});
 </script>
 
-<svelte:window ondragover={(event) => event.preventDefault()} ondrop={dropped} />
+<svelte:window
+	ondragover={(event) => event.preventDefault()}
+	ondrop={dropped}
+	onbeforeunload={(event) => {
+		if (unsaved) event.preventDefault();
+	}}
+/>
 
 <Panel title={t('alone.title')}>
-	{#if copied}
-		<p role="status">{t('copy.holds', { cells: copied.cells, parts: copied.parts })}</p>
-		<p>{t(walks ? 'alone.walk' : 'alone.help')}</p>
-	{:else}
-		<p>{t('alone.empty')}</p>
-	{/if}
-	{#if refused}<Alert variant="info">{t(`refused.${refused}`)}</Alert>{/if}
+	{#snippet aside()}
+		<span role="status">{#if unsaved}<Badge variant="solid">{t('alone.unsaved')}</Badge>{/if}</span>
+	{/snippet}
+	<p>{t(walks ? 'alone.walk' : begun ? 'alone.help' : 'alone.empty')}</p>
+	{#if failed}<Alert variant="info">{t(failed === 'unread' ? 'alone.unread' : `refused.${failed}`)}</Alert>{/if}
 	<div class="actions">
-		<Button variant="ghost" type="button" disabled={busy === 'save'} loading={busy === 'open'} onclick={() => picker?.click()}>{t('bring.open')}</Button>
-		<Button variant="ghost" type="button" disabled={!copied || busy === 'open'} loading={busy === 'save'} onclick={save}>{t('copy.save')}</Button>
+		<Button variant="ghost" type="button" disabled={busy === 'save'} loading={busy === 'open'} onclick={() => picker?.click()}>{t('alone.choose')}</Button>
+		<Button variant={unsaved ? 'primary' : 'ghost'} type="button" disabled={!begun || busy === 'open'} loading={busy === 'save'} onclick={save}>{t('alone.save')}</Button>
 	</div>
 	<input bind:this={picker} type="file" accept=".build" hidden onchange={chosen} />
 </Panel>
+
+<Dialog bind:open={asking} title={t('alone.lose')} confirmLabel={t('alone.lose.confirm')} danger onconfirm={() => next && open(next)}>
+	<p>{t('alone.lose.body')}</p>
+</Dialog>
 
 <style>
 	p {

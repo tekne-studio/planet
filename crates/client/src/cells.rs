@@ -350,6 +350,14 @@ impl Seated {
         self.volumes.holds(cell).then_some(cell)
     }
 
+    /// The cell over the floor of a build seen alone, where a volume holds it.
+    fn floor_cell(&self, p: DVec3, slab: Span) -> Option<[i32; 3]> {
+        let [u, v, _] = self.cells_of(p)?;
+        let [x, y] = [u, v].map(|at| at.floor() as i32);
+        let cell = [x, y, slab.max[2] + 1];
+        self.volumes.holds(cell).then_some(cell)
+    }
+
     /// The mesh of a chunk, named by the address of its lowest corner.
     fn mesh_id(&self, chunk: [i32; 3]) -> VolumeMeshId {
         let [u, v, h] = chunk;
@@ -517,6 +525,11 @@ impl Link {
         }
         id
     }
+}
+
+/// How high the top of a floor is over the datum, metres.
+fn floor_m(slab: Span) -> f64 {
+    f64::from(slab.max[2] + 1) * BLOCK_M
 }
 
 /// Every volume of a world, what is drawn of them and what was changed.
@@ -799,6 +812,14 @@ impl Cells {
             link.versions.insert((seat, plot), 0);
         }
         Ok(())
+    }
+
+    /// Opens the volumes of some plots of a seat, wherever one can stand.
+    pub(crate) fn open_all(&mut self, generator: &Generator, seat: Seat, over: &[SurfacePoint]) {
+        for &point in over {
+            // Where none can stand, there is nothing to build in.
+            let _ = self.open(generator, seat, point);
+        }
     }
 
     /// Stands a volume over a plot of a seat. Returns the seat's site.
@@ -1299,6 +1320,30 @@ impl Cells {
             .reduce(f64::min)
     }
 
+    /// Whether a point, from the centre of a body, is in the ground there:
+    /// the generator's, or the floor alone under a build seen alone.
+    pub(crate) fn in_ground(&self, generator: &Generator, body: Body, at: DVec3) -> bool {
+        let sphere = seat::sphere_of(generator, body);
+        let high_m = at.length() - sphere.radius_m();
+        let Some((seat, slab)) = self.floor else {
+            let direction = at.normalize_or(DVec3::Y).to_array();
+            return high_m < seat::ground_m(generator, body, direction);
+        };
+        if seat.body() != body || high_m >= floor_m(slab) {
+            return false;
+        }
+        let point = sphere.blocks().surface_point(at.to_array());
+        let [x, y] = [point.u, point.v].map(|n| n.floor() as i32);
+        point.sector == seat.sector() && slab.contains([x, y, slab.max[2]])
+    }
+
+    /// Whether an eye is under the floor of a build seen alone, where a line
+    /// of sight meets no ground.
+    pub(crate) fn under_floor(&self, generator: &Generator, body: Body, from: DVec3) -> bool {
+        let high_m = from.length() - seat::sphere_of(generator, body).radius_m();
+        self.floor.is_some_and(|(_, slab)| high_m < floor_m(slab))
+    }
+
     /// Where a line of sight goes into the ground of a body within
     /// `clear_m` of where it starts, both said from the body's centre:
     /// `None` when it does not. Where it does, how far along, and the
@@ -1312,12 +1357,10 @@ impl Cells {
         toward: DVec3,
         clear_m: f64,
     ) -> Option<Option<(f64, Aim)>> {
-        let radius_m = seat::sphere_of(generator, body).radius_m();
-        let under = |along_m: f64| {
-            let at = from + toward * along_m;
-            let direction = at.normalize_or(DVec3::Y).to_array();
-            at.length() - radius_m < seat::ground_m(generator, body, direction)
-        };
+        if self.under_floor(generator, body, from) {
+            return None;
+        }
+        let under = |along_m: f64| self.in_ground(generator, body, from + toward * along_m);
         let steps = (clear_m / GROUND_STEP_M).floor().max(0.0) as usize;
         let step = (1..=steps).find(|&i| under(i as f64 * GROUND_STEP_M))?;
         let (mut over_m, mut under_m) = (
@@ -1334,7 +1377,10 @@ impl Cells {
         let at = from + toward * under_m;
         let sites = self.sites.iter().filter(|site| site.seat.body() == body);
         let aim = sites.filter_map(|site| {
-            let cell = site.ground_cell(generator, at)?;
+            let cell = match self.floor {
+                Some((_, slab)) => site.floor_cell(at, slab)?,
+                None => site.ground_cell(generator, at)?,
+            };
             let hit = Hit {
                 cell: [cell[0], cell[1], cell[2] - 1],
                 face: Face::UP,

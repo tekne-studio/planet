@@ -52,6 +52,8 @@
 		failed: 'unread' | 'unsent' | null;
 		/** Whether the link to the world dropped: nothing is asked of it until it is back. */
 		dropped: boolean;
+		/** Whether what is built is seen alone already: a copy is not opened so again. */
+		alone: boolean;
 		onbuild: (tool: Tool | null) => void;
 		onpaint: (paint: number) => void;
 		onfinish: (finish: Finish) => void;
@@ -107,6 +109,7 @@
 		busy,
 		failed,
 		dropped,
+		alone,
 		onbuild,
 		onpaint,
 		onfinish,
@@ -247,7 +250,9 @@
 					<h3>{t('bring.file')}</h3>
 					<Button variant="ghost" type="button" disabled={busy !== null && busy !== 'open'} loading={busy === 'open'} onclick={() => picker?.click()}>{t('bring.open')}</Button>
 					<Button variant="ghost" type="button" disabled={!copied} loading={busy === 'save'} onclick={onsave}>{t('copy.save')}</Button>
-					<Button variant="ghost" type="button" disabled={!copied || busy !== null} onclick={onalone}>{t('alone.open')}</Button>
+					{#if !alone}
+						<Button variant="ghost" type="button" disabled={!copied || busy !== null} onclick={onalone}>{t('alone.open')}</Button>
+					{/if}
 					<input bind:this={picker} type="file" accept=".build" hidden onchange={chosen} />
 				</section>
 				<section>

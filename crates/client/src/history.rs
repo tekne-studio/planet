@@ -27,6 +27,8 @@ struct Entry {
     ask: Option<u32>,
     /// It goes on with the entry before it: they are one change.
     joins: bool,
+    /// Its number among all that landed: no two are the same.
+    count: u64,
 }
 
 /// What a hand may take back, the last change last, and put back.
@@ -34,6 +36,10 @@ struct Entry {
 pub struct History {
     done: Vec<Entry>,
     undone: Vec<Entry>,
+    /// The number given last, and the one things stand at with every change
+    /// here taken back.
+    count: u64,
+    oldest: u64,
 }
 
 /// Changes kept to take back: as many as the owners keep.
@@ -48,6 +54,7 @@ impl History {
             set_of: None,
             ask,
             joins: false,
+            count: 0,
         });
     }
 
@@ -60,6 +67,7 @@ impl History {
                 set_of: None,
                 ask: None,
                 joins: at > 0,
+                count: 0,
             });
         }
     }
@@ -67,9 +75,11 @@ impl History {
     /// A part was set, by its name here: one change with the sets of the
     /// same part just before it.
     pub(crate) fn set(&mut self, part: u64, ask: Option<u32>) {
-        if let Some(last) = self.done.last()
+        if let Some(last) = self.done.last_mut()
             && last.set_of == Some(part)
         {
+            self.count += 1;
+            last.count = self.count;
             self.undone.clear();
             return;
         }
@@ -78,16 +88,20 @@ impl History {
             set_of: Some(part),
             ask,
             joins: false,
+            count: 0,
         });
     }
 
     fn record(&mut self, entry: Entry) {
         self.undone.clear();
-        self.done.push(entry);
+        self.count += 1;
+        let count = self.count;
+        self.done.push(Entry { count, ..entry });
         while self.done.len() > HISTORY {
             let joined = self.done.iter().skip(1).take_while(|entry| entry.joins);
-            let oldest = 1 + joined.count();
-            self.done.drain(..oldest);
+            let oldest = joined.count();
+            self.oldest = self.done[oldest].count;
+            self.done.drain(..=oldest);
         }
     }
 
@@ -130,8 +144,16 @@ impl History {
         (!self.done.is_empty(), !self.undone.is_empty())
     }
 
-    /// A world is gone, or come: what it holds of the changes goes with it.
+    /// Where the changes stand now, as a number: the same one again says
+    /// that all that landed since was taken back, or put back as it was.
+    pub(crate) fn mark(&self) -> u64 {
+        self.done.last().map_or(self.oldest, |last| last.count)
+    }
+
+    /// What the changes were made to is gone, and they go with it.
     pub(crate) fn clear(&mut self) {
+        self.count += 1;
+        self.oldest = self.count;
         self.done.clear();
         self.undone.clear();
     }
@@ -167,6 +189,43 @@ mod tests {
         // Refused, a change leaves the list.
         history.refused(3);
         assert_eq!(history.take_back(), [Owner::Cells]);
+    }
+
+    #[test]
+    fn the_mark_comes_back_when_the_changes_do_and_never_by_chance() {
+        let mut history = History::default();
+        history.set(7, None);
+        let saved = history.mark();
+        history.did_all(&[Owner::Cells, Owner::Parts]);
+        assert_ne!(history.mark(), saved);
+        history.take_back();
+        assert_eq!(history.mark(), saved, "taken back");
+        history.put_back();
+        assert_ne!(history.mark(), saved);
+        history.take_back();
+        // The same part set again is one change with the last, and another
+        // state.
+        history.set(7, None);
+        assert_ne!(history.mark(), saved);
+        // So is another change in the place of one taken back.
+        let before = history.mark();
+        history.did(Owner::Cells, None);
+        let first = history.mark();
+        history.take_back();
+        assert_eq!(history.mark(), before);
+        history.did(Owner::Cells, None);
+        assert_ne!(history.mark(), first);
+        // With the oldest let go of, all taken back is not what was first.
+        for _ in 0..2 * HISTORY {
+            history.did(Owner::Cells, None);
+        }
+        while history.state().0 {
+            history.take_back();
+        }
+        assert_ne!(history.mark(), before);
+        let emptied = history.mark();
+        history.clear();
+        assert_ne!(history.mark(), emptied);
     }
 
     #[test]

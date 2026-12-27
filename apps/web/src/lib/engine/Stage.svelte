@@ -1,7 +1,7 @@
 <script lang="ts">
 	import type { Snippet } from 'svelte';
 	import { Badge, Button, Icon, IconButton, Input, Panel, Spinner, ThemeToggle } from '$lib/ds';
-	import { assetUrl, download, isAsset, isHeld, kindOf, upload } from '$lib/files';
+	import { download, isAsset, isHeld, upload } from '$lib/files';
 	import { t } from '$lib/i18n';
 	import { Refused, builds, type Link } from '$lib/instance';
 	import { forget, keep, keeps, kept } from '$lib/kept';
@@ -23,17 +23,15 @@
 	import Place from './Place.svelte';
 	import Settings from './Settings.svelte';
 	import Touch from './Touch.svelte';
+	import { covers, weigh } from './judge';
 	import Buttons from './Buttons.svelte';
 	import { layerProps, type LayerProps, type Reads, type Switched } from '$lib/plugins/plugin';
 	import {
-		checkCartridge,
-		readCover,
 		isPluginEvent,
 		lifeLine,
 		loadEngine,
 		NAME_CHARS,
 		type Anchor,
-		type CartridgeCover,
 		type Label,
 		type Waiting as WaitingGame,
 		type Marker,
@@ -231,6 +229,7 @@
 	const reads: Reads = {
 		online: () => session === 'online',
 		dropped: () => met && session !== 'online',
+		alone: () => false,
 		me: () => me,
 		builds: () => building,
 		touch: () => touch.current,
@@ -257,6 +256,8 @@
 	/** Whether the buttons over the world show: on every screen, while the controls are the body's own. */
 	const buttons = $derived(!acting.lent);
 
+	const cover = covers((cart) => (link ? download(cart, link.files) : Promise.reject(new Refused('unreachable'))));
+
 	/** The seam under a plugin's name. */
 	function seamOf(plugin: string): Seam {
 		return {
@@ -276,36 +277,6 @@
 			cabinetTemplate: async () => (await loadEngine())?.cabinetTemplate() ?? null,
 			cover
 		};
-	}
-
-	// The engine weighs a 3D model, the budget being the one it draws by,
-	// and the cartridges' engine holds a cartridge to the contract the world
-	// holds it to. With no engine built there is no world to send it to.
-	async function weigh(file: Blob) {
-		const bytes = new Uint8Array(await file.arrayBuffer());
-		const refused =
-			kindOf(bytes.subarray(0, 16)) === 'wasm' ? await checkCartridge(bytes) : (await loadEngine())?.weigh(bytes);
-		if (refused) throw new Refused(refused);
-	}
-
-	// A file named by its content never changes: its cover is read once a
-	// page. One that could not be fetched is asked again next time.
-	const covers = new Map<string, Promise<CartridgeCover | null>>();
-	function cover(cart: string): Promise<CartridgeCover | null> {
-		if (!isAsset(cart) || !link) return Promise.resolve(null);
-		let read = covers.get(cart);
-		if (!read) {
-			const name = cart.slice('asset://'.length).replace(/\.wasm$/, '');
-			read = fetch(assetUrl(cart, link.files))
-				.then((response) => (response.ok ? response.arrayBuffer() : Promise.reject(new Error(`${response.status}`))))
-				.then((bytes) => readCover(new Uint8Array(bytes), name))
-				.catch(() => {
-					covers.delete(cart);
-					return null;
-				});
-			covers.set(cart, read);
-		}
-		return read;
 	}
 
 	function heard(event: PluginEvent) {

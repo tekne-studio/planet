@@ -386,9 +386,6 @@ fn wished(input: &mut Input, taken: &input::Taken) -> Wish {
     }
 }
 
-/// Blocks a side of the floor where what is built will be seen alone, while
-/// there is nothing on it.
-const EMPTY_BLOCKS: i32 = 24;
 /// Pixels of a pointer's look a drag across the whole view is.
 const DRAG_PX: f32 = 1250.0;
 /// How far under the floor a body that walked off it has fallen, metres.
@@ -1356,19 +1353,14 @@ impl Client {
         self.switch_ways(&plugins);
         self.state(plugins);
         let (seat, point) = self.controller.over(&self.generator);
-        let height = (self.controller.height_m() / topology::BLOCK_M).round() as i32;
-        let [x, y] = [point.u, point.v].map(|n| n.floor() as i32);
-        let half = EMPTY_BLOCKS / 2;
-        let empty = voxel::Span::between(
-            [x - half, y - half, height],
-            [x + half, y + half, height + half],
-        );
-        let home = Feet {
+        let (home, empty) = Alone::over(Feet {
             seat,
             point,
             height_m: self.controller.height_m(),
-        };
-        self.alone = Some(Alone::of(home, empty, &self.cells, &self.generator));
+        });
+        let alone = Alone::of(home, empty, &self.cells, &self.generator);
+        self.cells.open_all(&self.generator, seat, &alone.plots());
+        self.alone = Some(alone);
         Ok(())
     }
 
@@ -1392,7 +1384,10 @@ impl Client {
     /// is not there.
     fn alone_frame(&mut self, dt: f64, taken: &input::Taken, input: &mut Input) -> Frame {
         self.clock_s += dt.max(0.0);
-        self.hear_keys(&taken.pressed);
+        // Whoever takes the pointer works from the body.
+        if self.pointer.is_some() && self.is_orbiting() {
+            self.walk_alone(true);
+        }
         let elapsed_s = dt;
         let dt = dt.clamp(0.0, 0.1);
         self.controls.ease(dt);
@@ -1443,9 +1438,13 @@ impl Client {
     }
 
     /// Walks what is built alone with this client's own body, from the side
-    /// of it the eye is on, or goes back to turning about it. Nothing where
-    /// nothing is seen alone.
+    /// of it the eye is on, or goes back to turning about it, every plugin
+    /// putting down what it had in hand. Nothing where nothing is seen alone.
     pub fn walk_alone(&mut self, on: bool) {
+        if self.alone.is_some() && !on {
+            let (plugins, lent) = self.lend();
+            plugins.rest(lent);
+        }
         let Some(alone) = &mut self.alone else {
             return;
         };
@@ -2559,17 +2558,18 @@ impl Client {
         self.strikes.begin_frame();
         self.sustains.begin_frame();
         let taken = input.take_frame();
-        if self.alone.is_some() {
-            return self.alone_frame(dt, &taken, input);
-        }
         self.entropy = self.entropy.wrapping_add(dt.to_bits()).rotate_left(7);
-        let tapped = Pad::tapped(&taken.played);
         self.hear_keys(&taken.pressed);
         // A plugin hears the keys it asked for by name, each a plugin's as it
         // went down: a game's went to the game, though the controls came
         // back since.
         let (plugins, lent) = self.lend();
         plugins.keys(&taken.codes, lent);
+
+        if self.alone.is_some() {
+            return self.alone_frame(dt, &taken, input);
+        }
+        let tapped = Pad::tapped(&taken.played);
 
         // The clock takes every second, a stalled tab's too, so it keeps
         // pace with the server's. Long frames must not tunnel the avatar
@@ -2679,13 +2679,15 @@ impl Client {
             if lent && !matches!(key, Key::Act | Key::Leave) {
                 continue;
             }
-            // Seen alone, nothing is changed: a body walks and flies there,
-            // and an eye that turns has no body to.
-            let bodied = matches!(key, Key::ToggleMode | Key::FirstPerson);
-            match &self.alone {
-                Some(alone) if bodied && !alone.walks() => continue,
-                Some(_) if !bodied && !matches!(key, Key::Act | Key::Leave) => continue,
-                _ => {}
+            // Where a build is seen alone there is nobody to whistle to, and
+            // an eye that turns about it has no body to fly.
+            let heard = match (&self.alone, key) {
+                (None, _) | (_, Key::Act | Key::Leave | Key::Undo | Key::Redo) => true,
+                (Some(alone), Key::ToggleMode | Key::FirstPerson) => alone.walks(),
+                _ => false,
+            };
+            if !heard {
+                continue;
             }
             match key {
                 // The key leaves a way of moving first, on foot.

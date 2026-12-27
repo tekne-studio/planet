@@ -27,7 +27,7 @@
 	// take back. A front end only: it shows
 	// those and asks for others, and what a tool, a stroke and a platform do
 	// is the plugin's crate's.
-	let { seam, builds, palette, dropped }: LayerProps = $props();
+	let { seam, builds, palette, dropped, alone }: LayerProps = $props();
 
 	let tool = $state<Tool | null>(null);
 	let paint = $state(0);
@@ -195,6 +195,7 @@
 		{failed}
 		{brought}
 		{dropped}
+		{alone}
 		onbuild={take}
 		onpaint={(next) => seam.command('paint', { paint: next })}
 		onfinish={(next) => seam.command('finish', { finish: next })}

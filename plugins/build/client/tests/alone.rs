@@ -192,3 +192,112 @@ fn a_body_walks_the_floor_is_stopped_by_the_build_and_comes_back_when_it_falls()
     alone.walk_alone(true);
     assert_eq!(alone.host("build").feet().height_m, start.height_m);
 }
+
+fn command(client: &mut Client, body: Value) {
+    client.command_json(&body.to_string());
+}
+
+/// The last a client said under a name.
+fn last(said: &[Value], kind: &str) -> Option<Value> {
+    said.iter().rfind(|event| event["type"] == kind).cloned()
+}
+
+/// Saves all that is seen alone: what it holds, and the head of its file.
+fn save(client: &mut Client) -> (Value, Value) {
+    command(client, json!({"type": "build.gather"}));
+    let (_, said) = lived(client, &mut Input::default());
+    let gathered = last(&said, "build.gathered").expect("something stands");
+    command(
+        client,
+        json!({"type": "build.write", "lengths": [], "whole": true}),
+    );
+    let (_, said) = lived(client, &mut Input::default());
+    let head = last(&said, "build.written").expect("a file")["head"].clone();
+    (gathered, head)
+}
+
+fn opened(head: &Value) -> buildfile::Build {
+    let head = build_client::from_base64(head.as_str().unwrap()).unwrap();
+    let length = head.len() as u64;
+    buildfile::open(&head, length).expect("a build").build
+}
+
+#[test]
+fn a_file_opened_and_saved_again_is_the_same_build_on_the_same_ground() {
+    let was = wall(9);
+    let mut alone = client();
+    alone.stand_alone(LAND).unwrap();
+    see(&mut alone, &was);
+    let (_, once) = save(&mut alone);
+    let (was, once_read) = (opened(&was), opened(&once));
+    assert_eq!(was.generator, once_read.generator);
+    assert_eq!(
+        was.chunks().collect::<Vec<_>>(),
+        once_read.chunks().collect::<Vec<_>>()
+    );
+    let (was, now) = (was.ground.unwrap(), once_read.ground.unwrap());
+    assert_eq!((was.corner, was.across), (now.corner, now.across));
+    for (was, now) in was.heights.iter().zip(&now.heights) {
+        assert!((was - now).abs() < 1e-3, "{was} {now}");
+    }
+}
+
+#[test]
+fn from_nothing_a_platform_and_a_stroke_are_built_on_the_floor_undone_and_saved() {
+    let mut alone = client();
+    alone.stand_alone(LAND).unwrap();
+    let mut input = Input::default();
+    lived(&mut alone, &mut input);
+    assert!(alone.is_orbiting());
+
+    // A tool in hand, taken by its key as in a world, works from the body.
+    input.code("KeyB", client::Chord::default(), true);
+    input.code("KeyB", client::Chord::default(), false);
+    lived(&mut alone, &mut input);
+    assert!(!alone.is_orbiting());
+    let host = alone.host("build");
+    let (feet, floor) = (host.feet(), host.alone_over().unwrap());
+    assert!(
+        (feet.height_m - floor.height_m).abs() < 1e-6,
+        "on the floor"
+    );
+    assert_eq!(
+        host.ground(feet.seat, feet.point),
+        floor.height_m / topology::BLOCK_M
+    );
+    let over = host.cells().bounds_over(feet.seat, feet.point);
+    assert!(over.is_some(), "the floor is room to build in");
+    // The pointer on the floor meets it.
+    let eye = host.body().position + host.body().up;
+    let aim = host.sight(eye, -host.body().up, None).aim();
+    let floor_cell = (floor.height_m / topology::BLOCK_M).round() as i32 - 1;
+    assert_eq!(aim.map(|aim| aim.hit.cell[2]), Some(floor_cell));
+
+    command(&mut alone, json!({"type": "build.platform", "side": 8}));
+    command(&mut alone, json!({"type": "build.lay", "base": "solid"}));
+    let (_, said) = lived(&mut alone, &mut input);
+    assert_eq!(refusals(&said), 0, "{said:?}");
+    assert_eq!(last(&said, "build.unsaved").unwrap()["on"], true);
+    let (gathered, head) = save(&mut alone);
+    assert_eq!(gathered["cells"], 64, "a slab on the floor, and no pillar");
+    let host = alone.host("build");
+    let stands = host.feet().height_m - floor.height_m;
+    assert!((stands - topology::BLOCK_M).abs() < 1e-6, "{stands} on it");
+    let (_, said) = lived(&mut alone, &mut input);
+    assert!(last(&said, "build.unsaved").is_none(), "said once saved");
+
+    // Undone it is another build than the saved one, and put back the same.
+    input.key(client::Key::Undo, true);
+    let (_, said) = lived(&mut alone, &mut input);
+    assert_eq!(last(&said, "build.unsaved").unwrap()["on"], true);
+    input.key(client::Key::Redo, true);
+    let (_, said) = lived(&mut alone, &mut input);
+    assert_eq!(last(&said, "build.unsaved").unwrap()["on"], false);
+
+    // Opened again there is nothing to undo, and no tool in hand.
+    see(&mut alone, &head);
+    let (_, said) = lived(&mut alone, &mut input);
+    assert_eq!(refusals(&said), 0, "{said:?}");
+    assert_eq!(alone.host("build").history(), (false, false));
+    assert!(alone.is_orbiting() && !alone.pointing());
+}

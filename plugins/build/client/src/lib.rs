@@ -26,7 +26,8 @@
 //! {"type":"build.redo"}
 //! {"type":"build.reach","reach":128}
 //! {"type":"build.copy","parts":true}
-//! {"type":"build.write","lengths":[10240]}
+//! {"type":"build.gather"}
+//! {"type":"build.write","lengths":[10240],"whole":false}
 //! {"type":"build.read","head":"iUJMRA0K...","length":48211}
 //! {"type":"build.bring"}
 //! {"type":"build.alone"}
@@ -48,6 +49,8 @@
 //! {"type":"build.refused","reason":"sea"}
 //! {"type":"build.history","undo":true,"redo":false}
 //! {"type":"build.copied","cells":9120,"parts":3,"astray":0,"cut":false,"files":["<sha256>.webp"]}
+//! {"type":"build.gathered","cells":9120,"parts":3,"astray":0,"cut":false,"files":["<sha256>.webp"]}
+//! {"type":"build.unsaved","on":true}
 //! {"type":"build.written","head":"iUJMRA0K..."}
 //! {"type":"build.needs","bytes":9120}
 //! {"type":"build.brought","now":{"quarters":0,"by":[0,0,0],"footing":"ground","held":false,"ready":true,"refusal":null}}
@@ -73,7 +76,7 @@ use copy::{Copied, Copying, REACHES};
 pub use copy::{base64, from_base64};
 use stairs::{Flight, Stairs};
 pub use stand::Footing;
-use stand::{Standing, Stands};
+use stand::{Standing, Stands, Stood};
 use stroke::Stroke;
 
 /// The plugin's name, its version and the sides a platform can have are said
@@ -245,9 +248,12 @@ pub const REACH: &str = "reach";
 /// nothing in the world. A builder's and an admin's, whoever built what
 /// stands there.
 pub const COPY: &str = "copy";
-/// `build.write`: writes what was copied to a file, given how long each
-/// file it shows is, in the order [`COPIED`] named them. Answered with
-/// [`WRITTEN`].
+/// `build.gather`: gathers all that is seen alone, to be saved. Answered
+/// with [`GATHERED`], and refused in a world.
+pub const GATHER: &str = "gather";
+/// `build.write`: writes what was copied to a file, or what was gathered when
+/// it says the `whole`, given how long each file it shows is, in the order
+/// [`COPIED`] or [`GATHERED`] named them. Answered with [`WRITTEN`].
 pub const WRITE: &str = "write";
 /// `build.read`: reads a build from a file as what was copied, given its
 /// first bytes in base64 and how long the whole of it is. Answered with
@@ -305,6 +311,12 @@ pub const HISTORY: &str = "history";
 /// show, by name; with, for a build read from a file, the first byte and
 /// how many of each in it.
 pub const COPIED: &str = "copied";
+/// `build.gathered`: all that stands alone, said as what was copied is, to
+/// be written.
+pub const GATHERED: &str = "gathered";
+/// `build.unsaved`: whether anything seen alone was changed since it was
+/// opened or last written, whenever that changes.
+pub const UNSAVED: &str = "unsaved";
 /// `build.written`: the first bytes of the file of what was copied, in
 /// base64: the bytes of each file it shows follow them, in order.
 pub const WRITTEN: &str = "written";
@@ -314,7 +326,8 @@ pub const NEEDS: &str = "needs";
 /// ground, whether it is held still, whether it would land where it is
 /// shown, and why not. Whenever that changes, and `null` once it is down.
 pub const BROUGHT: &str = "brought";
-/// `build.stood`: the build in hand stands, and is in hand no more.
+/// `build.stood`: the build in hand stands, and is in hand no more, or the
+/// one to be seen alone does.
 pub const STOOD: &str = "stood";
 
 #[derive(Deserialize)]
@@ -377,6 +390,9 @@ struct Reach {
 #[derive(Deserialize)]
 struct Write {
     lengths: Vec<u64>,
+    /// What was gathered, else what was copied.
+    #[serde(default)]
+    whole: bool,
 }
 
 #[derive(Deserialize)]
@@ -429,6 +445,25 @@ struct Taken {
     /// many.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     inside: Vec<[u64; 2]>,
+}
+
+impl Taken {
+    fn of(copied: &Copied, inside: Vec<[u64; 2]>) -> Taken {
+        let build = &copied.build;
+        Taken {
+            cells: build.solid(),
+            parts: build.parts().len(),
+            astray: copied.astray,
+            cut: copied.cut,
+            files: build.files(),
+            inside,
+        }
+    }
+}
+
+#[derive(Serialize)]
+struct Unsaved {
+    on: bool,
 }
 
 #[derive(Serialize)]
@@ -597,10 +632,6 @@ fn level(feet: Feet) -> i32 {
     (feet.height_m / BLOCK_M).round() as i32
 }
 
-/// How high over the ground a build seen alone stands, in blocks: clear of
-/// every hill its volumes hold, whose ground is not drawn.
-const ALOFT: i32 = 128;
-
 /// A platform asked for, whose ground is still being read.
 struct Laying {
     survey: Survey,
@@ -654,8 +685,15 @@ pub struct Build {
     stands: Option<Stands>,
     /// Whether the world is standing it.
     landing: bool,
-    /// Whether a build is shown alone.
-    alone: bool,
+    /// What stands alone as it came from its file.
+    stood: Option<Stood>,
+    /// All that stands alone, gathered to be saved, and where the changes
+    /// stood then.
+    whole: Option<(Copied, u64)>,
+    /// Where the changes stood when what is seen alone was last saved, and
+    /// whether any was not, as last said. `None` in a world.
+    saved: Option<u64>,
+    unsaved: bool,
     /// How the next flight of stairs is made, and the one ahead of the body.
     stairs: Stairs,
     flight: Option<Flight>,
@@ -700,7 +738,10 @@ impl Default for Build {
             landing: false,
             asked: false,
             stairs: Stairs::default(),
-            alone: false,
+            stood: None,
+            whole: None,
+            saved: None,
+            unsaved: false,
             flight: None,
             now_s: 0.0,
             over: false,
@@ -1002,16 +1043,7 @@ impl Build {
 
     /// Keeps what was copied, and says what it is.
     fn take_copied(&mut self, copied: Copied, inside: Vec<[u64; 2]>, host: &mut Host<'_>) {
-        let build = &copied.build;
-        let taken = Taken {
-            cells: build.solid(),
-            parts: build.parts().len(),
-            astray: copied.astray,
-            cut: copied.cut,
-            files: build.files(),
-            inside,
-        };
-        host.emit(COPIED, &taken);
+        host.emit(COPIED, &Taken::of(&copied, inside));
         self.copied = Some(copied);
     }
 
@@ -1065,17 +1097,37 @@ impl Build {
         let feet = host.alone_over().ok_or(Refusal::World)?;
         let copied = self.copied.as_ref().ok_or(Refusal::Nothing)?;
         let [x, y] = [feet.point.u, feet.point.v].map(|n| n.floor() as i32);
-        let over = (feet.seat, [x, y, level(feet) + ALOFT]);
-        let (build, span) = Standing::stood(copied.build.clone(), host, over)?;
-        // With no world, what was shown goes and what is shown lands at once.
-        if self.alone {
-            host.take_back()?;
-        }
-        host.bring(feet.seat, build)?;
-        host.take_brought();
-        self.alone = true;
-        host.see_alone(span);
+        let over = (feet.seat, [x, y, level(feet)]);
+        let (build, span, stood) = Standing::stood(copied.build.clone(), host, over)?;
+        self.rest(host);
+        self.stood = Some(stood);
+        host.see_alone(build, span);
+        host.emit(STOOD, &Empty {});
+        self.saved = Some(host.history_mark());
         Ok(())
+    }
+
+    /// Gathers all that stands alone, to be saved, and says what it is.
+    fn gather(&mut self, host: &mut Host<'_>) -> Result<(), Refusal> {
+        let home = host.alone_over().ok_or(Refusal::World)?;
+        let mut copying = Copying::whole(home, self.stood.clone(), host)?;
+        let copied = copying.more(host, usize::MAX).ok_or(Refusal::Busy)?;
+        host.emit(GATHERED, &Taken::of(&copied, Vec::new()));
+        self.whole = Some((copied, host.history_mark()));
+        Ok(())
+    }
+
+    /// Says whether anything seen alone was changed since it was saved, when
+    /// that changed.
+    fn say_unsaved(&mut self, host: &mut Host<'_>) {
+        if !host.is_alone() {
+            return;
+        }
+        let unsaved = *self.saved.get_or_insert(host.history_mark()) != host.history_mark();
+        if unsaved != self.unsaved {
+            self.unsaved = unsaved;
+            host.emit(UNSAVED, &Unsaved { on: unsaved });
+        }
     }
 
     /// Does something to the build in hand, unless the world is standing it.
@@ -1153,14 +1205,21 @@ impl Build {
         }
     }
 
-    /// Writes what was copied to a file, all but the bytes of the files it
-    /// shows, which are `lengths` long.
-    fn write(&self, lengths: &[u64], host: &mut Host<'_>) {
-        let Some(copied) = &self.copied else {
-            return refuse(host, Refusal::Nothing);
+    /// Writes what was copied to a file, or all that was gathered, but the
+    /// bytes of the files it shows, which are `lengths` long. What was
+    /// gathered is saved then.
+    fn write(&mut self, lengths: &[u64], whole: bool, host: &mut Host<'_>) {
+        let (copied, mark) = match (whole, &self.whole, &self.copied) {
+            (true, Some((copied, mark)), _) => (copied, Some(*mark)),
+            (false, _, Some(copied)) => (copied, None),
+            _ => return refuse(host, Refusal::Nothing),
         };
         match copied.build.write(lengths) {
             Ok(head) => {
+                if mark.is_some() {
+                    self.saved = mark;
+                    self.whole = None;
+                }
                 let head = copy::base64(&head);
                 host.emit(WRITTEN, &Written { head });
             }
@@ -1349,9 +1408,14 @@ impl Plugin for Build {
                     refuse(host, reason);
                 }
             }
+            GATHER => {
+                if let Err(reason) = self.gather(host) {
+                    refuse(host, reason);
+                }
+            }
             WRITE => {
-                if let Some(Write { lengths }) = read(body, host) {
-                    self.write(&lengths, host);
+                if let Some(Write { lengths, whole }) = read(body, host) {
+                    self.write(&lengths, whole, host);
                 }
             }
             READ => {
@@ -1403,6 +1467,9 @@ impl Plugin for Build {
                 let (undo, redo) = host.history();
                 self.history = (undo, redo);
                 host.emit(HISTORY, &History { undo, redo });
+                if host.is_alone() {
+                    host.emit(UNSAVED, &Unsaved { on: self.unsaved });
+                }
             }
             _ => host.reject(format!("`{kind}` is no command of build")),
         }
@@ -1472,6 +1539,7 @@ impl Plugin for Build {
             self.say_over(host);
         }
         self.say_history(host);
+        self.say_unsaved(host);
     }
 
     fn busy(&self) -> bool {

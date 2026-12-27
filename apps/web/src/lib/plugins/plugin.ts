@@ -54,13 +54,13 @@ export interface Seam {
 	cover(cart: string): Promise<CartridgeCover | null>;
 }
 
-/** The seam of a plugin's view of a file alone: no world to ask, so what it reads is the files it gave. */
+/** The seam of a plugin's view of a file alone: no world to ask, so what it reads is the files the page keeps. */
 export type AloneSeam = Pick<Seam, 'command' | 'listen' | 'read'>;
 
 /** What a plugin's view of a file alone is mounted with (`routes/alone`): the engine runs with no world, and the plugin is on. */
 export interface AloneProps {
 	seam: AloneSeam;
-	/** Gives the engine a file by its name, `<sha256>.<kind>`, for a part that shows it. */
+	/** Hands the page a file by its name, `<sha256>.<kind>`, to keep, and for the engine to show. */
 	give(name: string, file: Blob): void;
 	/** Whether the person walks it with a body of their own; else an eye turns about it. */
 	walks: boolean;
@@ -75,6 +75,8 @@ export interface LayerProps {
 	online: boolean;
 	/** Whether that link was open and dropped: the page is opening it again, and the layer stays meanwhile. */
 	dropped: boolean;
+	/** Whether a file is seen alone, with no world round it (`routes/alone`): nobody else is there, and the page keeps the files. */
+	alone: boolean;
 	/** This client's own session, while online. */
 	me: number | null;
 	/**
@@ -153,7 +155,7 @@ export interface WebPlugin {
 	Settings?: Component<LayerProps>;
 	/**
 	 * Its view of a file alone, with no world round it: what the page at
-	 * `/alone` shows. Loaded by that page only.
+	 * `/alone` shows, beside the plugin's own layer. Loaded by that page only.
 	 */
 	alone?: () => Promise<Component<AloneProps>>;
 	/** The keys it asks for, for the help panel. */

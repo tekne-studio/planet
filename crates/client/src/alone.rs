@@ -6,6 +6,7 @@
 
 use glam::{DMat3, DQuat, DVec3, Vec3};
 use scene::{Camera, VolumeDraw};
+use seat::PLOT_BITS;
 use topology::{BLOCK_M, SurfacePoint};
 use voxel::{CHUNK, Cell, Span, Volumes};
 use worldgen::Generator;
@@ -32,6 +33,11 @@ const FARTHEST: f64 = 3.0;
 const LINE: f64 = 0.9;
 /// How far the sun has gone from noon, radians: a morning, with shadows.
 const MORNING: f64 = -0.75;
+/// How high over the ground what is seen alone stands, in blocks: clear of
+/// every hill its volumes hold, whose ground is not there.
+const ALOFT: i32 = 128;
+/// Blocks across the middle of an empty floor the eye takes in.
+const EMPTY_BLOCKS: i32 = 24;
 /// Blocks of floor past what stands on it, of its longer side, and at least.
 const MARGIN: f64 = 0.35;
 const MARGIN_MIN: i32 = 12;
@@ -48,7 +54,7 @@ pub(crate) struct Alone {
     /// The box of what is built, and the ways its `u` and `v` run, unit.
     span: Span,
     ways: [DVec3; 2],
-    /// Where the body was as this view was first opened: over dry land.
+    /// What is seen stands over it: over dry land, as high as the floor.
     home: Feet,
     /// Whether the body walks it.
     walks: bool,
@@ -64,6 +70,24 @@ pub(crate) struct Alone {
 }
 
 impl Alone {
+    /// Where what is seen alone stands, for a body whose feet are on dry
+    /// land: over the middle of their plot, and the box an eye looks at with
+    /// nothing there.
+    pub fn over(feet: Feet) -> (Feet, Span) {
+        let side = 1 << PLOT_BITS;
+        let middle = |n: f64| (n.floor() as i32 >> PLOT_BITS) * side + side / 2;
+        let [x, y] = [feet.point.u, feet.point.v].map(middle);
+        let z = (feet.height_m / BLOCK_M).round() as i32 + ALOFT;
+        let half = EMPTY_BLOCKS / 2;
+        let home = Feet {
+            seat: feet.seat,
+            point: SurfacePoint::new(feet.seat.sector(), f64::from(x), f64::from(y)),
+            height_m: f64::from(z) * BLOCK_M,
+        };
+        let empty = Span::between([x - half, y - half, z], [x + half, y + half, z + half]);
+        (home, empty)
+    }
+
     /// The view of a box of a seat's cells, its floor under them.
     pub fn of(home: Feet, span: Span, cells: &Cells, generator: &Generator) -> Alone {
         let seat = home.seat;
@@ -93,6 +117,20 @@ impl Alone {
             tilt: TILT,
             away: START,
         }
+    }
+
+    /// A column of each plot the floor is under: whole ones, so wherever
+    /// there is floor there is a volume to build in.
+    pub fn plots(&self) -> Vec<SurfacePoint> {
+        let floor = floor_under(self.span);
+        let along = |axis: usize| (floor.min[axis]..=floor.max[axis]).step_by(1 << PLOT_BITS);
+        let at = |x: i32, y: i32| {
+            let middle = |n: i32| f64::from(n + (1 << PLOT_BITS) / 2);
+            SurfacePoint::new(self.seat.sector(), middle(x), middle(y))
+        };
+        along(1)
+            .flat_map(|y| along(0).map(move |x| at(x, y)))
+            .collect()
     }
 
     pub fn home(&self) -> Feet {
@@ -170,20 +208,23 @@ impl Alone {
     }
 }
 
-/// The floor under a box: a slab one block thick that goes on past it.
+/// The floor under a box: a slab one block thick that goes on past it, to
+/// the sides of the plots it reaches into.
 fn floor_under(span: Span) -> Span {
     let [x, y, _] = span.size().map(f64::from);
     let margin = ((x.max(y) * MARGIN) as i32).max(MARGIN_MIN);
     let z = span.min[2] - 1;
+    let first = |n: i32| (n - margin) >> PLOT_BITS << PLOT_BITS;
+    let last = |n: i32| ((((n + margin) >> PLOT_BITS) + 1) << PLOT_BITS) - 1;
     Span::between(
-        [span.min[0] - margin, span.min[1] - margin, z],
-        [span.max[0] + margin, span.max[1] + margin, z],
+        [first(span.min[0]), first(span.min[1]), z],
+        [last(span.max[0]), last(span.max[1]), z],
     )
 }
 
 /// A slab of cells one thick, and the chunks it is in.
 fn slab_of(slab: Span) -> (Volumes, Vec<[i32; 3]>) {
-    let bits = seat::PLOT_BITS;
+    let bits = PLOT_BITS;
     let side = CHUNK as i32;
     let mut floor = Volumes::new(bits);
     let mut chunks = Vec::new();

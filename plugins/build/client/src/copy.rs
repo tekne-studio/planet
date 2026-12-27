@@ -7,9 +7,10 @@
 
 use buildfile::{Build, Ground};
 use client::{Feet, Host, PartId, Seat};
-use topology::{BLOCK_M, SurfacePoint};
+use topology::SurfacePoint;
 use voxel::{Cell, Span};
 
+use crate::stand::Stood;
 use crate::{Refusal, level};
 
 /// How far around the feet a copy may reach, in blocks, along each side of
@@ -64,8 +65,10 @@ pub struct Copied {
 /// A copy whose ground is still being read.
 pub struct Copying {
     seat: Seat,
-    /// The cell the feet are in: what the copy is counted from.
+    /// What the copy is counted from: the cell the feet are in.
     origin: [i32; 3],
+    /// What stands alone as it came, when that is what is copied.
+    stood: Option<Stood>,
     ground: Ground,
     rows: u32,
     copied: Copied,
@@ -81,16 +84,40 @@ impl Copying {
         host: &Host<'_>,
     ) -> Result<Copying, Refusal> {
         let span = around(feet, reach);
-        let seat = feet.seat;
-        let (cells, parts) = (host.cells(), host.parts());
-        if !cells.come() || cells.wanting(seat, span) {
+        if !host.cells().come() || host.cells().wanting(feet.seat, span) {
             return Err(Refusal::Far);
         }
-        let origin = [
-            span_floor(feet.point.u),
-            span_floor(feet.point.v),
-            level(feet),
-        ];
+        Copying::taken(feet.seat, span, under(feet), with_parts, host)
+    }
+
+    /// Copies all that stands where a build is seen alone, counted from
+    /// where the one that came stands, or from over the middle of the floor.
+    /// Over the ground that one came with, it says that ground again, so a
+    /// file opened and saved meets a hill as it did.
+    pub fn whole(home: Feet, stood: Option<Stood>, host: &Host<'_>) -> Result<Copying, Refusal> {
+        let everywhere = Span {
+            min: [i32::MIN / 2; 3],
+            max: [i32::MAX / 2; 3],
+        };
+        let origin = stood.as_ref().map_or(under(home), |stood| stood.at);
+        let mut copying = Copying::taken(home.seat, everywhere, origin, true, host)?;
+        if let Some(stood) = &stood {
+            copying.copied.build.generator = stood.generator;
+        }
+        copying.stood = stood;
+        Ok(copying)
+    }
+
+    /// Copies the cells of a box, and the parts whose anchor is in it if
+    /// asked, counted from a cell.
+    fn taken(
+        seat: Seat,
+        span: Span,
+        origin: [i32; 3],
+        with_parts: bool,
+        host: &Host<'_>,
+    ) -> Result<Copying, Refusal> {
+        let (cells, parts) = (host.cells(), host.parts());
         let from = |at: [i32; 3]| [0, 1, 2].map(|i| at[i] - origin[i]);
         let mut build = Build::new(host.generator_version());
         let mut cut = false;
@@ -104,9 +131,8 @@ impl Copying {
             }
         }
         // A part goes when its anchor is in the box: a part is never cut.
-        let reach_m = f64::from(reach as i32 + CUT) * BLOCK_M;
         let taken: Vec<(PartId, part::Part)> = parts
-            .near(seat, feet.point, reach_m)
+            .all()
             .filter(|(_, on, part)| {
                 let [u, v, _] = part.pose.at;
                 with_parts && *on == seat && span.contains([span_floor(u), span_floor(v), 0])
@@ -130,6 +156,7 @@ impl Copying {
         Ok(Copying {
             seat,
             origin,
+            stood: None,
             ground: Ground {
                 corner: low,
                 step: STEP,
@@ -145,6 +172,7 @@ impl Copying {
     /// What was copied, once all is read.
     pub fn more(&mut self, host: &Host<'_>, columns: usize) -> Option<Copied> {
         let Copying { seat, origin, .. } = *self;
+        let stood = self.stood.as_ref();
         let ground = &mut self.ground;
         let across = ground.across as usize;
         let read = ground.heights.len() / across;
@@ -154,7 +182,9 @@ impl Copying {
             ground.heights.extend((0..across).map(|column| {
                 let u = origin[0] + ground.corner[0] + column as i32 * STEP as i32;
                 let point = SurfacePoint::new(seat.sector(), f64::from(u), f64::from(v));
-                (host.ground(seat, point) - f64::from(origin[2])) as f32
+                let came = stood.and_then(|stood| stood.ground([u, v]));
+                let height = came.unwrap_or_else(|| host.ground(seat, point));
+                (height - f64::from(origin[2])) as f32
             }));
         }
         if ground.heights.len() < across * self.rows as usize {
@@ -164,6 +194,12 @@ impl Copying {
         copied.build.ground = Some(ground.clone());
         Some(copied)
     }
+}
+
+/// The cell some feet are in.
+fn under(feet: Feet) -> [i32; 3] {
+    let SurfacePoint { u, v, .. } = feet.point;
+    [span_floor(u), span_floor(v), level(feet)]
 }
 
 fn span_floor(at: f64) -> i32 {

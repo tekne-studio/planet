@@ -5,36 +5,50 @@
  * the engine. Opened again, the engine reads the head, and each file inside
  * is held to its name before anything of it is sent to a world.
  */
+import { hashOf } from '$lib/files';
 import { Refused } from '$lib/instance';
 import type { AloneSeam, Seam } from '$lib/plugins/plugin';
-import { parseCopied, parseNeeds, parseRefused, parseWritten, type Copied } from './protocol';
+import { parseCopied, parseNeeds, parseRefused, parseWritten, type Copied, type Refusal } from './protocol';
 
 /** The name a saved build is given: the day it was saved. */
 export const nameOf = (day: Date): string => `build-${day.toISOString().slice(0, 10)}.build`;
 
-/** The head the engine writes for what was copied, its files that long. Throws a `Refused` with why it wrote none. */
-function headOf(seam: AloneSeam, lengths: number[]): Promise<Uint8Array<ArrayBuffer>> {
-	return new Promise((written, failed) => {
+/** Asks the engine for something, and waits on what `read` makes of its events. Throws a `Refused` with why it refused, or `otherwise` for a reason with no words here. */
+function ask<Answer>(
+	seam: AloneSeam,
+	command: [kind: string, body?: Record<string, unknown>],
+	read: (kind: string, event: Record<string, unknown>) => Answer | null,
+	otherwise: Refusal
+): Promise<Answer> {
+	return new Promise((answered, failed) => {
 		const stop = seam.listen((kind, event) => {
-			const head = kind === 'written' ? parseWritten(event) : null;
-			const refused = kind === 'refused' ? parseRefused(event) : null;
-			if (!head && !refused) return;
+			const answer = read(kind, event);
+			if (answer === null && kind !== 'refused') return;
 			stop();
-			if (head) written(head);
-			else failed(new Refused(refused ?? 'nothing'));
+			if (answer !== null) answered(answer);
+			else failed(new Refused(parseRefused(event) ?? otherwise));
 		});
-		seam.command('write', { lengths });
+		seam.command(...command);
 	});
 }
 
-/** The whole file of what was copied. Throws a `Refused`: `unreachable` when the world did not give a file it shows. */
-export async function buildFile(seam: AloneSeam, copied: Copied): Promise<Blob> {
+/** The whole file of what was copied, or of what was gathered, the `whole` of what is seen alone. Throws a `Refused`: `unreachable` when a file it shows could not be read. */
+export async function buildFile(seam: AloneSeam, copied: Copied, whole = false): Promise<Blob> {
 	const files = await Promise.all(copied.files.map((name) => seam.read(`asset://${name}`)));
-	const head = await headOf(
-		seam,
-		files.map((file) => file.size)
-	);
+	const lengths = files.map((file) => file.size);
+	const head = await ask(seam, ['write', { lengths, whole }], (kind, event) => (kind === 'written' ? parseWritten(event) : null), 'nothing');
 	return new Blob([head, ...files], { type: 'application/octet-stream' });
+}
+
+/** The whole file of all that is seen alone, as it stands now. */
+export async function aloneFile(seam: AloneSeam): Promise<Blob> {
+	const gathered = await ask(seam, ['gather'], (kind, event) => (kind === 'gathered' ? parseCopied(event) : null), 'nothing');
+	return buildFile(seam, gathered, true);
+}
+
+/** Shows what was read from a file alone, in place of all that was there. */
+export async function seeAlone(seam: AloneSeam): Promise<void> {
+	await ask(seam, ['alone'], (kind) => (kind === 'stood' ? true : null), 'damaged');
 }
 
 /** The files a build brings along, each by its name, `<sha256>.<kind>`. */
@@ -42,8 +56,6 @@ export type Along = Map<string, Blob>;
 
 /** The first bytes that say how many more it takes to read a build. */
 const HEAD = 48;
-
-const hex = (bytes: ArrayBuffer): string => [...new Uint8Array(bytes)].map((byte) => byte.toString(16).padStart(2, '0')).join('');
 
 /** Some first bytes as the seam carries them, base64. */
 async function base64(bytes: Blob): Promise<string> {
@@ -56,17 +68,8 @@ async function base64(bytes: Blob): Promise<string> {
 /** Asks the engine to read a build off the first bytes of a file: what it holds, or how many bytes it takes. */
 async function readHead(seam: AloneSeam, file: Blob, bytes: number): Promise<Copied | number> {
 	const head = await base64(file.slice(0, bytes));
-	return new Promise((read, failed) => {
-		const stop = seam.listen((kind, event) => {
-			const answer = kind === 'copied' ? parseCopied(event) : kind === 'needs' ? parseNeeds(event) : null;
-			const refused = kind === 'refused' ? parseRefused(event) : null;
-			if (answer === null && !refused) return;
-			stop();
-			if (answer !== null) read(answer);
-			else failed(new Refused(refused ?? 'format'));
-		});
-		seam.command('read', { head, length: file.size });
-	});
+	const read = (kind: string, event: Record<string, unknown>) => (kind === 'copied' ? parseCopied(event) : kind === 'needs' ? parseNeeds(event) : null);
+	return ask(seam, ['read', { head, length: file.size }], read, 'format');
 }
 
 /** Opens a build saved to a file: what it holds, and the files it brings. Throws a `Refused` with why it is none: `format`, `newer`, `damaged`, `size`, `nothing`. */
@@ -78,8 +81,7 @@ export async function openFile(seam: AloneSeam, file: Blob): Promise<{ copied: C
 	for (const [at, name] of read.files.entries()) {
 		const [from, bytes] = read.inside[at] ?? [0, 0];
 		const held = file.slice(from, from + bytes);
-		const hash = hex(await crypto.subtle.digest('SHA-256', await held.arrayBuffer()));
-		if (hash !== name.split('.')[0]) throw new Refused('damaged');
+		if ((await hashOf(held)) !== name.split('.')[0]) throw new Refused('damaged');
 		along.set(name, held);
 	}
 	return { copied: read, along };
