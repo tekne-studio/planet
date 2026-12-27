@@ -142,6 +142,17 @@ pub trait Plugin {
     /// The world switched it off: what it gave the body is taken back after
     /// this, the thing in the body's hand too. It says what it must.
     fn off(&mut self, _host: &mut Host<'_>) {}
+
+    /// The link to the world dropped, and a front end opens it again: it
+    /// puts down what the world was doing for it. What is the hand's own it
+    /// may keep, for [`Plugin::back`]; by default it puts down everything.
+    fn lost(&mut self, host: &mut Host<'_>) {
+        self.rest(host);
+    }
+
+    /// The world it lost speaks again, and has it on: it takes up what it
+    /// kept, as far as the level it is welcomed at lets it.
+    fn back(&mut self, _host: &mut Host<'_>) {}
 }
 
 /// The eye a hand aims from: where the camera is, how it looks, and where
@@ -1293,6 +1304,10 @@ impl Host<'_> {
     pub fn clear_m(&self, from: DVec3, toward: DVec3, reach_m: f64) -> f64 {
         let hidden_m = self.lent.cells.hides_m(from, toward, reach_m);
         let reach_m = hidden_m.map_or(reach_m, |hidden_m| hidden_m.min(reach_m));
+        // Seen alone, what is built stands on no ground.
+        if self.is_alone() {
+            return reach_m;
+        }
         self.bodies_near(from, toward, reach_m)
             .filter_map(|body| {
                 let ground = match body {
@@ -1476,6 +1491,8 @@ struct Plugged {
     plugin: Box<dyn Plugin>,
     /// Whether the world this client is in has it on, at this version.
     on: bool,
+    /// Whether it was on when the link dropped, and no world spoke since.
+    lost: bool,
     /// The keys it asked for when it was plugged in.
     keys: Vec<KeyAsk>,
 }
@@ -1492,6 +1509,7 @@ impl Plugins {
         self.held.push(Plugged {
             plugin,
             on: false,
+            lost: false,
             keys,
         });
     }
@@ -1506,14 +1524,19 @@ impl Plugins {
         mut lent: Lent<'_>,
     ) -> (Vec<PluginOn>, Vec<String>) {
         let mut apart = Vec::new();
+        let before = *lent.pointer;
         for held in &mut self.held {
             let said = spoken.iter().find(|said| said.name == held.plugin.name());
             let on = said.is_some_and(|said| said.version == held.plugin.version());
+            let lost = std::mem::take(&mut held.lost);
             if held.on && !on {
+                switch_off(held, lent.again(), |plugin, host| plugin.rest(host));
+            } else if lost {
                 let mut host = lent.again().host(held.plugin.name());
-                held.plugin.off(&mut host);
-                host.grasp(None);
-                rest(held, lent.again());
+                match on {
+                    true => held.plugin.back(&mut host),
+                    false => held.plugin.rest(&mut host),
+                }
             }
             held.on = on;
             if let Some(said) = said.filter(|_| !on) {
@@ -1525,12 +1548,18 @@ impl Plugins {
                 ));
             }
         }
+        self.handed(before, lent);
         (self.on(), apart)
     }
 
-    /// No world has spoken: every plugin is off.
-    pub(crate) fn hush(&mut self, lent: Lent<'_>) -> Vec<PluginOn> {
-        self.speak(&[], lent).0
+    /// The link dropped, and no world speaks: every plugin is off.
+    pub(crate) fn hush(&mut self, mut lent: Lent<'_>) -> Vec<PluginOn> {
+        for held in self.held.iter_mut().filter(|held| held.on) {
+            switch_off(held, lent.again(), |plugin, host| plugin.lost(host));
+            held.on = false;
+            held.lost = true;
+        }
+        self.on()
     }
 
     /// Stands in for a world's word: every plugin plugged in is on, at the
@@ -1749,13 +1778,35 @@ impl Plugins {
     }
 }
 
+/// Tells a plugin it is off, and takes back what it gave the body and what
+/// it had in hand, `resting` how it puts that down.
+fn switch_off(
+    held: &mut Plugged,
+    mut lent: Lent<'_>,
+    resting: impl FnOnce(&mut dyn Plugin, &mut Host<'_>),
+) {
+    let mut host = lent.again().host(held.plugin.name());
+    held.plugin.off(&mut host);
+    host.grasp(None);
+    put_away(held, lent, resting);
+}
+
+/// Has a plugin rest, and takes back what it was lent.
+fn rest(held: &mut Plugged, lent: Lent<'_>) {
+    put_away(held, lent, |plugin, host| plugin.rest(host));
+}
+
 /// Has a plugin put down what it had in hand, and takes back from it what a
 /// host lends one plugin at a time: the pointer, the controls, the ghost and
 /// the guides. The body's hand keeps its thing, as the body keeps its way.
-fn rest(held: &mut Plugged, lent: Lent<'_>) {
+fn put_away(
+    held: &mut Plugged,
+    lent: Lent<'_>,
+    resting: impl FnOnce(&mut dyn Plugin, &mut Host<'_>),
+) {
     let mut host = lent.host(held.plugin.name());
     let had_pointer = host.pointing();
-    held.plugin.rest(&mut host);
+    resting(held.plugin.as_mut(), &mut host);
     host.let_controls_go();
     host.draw(Vec::new());
     host.offer(Vec::new());

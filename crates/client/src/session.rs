@@ -16,6 +16,10 @@ const HEARTBEAT_S: f64 = 2.0;
 /// The server says something at least every two seconds; nothing for this
 /// long means the link is gone whatever the socket thinks.
 const SILENCE_S: f64 = 10.0;
+/// The most of one frame that counts as silence. A page in the background
+/// draws nothing for minutes while its socket still hears: the frame it wakes
+/// with is long, and says nothing of the server.
+const LISTENED_S: f64 = 1.0;
 
 /// What the client wants the shell to do with the socket.
 #[derive(Clone, PartialEq, Eq, Debug)]
@@ -113,7 +117,7 @@ impl Session {
             return false;
         }
         self.since_sent_s += dt;
-        self.since_heard_s += dt;
+        self.since_heard_s += dt.min(LISTENED_S);
         self.since_heard_s > SILENCE_S
     }
 

@@ -361,7 +361,7 @@ impl Standing {
     }
 
     /// Works its place out again from the start.
-    fn again(&mut self) {
+    pub fn again(&mut self) {
         self.at = None;
         self.wanted = false;
     }

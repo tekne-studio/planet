@@ -1507,6 +1507,35 @@ impl Plugin for Build {
             self.take(None, host);
         }
     }
+
+    /// The tool, the reach, the copy and the build in hand are the hand's
+    /// own and stay; what the world was asked and what there was to take
+    /// back went with the session.
+    fn lost(&mut self, host: &mut Host<'_>) {
+        self.laying = None;
+        self.copying = None;
+        self.landing = false;
+        self.asked = false;
+        self.using = false;
+        self.over = false;
+        self.cancel();
+        self.flight = None;
+        self.survey = None;
+        self.lays = None;
+        if let Some(standing) = &mut self.standing {
+            standing.again();
+        }
+        self.say_history(host);
+    }
+
+    fn back(&mut self, host: &mut Host<'_>) {
+        if !host.may_change() {
+            return self.rest(host);
+        }
+        host.point(self.tool.is_some() || self.standing.is_some());
+        host.pass(self.tool.is_some());
+        self.say_hand(host);
+    }
 }
 
 #[cfg(test)]

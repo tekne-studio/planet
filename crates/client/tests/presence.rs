@@ -354,6 +354,18 @@ fn silence_ends_the_link() {
     assert!(client.drain_outbound().contains(&Outbound::Close));
 }
 
+/// A tab in the background draws no frame, and its first one back is as long
+/// as it was away: the server is heard only between frames, so that one says
+/// nothing of its silence.
+#[test]
+fn one_long_frame_is_no_silence() {
+    let mut client = Client::new(Recipe::new(1)).unwrap();
+    client.link_opened();
+    client.receive(&welcome(&client, 1, vec![]));
+    client.update(60.0, &mut Input::default());
+    assert!(!client.drain_outbound().contains(&Outbound::Close));
+}
+
 #[test]
 fn heads_are_anchored_on_the_screen_while_online() {
     let mut client = Client::new(Recipe::new(1)).unwrap();

@@ -10,6 +10,8 @@
 	import type { Recipe } from '$lib/world';
 	import { onMount } from 'svelte';
 	import { replaceState } from '$app/navigation';
+	import { Acting } from './acts.svelte';
+	import ActingDrawn from './Acting.svelte';
 	import EngineView from './EngineView.svelte';
 	import Graphics from './Graphics.svelte';
 	import Readout from './Readout.svelte';
@@ -18,15 +20,9 @@
 	import Waiting from './Waiting.svelte';
 	import Markers from './Markers.svelte';
 	import Nametags from './Nametags.svelte';
-	import PromptLine from './Prompt.svelte';
-	import Controls from './Controls.svelte';
 	import Place from './Place.svelte';
 	import Settings from './Settings.svelte';
 	import Touch from './Touch.svelte';
-	import Pad from './Pad.svelte';
-	import StickDrawn from './Stick.svelte';
-	import type { Control } from './controls';
-	import { padded, pressedBy } from './reads';
 	import Buttons from './Buttons.svelte';
 	import { layerProps, type LayerProps, type Reads, type Switched } from '$lib/plugins/plugin';
 	import {
@@ -38,7 +34,6 @@
 		NAME_CHARS,
 		type Anchor,
 		type CartridgeCover,
-		type Clear,
 		type Label,
 		type Waiting as WaitingGame,
 		type Marker,
@@ -53,10 +48,7 @@
 		type PluginEvent,
 		type PluginOn,
 		type Presets,
-		type Prompt,
-		type PromptAt,
-		type SessionStatus,
-		type Stick
+		type SessionStatus
 	} from './index';
 	import { filled, gameChosen, hiddenMarkers, living, loudnessDefaults, matching, presetName, readGame, readLoudness, readoutOn, type Game, type Picture, type PresetName } from './settings';
 	import type { Chosen } from '$lib/avatar-view';
@@ -189,24 +181,8 @@
 
 	let view = $state<ReturnType<typeof EngineView>>();
 	let mode = $state<Mode>('walk');
-	/** What the prompt offers in front of the body, as the engine last said. */
-	let prompt = $state.raw<Prompt | null>(null);
-	/** Where its point is on the screen, and where it hangs over it, while it is a point in view. */
-	let promptAt = $state.raw<PromptAt | null>(null);
-	/** How far its ring has closed, while a hold is held; and how many taps and holds acted on it, each felt on the card. */
-	let ring = $state<number | null>(null);
-	let taps = $state(0);
-	/** The plugin the controls are lent to: the keys are its, and the bar says them. */
-	let holder = $state<string | null>(null);
-	/** Whether it reads the pointer: a finger on the part the pad leaves clear is then the world's. */
-	let readsPointer = $state(false);
-	/** Whether they came back unasked while the person played: the console's keys press nothing until Esc. */
-	let stopped = $state(false);
-	/** Whether the page is the game's: lent, or a game stopped under the person's keys. */
-	const lent = $derived(holder !== null || stopped);
-	/** What of the controls it reads, which the bar and the pad show. */
-	let holding = $state.raw<Control[]>([]);
-	let holds = $state(0);
+	/** What the prompt offers, and the controls while they are lent. */
+	const acting = new Acting();
 	let stats = $state<Extract<EngineEvent, { type: 'stats' }>>();
 	/** How long the world's day is, as the engine last said it. */
 	let day = $state<Extract<EngineEvent, { type: 'day' }>>();
@@ -221,10 +197,6 @@
 	/** What the plugins point out, and where each shown is for the eye, as the engine last said. */
 	let markers = $state.raw<Marker[]>([]);
 	let markersAt = $state.raw<MarkerAt[]>([]);
-	/** The stick a finger holds, while one does. */
-	let stick = $state.raw<Stick | null>(null);
-	/** What a touch screen's pad leaves clear of the stage, where a game played goes, while it is in. */
-	let clear = $state.raw<Clear | null>(null);
 	/** Whether this session builds here: a level that builds, on a screen that is no touch screen. */
 	const building = $derived(builds(level) && !touch.current);
 
@@ -237,12 +209,16 @@
 	let spoken = $state.raw<PluginOn[] | null>(null);
 	const isOn = (name: string) => spoken?.some((on) => on.name === name) ?? false;
 	const mounted = $derived(plugins.filter((plugin) => isOn(plugin.name)));
+	// A link that drops takes every plugin off until it is back. What a person
+	// had open over the world stays open meanwhile: the layers are those of
+	// the last world said.
+	let met = $state(false);
+	let layered = $state.raw<PluginOn[]>([]);
+	const layersOn = $derived(plugins.filter((plugin) => layered.some((on) => on.name === plugin.name)));
 	/** Whether the world has life: as the page read it before the start, then as the world states it, live. */
 	const lifeOn = $derived(spoken ? living(spoken) : life);
-	/** The holder's words, for its controls. */
-	const holderWords = $derived(mounted.find((plugin) => plugin.name === holder)?.words);
 	/** A touch screen's pad stands in for the world's thumbs while the controls are lent, leaving among its buttons. */
-	const pad = $derived(touch.current && lent);
+	const pad = $derived(touch.current && acting.lent);
 	// What a world's admin switches: the life of a world, a system of the
 	// core, then the plugins. The world says which are on, for both alike.
 	const switched: readonly Switched[] = [{ name: lifeLine, label: () => t('engine.life') }, ...plugins];
@@ -254,6 +230,7 @@
 	/** Where every plugin's layer and button read the core's readings. */
 	const reads: Reads = {
 		online: () => session === 'online',
+		dropped: () => met && session !== 'online',
 		me: () => me,
 		builds: () => building,
 		touch: () => touch.current,
@@ -261,7 +238,7 @@
 		peers: () => peers,
 		anchors: () => anchors,
 		mode: () => mode,
-		lent: () => lent,
+		lent: () => acting.lent,
 		speed_mps: () => stats?.speed_mps ?? null,
 		altitude_m: () => stats?.altitude_m ?? null,
 		pace: () => stats?.pace ?? null
@@ -278,7 +255,7 @@
 	}
 
 	/** Whether the buttons over the world show: on every screen, while the controls are the body's own. */
-	const buttons = $derived(!lent);
+	const buttons = $derived(!acting.lent);
 
 	/** The seam under a plugin's name. */
 	function seamOf(plugin: string): Seam {
@@ -635,7 +612,7 @@
 		// The graphics dialog has the keys while it is open.
 		if (event.defaultPrevented || dialog || dressing) return;
 		if (event.key === 'Escape' && opened) return show(null);
-		if (event.repeat || event.ctrlKey || event.metaKey || event.altKey || lent || typing(event.target)) return;
+		if (event.repeat || event.ctrlKey || event.metaKey || event.altKey || acting.lent || typing(event.target)) return;
 		if (event.code !== 'KeyO') return;
 		toggle('settings');
 		if (opened === 'settings') view?.release();
@@ -647,45 +624,31 @@
 
 	function receive(event: EngineEvent | PluginEvent) {
 		if (event.type === 'pointer_changed' && event.plugin) opened = null;
-		if (event.type === 'controls_changed') {
-			holder = event.plugin;
-			readsPointer = event.pointer;
-			stopped = event.stopped;
-			holding = pressedBy(event.controls);
-			if (holder) opened = null;
-		}
+		acting.hear(event);
+		if (event.type === 'controls_changed' && event.plugin) opened = null;
 		if (isPluginEvent(event)) return heard(event);
 		if (event.type === 'ready') onready?.(event.generator_version);
 		else if (event.type === 'mode_changed') mode = event.mode;
-		else if (event.type === 'prompt') {
-			prompt = event.prompt;
-			promptAt = null;
-		} else if (event.type === 'prompt_at') promptAt = event;
-		else if (event.type === 'acted') {
-			if (event.plugin === prompt?.plugin && event.id === prompt.id) {
-				if (event.act === 'tap') taps += 1;
-				else holds += 1;
-			}
-		} else if (event.type === 'ring') {
-			ring = event.closed;
-		}
 		else if (event.type === 'stats') stats = event;
 		else if (event.type === 'day') {
 			day = event;
 			choosing = false;
 		} else if (event.type === 'session') {
 			session = event.status;
+			met ||= session === 'online';
 			// An ask on its way went with the link.
 			if (session !== 'online') choosing = false;
 			me = event.session;
 		} else if (event.type === 'peers') peers = event.peers;
-		else if (event.type === 'statement') spoken = event.plugins;
+		else if (event.type === 'statement') {
+			spoken = event.plugins;
+			if (!met || session === 'online') layered = event.plugins;
+		}
 		else if (event.type === 'anchors') anchors = event.anchors;
 		else if (event.type === 'labels') labels = event.labels;
 		else if (event.type === 'waiting') waiting = event.waiting;
 		else if (event.type === 'markers_changed') markers = event.markers;
 		else if (event.type === 'markers_at') markersAt = event.at;
-		else if (event.type === 'stick') stick = event.stick;
 		else if (event.type === 'palette') palette = event.colors;
 		else if (event.type === 'effects_changed') effects = event.effects;
 		else if (event.type === 'pet') hearPet(event.pet);
@@ -815,7 +778,7 @@
 				onfailed={retry}
 				effects={wanted}
 				{loudness}
-				clear={pad ? clear : null}
+				clear={pad ? acting.clear : null}
 				covered={dressing}
 				hiddenMarkers={hidden}
 				onevent={receive}
@@ -859,7 +822,7 @@
 	<Labels {labels} />
 	<Waiting {waiting} />
 	<Markers {markers} at={markersAt} plugins={mounted} oncommand={(command) => view?.command(command)} />
-	{#each mounted as plugin (plugin.name)}
+	{#each layersOn as plugin (plugin.name)}
 		{#if plugin.Layer}
 			<plugin.Layer {...layerOf(plugin.name)} />
 		{/if}
@@ -885,30 +848,9 @@
 			{@render children()}
 		</Panel>
 	{/if}
-	{#if stopped}
-		<Controls stopped touch={touch.current} />
-	{:else if holder && !touch.current}
-		<Controls controls={holding} words={holderWords} />
-	{/if}
-	{#if !pad}
-		<PromptLine {prompt} at={promptAt} {ring} {taps} pulse={holds} plugins={mounted} touch={touch.current} onkey={(down) => view?.key('KeyE', down)} />
-	{/if}
-	{#if touch.current}
-		{#if stick}
-			<StickDrawn {stick} />
-		{/if}
-		{#if pad}
-			<Pad
-				controls={padded(holding)}
-				sticking={stick !== null}
-				reading={readsPointer}
-				words={holderWords}
-				onkey={(code, down) => view?.key(code, down)}
-				onclear={(part) => (clear = part)}
-			/>
-		{:else}
-			<Touch flying={mode === 'fly' || (mode.startsWith('ride.') && (stats?.flying ?? false))} onkey={(code, down) => view?.key(code, down)} />
-		{/if}
+	<ActingDrawn {acting} plugins={mounted} touch={touch.current} onkey={(code, down) => view?.key(code, down)} />
+	{#if touch.current && !pad}
+		<Touch flying={mode === 'fly' || (mode.startsWith('ride.') && (stats?.flying ?? false))} onkey={(code, down) => view?.key(code, down)} />
 	{/if}
 	<Help
 		plugins={mounted}

@@ -225,6 +225,45 @@ fn the_world_says_who_builds() {
     assert!(client.pointing());
 }
 
+/// The last thing building said of a kind since the last look, if it did.
+fn last_said(client: &mut Client, kind: &str) -> Option<serde_json::Value> {
+    let events = client.drain_events().into_iter().rev();
+    let mut said = events.filter_map(|event| match event {
+        Event::Plugin(event) => Some(event),
+        _ => None,
+    });
+    said.find(|event| event["type"] == kind)
+}
+
+#[test]
+fn a_link_that_drops_and_comes_back_leaves_the_tool_in_hand() {
+    let mut client = alone();
+    client.link_opened();
+    client.receive(&welcome(&client, protocol::Level::Builder));
+    client.command_json(TAKE_CREATE);
+    assert!(client.pointing());
+    client.drain_events();
+
+    // Dropped, nothing can be built, and nothing says the tool was put down.
+    client.link_closed();
+    assert!(!client.pointing());
+    assert_eq!(last_said(&mut client, "build.hand"), None);
+
+    client.link_opened();
+    client.receive(&welcome(&client, protocol::Level::Builder));
+    assert!(client.pointing(), "the tool is in hand again");
+    let hand = last_said(&mut client, "build.hand").expect("said again");
+    assert_eq!(hand["tool"], "create");
+
+    // Back as someone who builds nothing, the tool is put down.
+    client.link_closed();
+    client.link_opened();
+    client.receive(&welcome(&client, protocol::Level::Anonymous));
+    assert!(!client.pointing());
+    let hand = last_said(&mut client, "build.hand").expect("said");
+    assert_eq!(hand["tool"], serde_json::Value::Null);
+}
+
 #[test]
 fn building_hears_the_keys_it_asked_for_by_name() {
     let mut client = rehearsed();

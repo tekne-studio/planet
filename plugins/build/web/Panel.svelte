@@ -1,5 +1,5 @@
 <script lang="ts">
-	import { Alert, Button, Checkbox, IconButton, Palette, Panel, Segmented } from '$lib/ds';
+	import { Alert, Button, Checkbox, IconButton, Palette, Panel, Segmented, Spinner } from '$lib/ds';
 	import { t as core } from '$lib/i18n';
 	import Placing from './Placing.svelte';
 	import { bases, edges, finishes, platforms, reaches, stairDepths, stairSteps, stairWidths, tools, ways, type Base, type Brought, type Copied, type Edge, type Finish, type Footing, type Refusal, type Stairs, type Tool } from './protocol';
@@ -50,6 +50,8 @@
 		busy: 'copy' | 'save' | 'open' | 'stand' | null;
 		/** Whether the world did not give a file the copy shows, or take one the build brings. */
 		failed: 'unread' | 'unsent' | null;
+		/** Whether the link to the world dropped: nothing is asked of it until it is back. */
+		dropped: boolean;
 		onbuild: (tool: Tool | null) => void;
 		onpaint: (paint: number) => void;
 		onfinish: (finish: Finish) => void;
@@ -104,6 +106,7 @@
 		brought,
 		busy,
 		failed,
+		dropped,
 		onbuild,
 		onpaint,
 		onfinish,
@@ -177,122 +180,125 @@
 	<Panel title={t('title')} corner="bottom-right">
 		{#snippet aside()}
 			<div class="head">
-				<IconButton icon="undo-2" label="{t('undo')} · {t('hint.undo.keys')}" disabled={!history.undo} onclick={onundo} />
-				<IconButton icon="redo-2" label="{t('redo')} · {t('hint.redo.keys')}" disabled={!history.redo} onclick={onredo} />
+				<IconButton icon="undo-2" label="{t('undo')} · {t('hint.undo.keys')}" disabled={dropped || !history.undo} onclick={onundo} />
+				<IconButton icon="redo-2" label="{t('redo')} · {t('hint.redo.keys')}" disabled={dropped || !history.redo} onclick={onredo} />
 				<IconButton icon="x" label="{core('common.close')} · Esc" onclick={() => onbuild(null)} />
 			</div>
 		{/snippet}
-		{#if brought}
-			<h3>{t('bring.title')}</h3>
-			<Placing {brought} standing={busy === 'stand'} {onturn} {onshift} {onmeet} {onhold} {onstand} {ondrop} />
-		{:else}
-			<div class="tools">
-				<Segmented options={toolOptions} value={tool} label={t('tool')} onselect={(value) => onbuild(value)} />
-			</div>
-		{/if}
-		{#if !brought && tool === 'platform'}
-			<section>
-				<h3>{t('size')}</h3>
-				<Segmented options={platformOptions} value={String(platform)} label={t('size')} onselect={(value) => onplatform(Number(value))} />
-				<div class="lay" role="group" aria-label={t('platform.lay')}>
-					{#each bases as base (base)}
-						<Button variant="ghost" type="button" onclick={() => onlay(base)}>{t(`lay.${base}`)}</Button>
-					{/each}
+		{#if dropped}<p role="status"><Spinner /> {t('dropped')}</p>{/if}
+		<div class="body" inert={dropped}>
+			{#if brought}
+				<h3>{t('bring.title')}</h3>
+				<Placing {brought} standing={busy === 'stand'} {onturn} {onshift} {onmeet} {onhold} {onstand} {ondrop} />
+			{:else}
+				<div class="tools">
+					<Segmented options={toolOptions} value={tool} label={t('tool')} onselect={(value) => onbuild(value)} />
 				</div>
-			</section>
-		{:else if !brought && tool === 'stairs'}
-			<section>
-				<div class="row">
-					<span>{t('stairs.way')}</span>
-					<Segmented options={wayOptions} value={stairs.way} label={t('stairs.way')} onselect={(way) => onstairs({ ...stairs, way })} />
-				</div>
-				<div class="row">
-					<span>{t('stairs.width')}</span>
-					<Segmented options={numbers(stairWidths)} value={String(stairs.width)} label={t('stairs.width')} onselect={(n) => onstairs({ ...stairs, width: Number(n) })} />
-				</div>
-				<div class="row">
-					<span>{t('stairs.steps')}</span>
-					<Segmented options={stepOptions} value={String(stairs.steps ?? '')} label={t('stairs.steps')} onselect={(n) => onstairs({ ...stairs, steps: n ? Number(n) : null })} />
-				</div>
-				<div class="row">
-					<span>{t('stairs.depth')}</span>
-					<Segmented options={numbers(stairDepths)} value={String(stairs.depth)} label={t('stairs.depth')} onselect={(n) => onstairs({ ...stairs, depth: Number(n) })} />
-				</div>
-				<div class="pair" role="group" aria-label={t('platform.lay')}>
-					<Button variant="ghost" type="button" onclick={() => onclimb(false)}>{t('stairs.open')}</Button>
-					<Button variant="ghost" type="button" onclick={() => onclimb(true)}>{t('lay.solid')}</Button>
-				</div>
-			</section>
-		{:else if !brought && tool === 'volume'}
-			<section>
-				<h3>{t('copy.around')}</h3>
-				<Segmented options={reachOptions} value={String(reach ?? '')} label={t('copy.around')} onselect={(value) => onreach(Number(value))} />
-				<Checkbox checked={withItems} onchange={setItems}>{t('copy.items')}</Checkbox>
-				<div class="pair">
-					<Button variant="ghost" type="button" disabled={reach === null || busy === 'save'} loading={busy === 'copy'} onclick={() => oncopy(withItems)}>{t('copy')}</Button>
-					<Button variant="ghost" type="button" disabled={!copied || busy !== null} onclick={onbring}>{t('copy.bring')}</Button>
-				</div>
-				{#if copied}
-					<p role="status">{t('copy.holds', { cells: copied.cells, parts: copied.parts, files: copied.files.length })}</p>
-					{#if copied.cut}<Alert variant="info">{t('copy.cut')}</Alert>{/if}
-					{#if copied.astray}<Alert variant="info">{t('copy.astray', { n: copied.astray })}</Alert>{/if}
-				{/if}
-			</section>
-			<section>
-				<h3>{t('bring.file')}</h3>
-				<Button variant="ghost" type="button" disabled={busy !== null && busy !== 'open'} loading={busy === 'open'} onclick={() => picker?.click()}>{t('bring.open')}</Button>
-				<Button variant="ghost" type="button" disabled={!copied} loading={busy === 'save'} onclick={onsave}>{t('copy.save')}</Button>
-				<Button variant="ghost" type="button" disabled={!copied || busy !== null} onclick={onalone}>{t('alone.open')}</Button>
-				<input bind:this={picker} type="file" accept=".build" hidden onchange={chosen} />
-			</section>
-			<section>
-				<h3>{t('volume')}</h3>
-				{#if volume}
-					<Button variant="danger" type="button" onclick={() => onclosevolume(itemsToo)}>{t('close')}</Button>
-					<Checkbox checked={itemsToo} onchange={(on) => (itemsToo = on)}>{t('close.items')}</Checkbox>
-				{:else}
-					<Button
-						variant="ghost"
-						type="button"
-						onclick={onopenvolume}
-						onpointerenter={() => onoutline(true)}
-						onpointerleave={() => onoutline(false)}
-						onfocus={() => onoutline(true)}
-						onblur={() => onoutline(false)}
-					>
-						{t('open')}
-					</Button>
-				{/if}
-			</section>
-		{/if}
-		{#if failed}
-			<Alert variant="danger">{t(failed === 'unread' ? 'copy.unread' : 'bring.unsent')}</Alert>
-		{/if}
-		{#if refused && refused !== brought?.refusal}
-			<Alert variant="info">{t(`refused.${refused}`)}</Alert>
-		{/if}
-		{#if !brought && tool !== 'delete' && tool !== 'volume'}
-			<section>
-				<h3>{t('material')}</h3>
-				<Palette colors={palette} {paint} {finish} {edge} label={t('paint')} pick={(n) => t('paint.pick', { n: String(n) })} onpick={onpaint} />
-				<div class="row">
-					<span>{t('finish')}</span>
-					<Segmented options={finishOptions} value={finish} label={t('finish')} onselect={onfinish} />
-				</div>
-				<div class="row">
-					<span>{t('edge')}</span>
-					<Segmented options={edgeOptions} value={edge} label={t('edge')} onselect={onedge} />
-				</div>
-			</section>
-		{/if}
-		{#if stroke}
-			<p class="foot count">
-				{t('stroke.size', { x: stroke[0], y: stroke[1], z: stroke[2] })}
-				<span>{t('stroke.cells', { n: stroke[0] * stroke[1] * stroke[2] })}</span>
-			</p>
-		{:else if !brought}
-			<p class="foot">{t(tool === 'platform' ? 'help.platform' : tool === 'volume' ? 'help.volume' : tool === 'stairs' ? 'help.stairs' : 'help.stroke')}</p>
-		{/if}
+			{/if}
+			{#if !brought && tool === 'platform'}
+				<section>
+					<h3>{t('size')}</h3>
+					<Segmented options={platformOptions} value={String(platform)} label={t('size')} onselect={(value) => onplatform(Number(value))} />
+					<div class="lay" role="group" aria-label={t('platform.lay')}>
+						{#each bases as base (base)}
+							<Button variant="ghost" type="button" onclick={() => onlay(base)}>{t(`lay.${base}`)}</Button>
+						{/each}
+					</div>
+				</section>
+			{:else if !brought && tool === 'stairs'}
+				<section>
+					<div class="row">
+						<span>{t('stairs.way')}</span>
+						<Segmented options={wayOptions} value={stairs.way} label={t('stairs.way')} onselect={(way) => onstairs({ ...stairs, way })} />
+					</div>
+					<div class="row">
+						<span>{t('stairs.width')}</span>
+						<Segmented options={numbers(stairWidths)} value={String(stairs.width)} label={t('stairs.width')} onselect={(n) => onstairs({ ...stairs, width: Number(n) })} />
+					</div>
+					<div class="row">
+						<span>{t('stairs.steps')}</span>
+						<Segmented options={stepOptions} value={String(stairs.steps ?? '')} label={t('stairs.steps')} onselect={(n) => onstairs({ ...stairs, steps: n ? Number(n) : null })} />
+					</div>
+					<div class="row">
+						<span>{t('stairs.depth')}</span>
+						<Segmented options={numbers(stairDepths)} value={String(stairs.depth)} label={t('stairs.depth')} onselect={(n) => onstairs({ ...stairs, depth: Number(n) })} />
+					</div>
+					<div class="pair" role="group" aria-label={t('platform.lay')}>
+						<Button variant="ghost" type="button" onclick={() => onclimb(false)}>{t('stairs.open')}</Button>
+						<Button variant="ghost" type="button" onclick={() => onclimb(true)}>{t('lay.solid')}</Button>
+					</div>
+				</section>
+			{:else if !brought && tool === 'volume'}
+				<section>
+					<h3>{t('copy.around')}</h3>
+					<Segmented options={reachOptions} value={String(reach ?? '')} label={t('copy.around')} onselect={(value) => onreach(Number(value))} />
+					<Checkbox checked={withItems} onchange={setItems}>{t('copy.items')}</Checkbox>
+					<div class="pair">
+						<Button variant="ghost" type="button" disabled={reach === null || busy === 'save'} loading={busy === 'copy'} onclick={() => oncopy(withItems)}>{t('copy')}</Button>
+						<Button variant="ghost" type="button" disabled={!copied || busy !== null} onclick={onbring}>{t('copy.bring')}</Button>
+					</div>
+					{#if copied}
+						<p role="status">{t('copy.holds', { cells: copied.cells, parts: copied.parts })}</p>
+						{#if copied.cut}<Alert variant="info">{t('copy.cut')}</Alert>{/if}
+						{#if copied.astray}<Alert variant="info">{t('copy.astray', { n: copied.astray })}</Alert>{/if}
+					{/if}
+				</section>
+				<section>
+					<h3>{t('bring.file')}</h3>
+					<Button variant="ghost" type="button" disabled={busy !== null && busy !== 'open'} loading={busy === 'open'} onclick={() => picker?.click()}>{t('bring.open')}</Button>
+					<Button variant="ghost" type="button" disabled={!copied} loading={busy === 'save'} onclick={onsave}>{t('copy.save')}</Button>
+					<Button variant="ghost" type="button" disabled={!copied || busy !== null} onclick={onalone}>{t('alone.open')}</Button>
+					<input bind:this={picker} type="file" accept=".build" hidden onchange={chosen} />
+				</section>
+				<section>
+					<h3>{t('volume')}</h3>
+					{#if volume}
+						<Button variant="danger" type="button" onclick={() => onclosevolume(itemsToo)}>{t('close')}</Button>
+						<Checkbox checked={itemsToo} onchange={(on) => (itemsToo = on)}>{t('close.items')}</Checkbox>
+					{:else}
+						<Button
+							variant="ghost"
+							type="button"
+							onclick={onopenvolume}
+							onpointerenter={() => onoutline(true)}
+							onpointerleave={() => onoutline(false)}
+							onfocus={() => onoutline(true)}
+							onblur={() => onoutline(false)}
+						>
+							{t('open')}
+						</Button>
+					{/if}
+				</section>
+			{/if}
+			{#if failed}
+				<Alert variant="danger">{t(failed === 'unread' ? 'copy.unread' : 'bring.unsent')}</Alert>
+			{/if}
+			{#if refused && refused !== brought?.refusal}
+				<Alert variant="info">{t(`refused.${refused}`)}</Alert>
+			{/if}
+			{#if !brought && tool !== 'delete' && tool !== 'volume'}
+				<section>
+					<h3>{t('material')}</h3>
+					<Palette colors={palette} {paint} {finish} {edge} label={t('paint')} pick={(n) => t('paint.pick', { n: String(n) })} onpick={onpaint} />
+					<div class="row">
+						<span>{t('finish')}</span>
+						<Segmented options={finishOptions} value={finish} label={t('finish')} onselect={onfinish} />
+					</div>
+					<div class="row">
+						<span>{t('edge')}</span>
+						<Segmented options={edgeOptions} value={edge} label={t('edge')} onselect={onedge} />
+					</div>
+				</section>
+			{/if}
+			{#if stroke}
+				<p class="foot count">
+					{t('stroke.size', { x: stroke[0], y: stroke[1], z: stroke[2] })}
+					<span>{t('stroke.cells', { n: stroke[0] * stroke[1] * stroke[2] })}</span>
+				</p>
+			{:else if !brought}
+				<p class="foot">{t(tool === 'platform' ? 'help.platform' : tool === 'volume' ? 'help.volume' : tool === 'stairs' ? 'help.stairs' : 'help.stroke')}</p>
+			{/if}
+		</div>
 	</Panel>
 {:else}
 	<div class="toggle">
@@ -334,6 +340,14 @@
 	}
 	.tools :global(kbd) {
 		margin: 0;
+	}
+	.body {
+		display: flex;
+		flex-direction: column;
+		gap: var(--sp-4);
+	}
+	.body[inert] {
+		opacity: 0.55;
 	}
 	section {
 		display: flex;

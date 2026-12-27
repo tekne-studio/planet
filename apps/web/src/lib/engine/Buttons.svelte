@@ -33,6 +33,10 @@
 		align-items: flex-end;
 		gap: var(--sp-2);
 	}
+	/* A panel in their corner has it, and they stand beside it. */
+	:global(.panel--bottom-right) ~ .buttons {
+		right: calc(var(--panel-w) + 2 * var(--sp-4));
+	}
 	.buttons.touch {
 		bottom: var(--thumb-home);
 	}

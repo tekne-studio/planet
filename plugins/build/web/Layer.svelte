@@ -27,7 +27,7 @@
 	// take back. A front end only: it shows
 	// those and asks for others, and what a tool, a stroke and a platform do
 	// is the plugin's crate's.
-	let { seam, builds, palette }: LayerProps = $props();
+	let { seam, builds, palette, dropped }: LayerProps = $props();
 
 	let tool = $state<Tool | null>(null);
 	let paint = $state(0);
@@ -74,6 +74,11 @@
 		// What is in hand was said before this layer listened: ask for it.
 		seam.command('state');
 		return stop;
+	});
+
+	// What was asked of the world and not answered went with the link.
+	$effect(() => {
+		if (dropped && (busy === 'copy' || busy === 'stand')) busy = null;
 	});
 
 	function take(next: Tool | null) {
@@ -189,6 +194,7 @@
 		{busy}
 		{failed}
 		{brought}
+		{dropped}
 		onbuild={take}
 		onpaint={(next) => seam.command('paint', { paint: next })}
 		onfinish={(next) => seam.command('finish', { finish: next })}

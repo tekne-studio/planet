@@ -71,6 +71,8 @@ export interface LayerProps {
 	seam: Seam;
 	/** Whether the link to the world is open. */
 	online: boolean;
+	/** Whether that link was open and dropped: the page is opening it again, and the layer stays meanwhile. */
+	dropped: boolean;
 	/** This client's own session, while online. */
 	me: number | null;
 	/**
