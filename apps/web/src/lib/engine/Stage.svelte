@@ -1,7 +1,7 @@
 <script lang="ts">
 	import type { Snippet } from 'svelte';
 	import { Badge, Button, Icon, IconButton, Input, Panel, Spinner, ThemeToggle } from '$lib/ds';
-	import { assetUrl, download, isAsset, kindOf, upload } from '$lib/files';
+	import { assetUrl, download, isAsset, isHeld, kindOf, upload } from '$lib/files';
 	import { t } from '$lib/i18n';
 	import { Refused, builds, type Link } from '$lib/instance';
 	import { forget, keep, keeps, kept } from '$lib/kept';
@@ -294,6 +294,7 @@
 			take: () => view?.take(),
 			upload: (file) => upload(file, key),
 			read: (asset) => (isAsset(asset) && link ? download(asset, link.files) : Promise.reject(new Refused('unreachable'))),
+			holds: (asset) => (isAsset(asset) && link ? isHeld(asset, link.files) : Promise.reject(new Refused('unreachable'))),
 			weigh,
 			cabinetTemplate: async () => (await loadEngine())?.cabinetTemplate() ?? null,
 			cover

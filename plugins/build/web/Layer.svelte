@@ -1,8 +1,24 @@
 <script lang="ts">
+	import { Refused } from '$lib/instance';
 	import type { LayerProps } from '$lib/plugins/plugin';
 	import Panel from './Panel.svelte';
-	import { buildFile, download, nameOf } from './file';
-	import { parseCopied, parseHand, parseHistory, parseOver, parseRefused, parseStroke, type Base, type Copied, type Edge, type Finish, type Refusal, type Tool } from './protocol';
+	import { buildFile, download, nameOf, openFile, send, type Along } from './file';
+	import {
+		parseBrought,
+		parseCopied,
+		parseHand,
+		parseHistory,
+		parseOver,
+		parseRefused,
+		parseStroke,
+		type Base,
+		type Brought,
+		type Copied,
+		type Edge,
+		type Finish,
+		type Refusal,
+		type Tool
+	} from './protocol';
 
 	// Building over the world: what the plugin says is in hand, whether a
 	// volume stands under the body, why it last refused, and what there is to
@@ -22,9 +38,13 @@
 	let history = $state({ undo: false, redo: false });
 	let reach = $state<number | null>(null);
 	let copied = $state<Copied | null>(null);
-	// What is under way with the copy, for its button to wait on.
-	let busy = $state<'copy' | 'save' | null>(null);
-	let unread = $state(false);
+	// The files the build read from a file brings, for a world without them.
+	let along: Along = new Map();
+	// The build in hand to be stood, null when there is none.
+	let brought = $state<Brought | null>(null);
+	// What is under way with the copy or the build, for its button to wait on.
+	let busy = $state<'copy' | 'save' | 'open' | 'stand' | null>(null);
+	let failed = $state<'unread' | 'unsent' | null>(null);
 
 	$effect(() => {
 		const stop = seam.listen((kind, event) => {
@@ -37,10 +57,14 @@
 			else if (kind === 'stroke') stroke = parseStroke(event);
 			else if (kind === 'refused') {
 				refused = parseRefused(event);
-				if (busy === 'copy') busy = null;
+				if (busy === 'copy' || busy === 'stand') busy = null;
 			} else if (kind === 'copied') {
 				copied = parseCopied(event);
+				along = new Map();
 				if (busy === 'copy') busy = null;
+			} else if (kind === 'brought') {
+				brought = parseBrought(event);
+				if (!brought && busy === 'stand') busy = null;
 			}
 			else if (kind === 'history') history = parseHistory(event) ?? history;
 		});
@@ -60,26 +84,61 @@
 	}
 
 	function setReach(next: number | null) {
-		[refused, unread, copied, reach] = [null, false, null, next];
+		[refused, failed, copied, reach] = [null, null, null, next];
 		seam.command('reach', { reach: next });
 	}
 
 	function copy() {
-		[refused, unread, copied, busy] = [null, false, null, 'copy'];
+		[refused, failed, copied, busy] = [null, null, null, 'copy'];
 		seam.command('copy');
 	}
 
 	async function save() {
 		if (!copied) return;
-		[refused, unread, busy] = [null, false, 'save'];
+		[refused, failed, busy] = [null, null, 'save'];
 		try {
 			download(await buildFile(seam, copied), nameOf(new Date()));
 		} catch {
 			// What the engine refuses it says itself; the rest is a file the
 			// world did not give.
-			unread = refused === null;
+			failed = refused === null ? 'unread' : null;
 		} finally {
 			busy = null;
+		}
+	}
+
+	async function openBuild(file: File) {
+		[refused, failed, busy] = [null, null, 'open'];
+		try {
+			const opened = await openFile(seam, file);
+			({ copied, along } = opened);
+			seam.command('bring');
+		} catch (error) {
+			// The engine says its own refusals; a file inside that is not what
+			// its name says is found here.
+			refused = parseRefused({ reason: error instanceof Refused ? error.code : 'damaged' });
+		} finally {
+			busy = null;
+		}
+	}
+
+	function change(kind: string, body: Record<string, unknown>) {
+		[refused, failed] = [null, null];
+		seam.command(kind, body);
+	}
+
+	// Its files go first, so nothing that lands shows a picture the world
+	// does not hold. It stays where it is seen meanwhile.
+	async function stand() {
+		change('hold', { on: true });
+		busy = 'stand';
+		try {
+			await send(seam, along);
+			// Dropped while its files went, there is nothing to stand.
+			if (brought) seam.command('stand');
+			else busy = null;
+		} catch {
+			[failed, busy] = ['unsent', null];
 		}
 	}
 
@@ -109,7 +168,8 @@
 		{reach}
 		{copied}
 		{busy}
-		{unread}
+		{failed}
+		{brought}
 		onbuild={take}
 		onpaint={(next) => seam.command('paint', { paint: next })}
 		onfinish={(next) => seam.command('finish', { finish: next })}
@@ -121,6 +181,14 @@
 		onreach={setReach}
 		oncopy={copy}
 		onsave={save}
+		onopenfile={openBuild}
+		onbring={() => change('bring', {})}
+		onturn={(quarters) => change('turn', { quarters })}
+		onshift={(by) => change('shift', { by })}
+		onmeet={(footing) => change('meet', { footing })}
+		onhold={(on) => change('hold', { on })}
+		onstand={stand}
+		ondrop={() => change('drop', {})}
 		onlay={lay}
 		onopenvolume={openVolume}
 		onclosevolume={closeVolume}

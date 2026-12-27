@@ -1,10 +1,12 @@
 /**
  * Building's own part of the seam: the commands `build.take`, `build.paint`,
  * `build.finish`, `build.edge`, `build.platform`, `build.lay`, `build.open`, `build.close`,
- * `build.undo`, `build.redo`, `build.reach`, `build.copy`, `build.write` and
- * `build.state`, and the events `build.hand`, `build.over`, `build.stroke`,
- * `build.refused`, `build.history`, `build.copied` and `build.written`, as the
- * plugin's crate writes them. Pure: no WASM, no DOM.
+ * `build.undo`, `build.redo`, `build.reach`, `build.copy`, `build.write`, `build.read`,
+ * `build.bring`, `build.turn`, `build.shift`, `build.meet`, `build.hold`,
+ * `build.stand`, `build.drop` and `build.state`, and the events `build.hand`, `build.over`, `build.stroke`,
+ * `build.refused`, `build.history`, `build.copied`, `build.written`,
+ * `build.needs`, `build.brought` and `build.stood`, as the plugin's crate
+ * writes them. Pure: no WASM, no DOM.
  */
 
 /** What a hand does while building: three make a stroke, one drag each, and the fourth works with the volume where the body stands. */
@@ -29,9 +31,13 @@ export const bases = ['deck', 'solid', 'floating'] as const satisfies readonly B
 /** How far around the body a copy takes, in cells of half a metre. The engine takes the nearest. */
 export const reaches = [32, 64, 128, 256] as const;
 
-/** Why a tool was not handed over, no platform laid, no volume deleted or nothing copied: where the body stands, who it is, or what is there. */
-export type Refusal = 'sea' | 'seam' | 'high' | 'level' | 'empty' | 'nothing' | 'far' | 'size';
-const refusals = ['sea', 'seam', 'high', 'level', 'empty', 'nothing', 'far', 'size'] as const satisfies readonly Refusal[];
+/** How a build brought meets the ground: on it, as low as it goes with no more ground showing in it than there was, or at the height of the feet. */
+export type Footing = 'ground' | 'floating';
+export const footings = ['ground', 'floating'] as const satisfies readonly Footing[];
+
+/** Why what was asked for was not done: where the body stands, who it is, what is there, or what a file holds. */
+const refusals = ['sea', 'seam', 'high', 'low', 'level', 'empty', 'nothing', 'far', 'size', 'busy', 'format', 'newer', 'damaged', 'world'] as const;
+export type Refusal = (typeof refusals)[number];
 
 /** `build.hand`: the tool in hand, null when not building, the colour it lays, in which finish and with which edge, and the side of the next platform. */
 export interface Hand {
@@ -59,6 +65,23 @@ export interface Copied {
 	cut: boolean;
 	/** The files its parts show, `<sha256>.<kind>`, in the order they go in the file. */
 	files: string[];
+	/** Where each is in the file it was read from, its first byte and how many: none for a copy of what stands here. */
+	inside: [number, number][];
+}
+
+/** `build.brought`: a build in hand to be stood, seen where it would stand. */
+export interface Brought {
+	/** Quarters it is turned. */
+	quarters: number;
+	/** How far it was moved from the body, in cells: along the sector's two ways, and up. */
+	by: [number, number, number];
+	footing: Footing;
+	/** Whether it stays where it is as the body goes. */
+	held: boolean;
+	/** Whether its place is worked out, and it would stand there. */
+	ready: boolean;
+	/** Why it cannot stand there. */
+	refusal: Refusal | null;
 }
 
 const isTool = (value: unknown): value is Tool => tools.some((tool) => tool === value);
@@ -103,7 +126,28 @@ export function parseCopied(event: Record<string, unknown>): Copied | null {
 	const { cells, parts, astray, cut, files } = event;
 	if (typeof cells !== 'number' || typeof parts !== 'number' || typeof astray !== 'number' || typeof cut !== 'boolean') return null;
 	if (!Array.isArray(files) || !files.every((name) => typeof name === 'string')) return null;
-	return { cells, parts, astray, cut, files };
+	const inside = event.inside ?? [];
+	if (!Array.isArray(inside) || !inside.every(isRange)) return null;
+	return { cells, parts, astray, cut, files, inside };
+}
+
+const isRange = (value: unknown): value is [number, number] =>
+	Array.isArray(value) && value.length === 2 && value.every((n) => typeof n === 'number');
+
+/** Reads a `needs` event: how many of a file's first bytes it takes to read it. Null for one that does not say. */
+export function parseNeeds(event: Record<string, unknown>): number | null {
+	return typeof event.bytes === 'number' ? event.bytes : null;
+}
+
+/** Reads a `brought` event: the build in hand, null once it is down or for one that is none. */
+export function parseBrought(event: Record<string, unknown>): Brought | null {
+	const now = event.now as Record<string, unknown> | null | undefined;
+	if (!now) return null;
+	const { quarters, by, held, ready } = now;
+	const footing = footings.find((footing) => footing === now.footing);
+	if (typeof quarters !== 'number' || typeof held !== 'boolean' || typeof ready !== 'boolean' || !footing) return null;
+	if (!Array.isArray(by) || by.length !== 3 || !by.every((n) => typeof n === 'number')) return null;
+	return { quarters, by: [by[0], by[1], by[2]], footing, held, ready, refusal: parseRefused({ reason: now.refusal }) };
 }
 
 /** Reads a `written` event: the first bytes of the file of what was copied. Null for one that holds none. */

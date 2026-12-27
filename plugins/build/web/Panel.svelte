@@ -1,7 +1,8 @@
 <script lang="ts">
 	import { Alert, Button, IconButton, Palette, Panel, Segmented } from '$lib/ds';
 	import { t as core } from '$lib/i18n';
-	import { bases, edges, finishes, platforms, reaches, tools, type Base, type Copied, type Edge, type Finish, type Refusal, type Tool } from './protocol';
+	import Placing from './Placing.svelte';
+	import { bases, edges, finishes, platforms, reaches, tools, type Base, type Brought, type Copied, type Edge, type Finish, type Footing, type Refusal, type Tool } from './protocol';
 	import { t } from './words';
 
 	// Building: a button in the bottom right corner, and the panel it opens
@@ -11,7 +12,9 @@
 	// what the tool in hand works with. The volume tool: the size of the
 	// platform, the volume under the body, to open with nothing in it or to
 	// delete, the bases a platform is laid on, and a copy of what stands
-	// around the body, to save to a file. Then the material a stroke
+	// around the body, to save to a file or place again, or one from a file.
+	// A build in hand to be placed takes the panel until it stands or is let
+	// go. Then the material a stroke
 	// or a platform lays: the palette shows every colour in the finish and
 	// with the edge picked, as it will be laid. The foot says how many cells
 	// the stroke being drawn covers.
@@ -38,10 +41,12 @@
 		reach: number | null;
 		/** What was copied last, null until something is. */
 		copied: Copied | null;
-		/** What is under way with the copy. */
-		busy: 'copy' | 'save' | null;
-		/** Whether the world did not give a file the copy shows. */
-		unread: boolean;
+		/** The build in hand to be placed, null when there is none. */
+		brought: Brought | null;
+		/** What is under way with the copy or the build. */
+		busy: 'copy' | 'save' | 'open' | 'stand' | null;
+		/** Whether the world did not give a file the copy shows, or take one the build brings. */
+		failed: 'unread' | 'unsent' | null;
 		onbuild: (tool: Tool | null) => void;
 		onpaint: (paint: number) => void;
 		onfinish: (finish: Finish) => void;
@@ -54,6 +59,16 @@
 		oncopy: () => void;
 		/** Save what was copied to a file. */
 		onsave: () => void;
+		/** Open a build saved to a file. */
+		onopenfile: (file: File) => void;
+		/** Take what was copied in hand, to place it. */
+		onbring: () => void;
+		onturn: (quarters: number) => void;
+		onshift: (by: [number, number, number]) => void;
+		onmeet: (footing: Footing) => void;
+		onhold: (on: boolean) => void;
+		onstand: () => void;
+		ondrop: () => void;
 		/** Open the volume of the plot the body is over, with nothing built in it. */
 		onopenvolume: () => void;
 		/** Delete the volume the body is in, with all built in it. */
@@ -75,8 +90,9 @@
 		history,
 		reach,
 		copied,
+		brought,
 		busy,
-		unread,
+		failed,
 		onbuild,
 		onpaint,
 		onfinish,
@@ -86,6 +102,14 @@
 		onreach,
 		oncopy,
 		onsave,
+		onopenfile,
+		onbring,
+		onturn,
+		onshift,
+		onmeet,
+		onhold,
+		onstand,
+		ondrop,
 		onopenvolume,
 		onclosevolume,
 		onundo,
@@ -99,6 +123,15 @@
 	const platformOptions = platforms.map((side) => ({ value: String(side), label: String(side) }));
 
 	const reachOptions = reaches.map((cells) => ({ value: String(cells), label: `${cells / 2} m` }));
+
+	let picker = $state<HTMLInputElement>();
+
+	function chosen() {
+		const file = picker?.files?.[0];
+		// The same file chosen again is a change too.
+		if (picker) picker.value = '';
+		if (file) onopenfile(file);
+	}
 
 	// Building again takes the tool put down last, as B does in the engine:
 	// the volume tool the first time.
@@ -117,10 +150,15 @@
 				<IconButton icon="x" label="{core('common.close')} · Esc" onclick={() => onbuild(null)} />
 			</div>
 		{/snippet}
-		<div class="tools">
-			<Segmented options={toolOptions} value={tool} label={t('tool')} onselect={(value) => onbuild(value)} />
-		</div>
-		{#if tool === 'volume'}
+		{#if brought}
+			<h3>{t('bring.title')}</h3>
+			<Placing {brought} standing={busy === 'stand'} {onturn} {onshift} {onmeet} {onhold} {onstand} {ondrop} />
+		{:else}
+			<div class="tools">
+				<Segmented options={toolOptions} value={tool} label={t('tool')} onselect={(value) => onbuild(value)} />
+			</div>
+		{/if}
+		{#if !brought && tool === 'volume'}
 			<section>
 				<h3>{t('size')}</h3>
 				<Segmented options={platformOptions} value={String(platform)} label={t('size')} onselect={(value) => onplatform(Number(value))} />
@@ -148,20 +186,25 @@
 				<Segmented options={reachOptions} value={String(reach ?? '')} label={t('copy.around')} onselect={(value) => onreach(Number(value))} />
 				<div class="copy">
 					<Button variant="ghost" type="button" disabled={reach === null || busy === 'save'} loading={busy === 'copy'} onclick={oncopy}>{t('copy')}</Button>
-					<Button variant="ghost" type="button" disabled={!copied} loading={busy === 'save'} onclick={onsave}>{t('copy.save')}</Button>
+					<Button variant="ghost" type="button" disabled={!copied || busy !== null} onclick={onbring}>{t('copy.bring')}</Button>
 				</div>
+				<Button variant="ghost" type="button" disabled={!copied} loading={busy === 'save'} onclick={onsave}>{t('copy.save')}</Button>
+				<Button variant="ghost" type="button" disabled={busy !== null && busy !== 'open'} loading={busy === 'open'} onclick={() => picker?.click()}>{t('bring.open')}</Button>
+				<input bind:this={picker} type="file" accept=".build" hidden onchange={chosen} />
 				{#if copied}
 					<p role="status">{t('copy.holds', { cells: copied.cells, parts: copied.parts, files: copied.files.length })}</p>
 					{#if copied.cut}<Alert variant="info">{t('copy.cut')}</Alert>{/if}
 					{#if copied.astray}<Alert variant="info">{t('copy.astray', { n: copied.astray })}</Alert>{/if}
 				{/if}
-				{#if unread}<Alert variant="danger">{t('copy.unread')}</Alert>{/if}
 			</section>
 		{/if}
-		{#if refused}
+		{#if failed}
+			<Alert variant="danger">{t(failed === 'unread' ? 'copy.unread' : 'bring.unsent')}</Alert>
+		{/if}
+		{#if refused && refused !== brought?.refusal}
 			<Alert variant="info">{t(`refused.${refused}`)}</Alert>
 		{/if}
-		{#if tool !== 'delete'}
+		{#if !brought && tool !== 'delete'}
 			<section>
 				<h3>{t('material')}</h3>
 				<Palette colors={palette} {paint} {finish} {edge} label={t('paint')} pick={(n) => t('paint.pick', { n: String(n) })} onpick={onpaint} />
@@ -180,7 +223,7 @@
 				{t('stroke.size', { x: stroke[0], y: stroke[1], z: stroke[2] })}
 				<span>{t('stroke.cells', { n: stroke[0] * stroke[1] * stroke[2] })}</span>
 			</p>
-		{:else}
+		{:else if !brought}
 			<p class="foot">{t(tool === 'volume' ? 'help.volume' : 'help.stroke')}</p>
 		{/if}
 	</Panel>

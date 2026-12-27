@@ -33,6 +33,8 @@ export interface Seam {
 	 * world does not give it.
 	 */
 	read(asset: string): Promise<Blob>;
+	/** Whether the world already holds a file, by its name. Throws a `Refused`, `unreachable`, when the world does not say. */
+	holds(asset: string): Promise<boolean>;
 	/**
 	 * Weighs a file the world judges by what it holds, before it is sent:
 	 * a 3D model (`.glb`) against what a world draws of one, a cartridge

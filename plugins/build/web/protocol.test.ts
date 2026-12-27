@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test';
-import { parseCopied, parseHand, parseHistory, parseOver, parseRefused, parseStroke } from './protocol';
+import { parseBrought, parseCopied, parseHand, parseHistory, parseOver, parseRefused, parseStroke } from './protocol';
 
 describe('building at the seam', () => {
 	test('reads the hand, with a tool or without', () => {
@@ -34,10 +34,19 @@ describe('building at the seam', () => {
 
 	test('reads what was copied', () => {
 		const copied = { cells: 9, parts: 1, astray: 0, cut: true, files: ['a.png'] };
-		expect(parseCopied({ type: 'build.copied', ...copied })).toEqual(copied);
+		expect(parseCopied({ type: 'build.copied', ...copied })).toEqual({ ...copied, inside: [] });
 		expect(parseCopied({ ...copied, files: [3] })).toBeNull();
 		expect(parseCopied({ ...copied, cut: undefined })).toBeNull();
 		expect(parseRefused({ reason: 'far' })).toBe('far');
+		expect(parseCopied({ ...copied, inside: [[48, 9]] })?.inside).toEqual([[48, 9]]);
+		expect(parseCopied({ ...copied, inside: [48] })).toBeNull();
+	});
+
+	test('reads the build in hand, and that it is down', () => {
+		const now = { quarters: 1, by: [0, -2, 3], footing: 'ground', held: false, ready: false, refusal: 'sea' };
+		expect(parseBrought({ now })).toEqual(now as ReturnType<typeof parseBrought> & object);
+		expect(parseBrought({ now: null })).toBeNull();
+		expect(parseBrought({ now: { ...now, footing: 'sky' } })).toBeNull();
 	});
 
 	test('reads how many cells a stroke covers, and that none is drawn', () => {

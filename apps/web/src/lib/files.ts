@@ -69,6 +69,13 @@ export function assetUrl(asset: Asset, files: string): string {
 	return `${files.replace(/\/$/, '')}/${asset.slice('asset://'.length)}`;
 }
 
+/** Whether the world holds an asset. Throws a `Refused`, `unreachable`, when it does not say. */
+export async function isHeld(asset: Asset, files: string): Promise<boolean> {
+	const response = await fetch(assetUrl(asset, files), { method: 'HEAD' }).catch(() => null);
+	if (!response || (!response.ok && response.status !== 404)) throw new Refused('unreachable');
+	return response.ok;
+}
+
 /** The bytes of an asset the world holds. Throws a `Refused`, `unreachable`, when it does not come whole. */
 export async function download(asset: Asset, files: string): Promise<Blob> {
 	const response = await fetch(assetUrl(asset, files)).catch(() => null);

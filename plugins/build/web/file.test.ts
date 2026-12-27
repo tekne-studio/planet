@@ -1,9 +1,9 @@
 import { describe, expect, test } from 'bun:test';
 import type { Seam } from '$lib/plugins/plugin';
-import { buildFile, nameOf } from './file';
+import { buildFile, nameOf, openFile, send } from './file';
 import type { Copied } from './protocol';
 
-const copied: Copied = { cells: 9, parts: 2, astray: 0, cut: false, files: ['aa.webp', 'bb.png'] };
+const copied: Copied = { cells: 9, parts: 2, astray: 0, cut: false, files: ['aa.webp', 'bb.png'], inside: [] };
 const bytes: Record<string, number[]> = { 'asset://aa.webp': [1, 2, 3], 'asset://bb.png': [4, 5] };
 
 /** A seam whose engine answers `write` with an event, and what it was asked. */
@@ -41,5 +41,56 @@ describe('a copy saved to a file', () => {
 
 	test('is named by its day', () => {
 		expect(nameOf(new Date('2026-03-04T12:00:00Z'))).toBe('build-2026-03-04.build');
+	});
+});
+
+describe('a build opened from a file', () => {
+	// The hash of the bytes 1, 2, 3.
+	const name = '039058c6f2c0cb492c533b0a4d14ef77cc0f78abccced5287d84a1a2011cfb81.png';
+	const file = (inside: number[]) => new Blob([new Uint8Array(100), new Uint8Array(inside)]);
+	const holds = { cells: 9, parts: 1, astray: 0, cut: false, files: [name], inside: [[100, 3]] };
+
+	/** A seam whose engine asks for the whole head first, then reads it. */
+	function reading(sent: string[] = [], held = false) {
+		const hearing = new Set<Parameters<Seam['listen']>[0]>();
+		const heads: number[] = [];
+		const seam = {
+			listen(hear) {
+				hearing.add(hear);
+				return () => hearing.delete(hear);
+			},
+			command(_kind, body) {
+				const head = atob(body?.head as string).length;
+				heads.push(head);
+				for (const hear of [...hearing]) hear(...((head < 100 ? ['needs', { bytes: 100 }] : ['copied', holds]) as [string, Record<string, unknown>]));
+			},
+			holds: async () => held,
+			upload: async () => {
+				sent.push(name);
+				return `asset://${name}`;
+			}
+		} as Partial<Seam> as Seam;
+		return { seam, heads };
+	}
+
+	test('is read by its head, and brings the files inside', async () => {
+		const { seam, heads } = reading();
+		const { copied, along } = await openFile(seam, file([1, 2, 3]));
+		expect(heads).toEqual([48, 100]);
+		expect(copied.cells).toBe(9);
+		expect([...new Uint8Array(await along.get(name)!.arrayBuffer())]).toEqual([1, 2, 3]);
+	});
+
+	test('is refused with a file inside that is not what its name says', async () => {
+		await expect(openFile(reading().seam, file([1, 2, 4]))).rejects.toThrow('damaged');
+	});
+
+	test('sends the world only what it does not hold', async () => {
+		const along = new Map([[name, file([1])]]);
+		const sent: string[] = [];
+		await send(reading(sent, true).seam, along);
+		expect(sent).toEqual([]);
+		await send(reading(sent).seam, along);
+		expect(sent).toEqual([name]);
 	});
 });
