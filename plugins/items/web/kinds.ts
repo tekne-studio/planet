@@ -34,6 +34,8 @@ export interface Kind {
 	Extra?: Component<KindProps>;
 	/** Whether it is placed by a button too, in front of the body with no click: a kind that needs no file. A file given places itself so. */
 	adds?: boolean;
+	/** Whether it leads through a world: where a build is seen alone none is placed, and one its file brings is shown with no controls of its own. */
+	leads?: boolean;
 }
 
 export const kinds: readonly Kind[] = [
@@ -43,7 +45,7 @@ export const kinds: readonly Kind[] = [
 	{ name: 'model', icon: 'package', label: () => t('kind.model'), Extra: Model },
 	{ name: 'glb', icon: 'pyramid', label: () => t('kind.glb'), Extra: Glb },
 	{ name: 'sound', icon: 'volume-2', label: () => t('kind.sound'), Extra: Sound },
-	{ name: 'landmark', icon: 'star', label: () => t('kind.landmark'), Extra: Landmark, adds: true },
-	{ name: 'portal', icon: 'circle', label: () => t('kind.portal'), Extra: Portal, adds: true },
+	{ name: 'landmark', icon: 'star', label: () => t('kind.landmark'), Extra: Landmark, adds: true, leads: true },
+	{ name: 'portal', icon: 'circle', label: () => t('kind.portal'), Extra: Portal, adds: true, leads: true },
 	{ name: 'cabinet', icon: 'gamepad-2', label: () => t('kind.cabinet'), Extra: Cabinet, adds: true }
 ];

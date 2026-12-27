@@ -1,7 +1,10 @@
 //! A build seen alone: read from a file by a client with no world, stood on
 //! a floor and turned about, with nothing of a planet drawn.
 
-use client::{Client, Event, Frame, Input, Key, Level, Recipe};
+use client::{
+    Cabinet, Client, Event, Feet, Frame, Input, Key, Level, Name, Part, PartPose, Portal, Recipe,
+    Shape,
+};
 use serde_json::{Value, json};
 use topology::SurfacePoint;
 use voxel::{Gesture, Span};
@@ -59,6 +62,22 @@ fn see(client: &mut Client, head: &Value) {
     let read = json!({"type": "build.read", "head": head, "length": length});
     client.command_json(&read.to_string());
     client.command_json(&json!({"type": "build.alone"}).to_string());
+}
+
+/// A part a block over the floor, so many blocks along from its middle.
+fn standing(home: Feet, along: f64, shape: Shape) -> Part {
+    let up = home.height_m / topology::BLOCK_M;
+    Part {
+        shape,
+        pose: PartPose::upright([home.point.u + along, home.point.v, up + 1.0], [1.0; 3]),
+        paint: 0,
+        solid: false,
+        shine: 0.0,
+        reach_m: 0.0,
+        name: None,
+        muted: false,
+        volume: 1.0,
+    }
 }
 
 fn refusals(said: &[Value]) -> usize {
@@ -300,4 +319,81 @@ fn from_nothing_a_platform_and_a_stroke_are_built_on_the_floor_undone_and_saved(
     assert_eq!(refusals(&said), 0, "{said:?}");
     assert_eq!(alone.host("build").history(), (false, false));
     assert!(alone.is_orbiting() && !alone.pointing());
+}
+
+#[test]
+fn a_portal_a_file_brings_is_saved_back_leading_to_the_same_landmark() {
+    let mut alone = client();
+    alone.stand_alone(LAND).unwrap();
+    lived(&mut alone, &mut Input::default());
+    let mut host = alone.host("build");
+    let home = host.alone_over().unwrap();
+    let stands = |along: f64, shape: Shape| standing(home, along, shape);
+    // Another landmark first, so leading to the right one is told apart.
+    let named = |name: &str| Shape::Landmark(Name::new(name).unwrap());
+    host.place_part(home.seat, stands(4.0, named("other")))
+        .unwrap();
+    let to = host
+        .place_part(home.seat, stands(-4.0, named("square")))
+        .unwrap();
+    let portal = Portal {
+        to: Some(to),
+        rim: 7,
+    };
+    host.place_part(home.seat, stands(0.0, Shape::Portal(portal)))
+        .unwrap();
+    let (gathered, once) = save(&mut alone);
+    assert_eq!(
+        (&gathered["parts"], &gathered["astray"]),
+        (&3.into(), &0.into())
+    );
+
+    let mut again = client();
+    again.stand_alone(LAND).unwrap();
+    see(&mut again, &once);
+    let (gathered, twice) = save(&mut again);
+    assert_eq!(
+        (&gathered["parts"], &gathered["astray"]),
+        (&3.into(), &0.into())
+    );
+    let read = opened(&twice);
+    assert_eq!(opened(&once).parts(), read.parts());
+    let leads = read.parts().iter().find_map(|part| match part.shape {
+        Shape::Portal(portal) => portal.to,
+        _ => None,
+    });
+    let to = &read.parts()[leads.expect("it leads").0 as usize - 1];
+    assert_eq!(to.shape, named("square"));
+}
+
+#[test]
+fn a_build_names_the_cartridge_of_its_cabinet_among_the_files_it_brings() {
+    let cart = format!("{}.wasm", "ab".repeat(32));
+    let mut alone = client();
+    alone.stand_alone(LAND).unwrap();
+    lived(&mut alone, &mut Input::default());
+    let mut host = alone.host("build");
+    let home = host.alone_over().unwrap();
+    let cabinet = Shape::Cabinet(Cabinet {
+        cart: Cabinet::cart_of(&format!("asset://{cart}")),
+        skin: None,
+    });
+    host.place_part(home.seat, standing(home, 0.0, cabinet))
+        .unwrap();
+    command(&mut alone, json!({"type": "build.gather"}));
+    let (_, said) = lived(&mut alone, &mut Input::default());
+    let gathered = last(&said, "build.gathered").unwrap();
+    assert_eq!(gathered["files"], json!([cart]));
+
+    // The file holds its bytes, and a client told of no game reads it there.
+    let write = json!({"type": "build.write", "lengths": [5], "whole": true});
+    command(&mut alone, write);
+    let (_, said) = lived(&mut alone, &mut Input::default());
+    let head = last(&said, "build.written").unwrap()["head"].clone();
+    let head = build_client::from_base64(head.as_str().unwrap()).unwrap();
+    let length = head.len() as u64;
+    let read = buildfile::open(&head, length + 5).unwrap();
+    assert_eq!(read.files[0].name, cart);
+    assert_eq!(read.files[0].bytes, length..length + 5);
+    assert_eq!(read.build.parts()[0].shape, cabinet);
 }

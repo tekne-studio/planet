@@ -64,6 +64,8 @@ export interface AloneProps {
 	give(name: string, file: Blob): void;
 	/** Whether the person walks it with a body of their own; else an eye turns about it. */
 	walks: boolean;
+	/** Whether the screen is touched, where there are no keys and nothing is built. */
+	touch: boolean;
 	/** The file the page was opened with, null when a person is to choose one. */
 	file: Blob | null;
 }
@@ -141,6 +143,8 @@ export interface WebPlugin {
 	label: () => string;
 	/** What it draws over the world. A plugin with nothing to show has none. */
 	Layer?: Component<LayerProps>;
+	/** Whether that layer changes what stands: the page at `/alone` draws it too, over the file seen there. */
+	alters?: boolean;
 	/**
 	 * Its button over the world, one control: the page lays every plugin's
 	 * in one group at the bottom right, beside the thumbs on a touch screen,
@@ -155,7 +159,7 @@ export interface WebPlugin {
 	Settings?: Component<LayerProps>;
 	/**
 	 * Its view of a file alone, with no world round it: what the page at
-	 * `/alone` shows, beside the plugin's own layer. Loaded by that page only.
+	 * `/alone` shows, beside the layers that change it. Loaded by that page only.
 	 */
 	alone?: () => Promise<Component<AloneProps>>;
 	/** The keys it asks for, for the help panel. */

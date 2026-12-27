@@ -22,7 +22,7 @@ export type Edge = 'none' | 'black' | 'white';
 export const edges = ['none', 'black', 'white'] as const satisfies readonly Edge[];
 
 /** Why an item was not handed over or a part not placed: the last five, why the model in hand is not drawn. */
-export type Refusal = 'level' | 'pose' | 'gone' | 'unread' | 'name' | 'nowhere' | 'busy' | 'broken' | 'triangles' | 'texels' | 'materials' | 'vertices';
+export type Refusal = 'level' | 'pose' | 'gone' | 'unread' | 'name' | 'nowhere' | 'busy' | 'alone' | 'broken' | 'triangles' | 'texels' | 'materials' | 'vertices';
 const refusals = [
 	'level',
 	'pose',
@@ -31,6 +31,7 @@ const refusals = [
 	'name',
 	'nowhere',
 	'busy',
+	'alone',
 	'broken',
 	'triangles',
 	'texels',

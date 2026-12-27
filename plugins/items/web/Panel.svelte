@@ -22,6 +22,8 @@
 	interface Props {
 		/** Whether this session builds: the kinds, the lists of what is near and the picked item are a builder's. */
 		builder: boolean;
+		/** Whether a build is seen alone, with no world round it: there is nowhere to be led to, so no chart, and no kind that leads. */
+		alone: boolean;
 		/** Whether the menu is open: the pointer picks items in the world. */
 		editing: boolean;
 		/** The item in hand, null when none. */
@@ -73,6 +75,7 @@
 
 	let {
 		builder,
+		alone,
 		editing,
 		item,
 		mode,
@@ -114,6 +117,7 @@
 	const modeOptions = $derived(modes.map((value) => ({ value, label: t(`mode.${value}`) })));
 	const finishOptions = $derived(finishes.map((value) => ({ value, label: t(`finish.${value}`) })));
 	const edgeOptions = $derived(edges.map((value) => ({ value, label: t(`edge.${value}`) })));
+	const offered = $derived(alone ? kinds.filter((kind) => !kind.leads) : kinds);
 	const inHand = $derived(kinds.find((kind) => kind.name === item));
 	/** How far the list reaches, metres: a plot's width, as the plugin lists it. */
 	const LIST_M = 32;
@@ -159,7 +163,9 @@
 				{#if builder}
 					<IconButton icon="list" label={t('near')} aria-expanded={listing} onclick={() => onlist(!listing)} />
 				{/if}
-				<IconButton icon="star" label={t('landmarks')} aria-expanded={charting} onclick={() => onchart(!charting)} />
+				{#if !alone}
+					<IconButton icon="star" label={t('landmarks')} aria-expanded={charting} onclick={() => onchart(!charting)} />
+				{/if}
 				<IconButton icon="x" label="{core('common.close')} · Esc" onclick={onclose} />
 			</span>
 		{/snippet}
@@ -227,7 +233,7 @@
 				</section>
 			{/if}
 			<div class="kinds" class:under={charting} role="group" aria-label={t('kind')}>
-				{#each kinds as kind (kind.name)}
+				{#each offered as kind (kind.name)}
 					<button type="button" class="kind" aria-pressed={kind.name === item} onclick={() => ontake(kind.name === item ? null : kind.name)}>
 						<Icon name={kind.icon} />
 						<span>{kind.label()}</span>
@@ -272,7 +278,7 @@
 							{t('by.placed', { name: byName(picked.placed_by) })}{#if picked.set_by !== undefined}<br />{t('by.set', { name: byName(picked.set_by) })}{/if}
 						</p>
 					{/if}
-					{#if pickedKind?.Extra}
+					{#if pickedKind?.Extra && !(alone && pickedKind.leads)}
 						<pickedKind.Extra {seam} {picked} />
 					{/if}
 					{#if !placeOnly}
@@ -337,7 +343,9 @@
 						/>
 					{/if}
 					<div class="row">
-						<Button type="button" onclick={onduplicate}>{t('duplicate')} <kbd>{t('hint.duplicate.keys')}</kbd></Button>
+						{#if !(alone && pickedKind?.leads)}
+							<Button type="button" onclick={onduplicate}>{t('duplicate')} <kbd>{t('hint.duplicate.keys')}</kbd></Button>
+						{/if}
 						<Button variant="danger" type="button" onclick={onremove}>{t('remove')} <kbd>Del</kbd></Button>
 					</div>
 				</section>
@@ -367,7 +375,9 @@
 			<IconButton icon="box" label="{t('title')} · I" onclick={() => onedit(true)} />
 			<IconButton icon="list" label={t('near')} onclick={() => onlist(true)} />
 		{/if}
-		<IconButton icon="star" label={t('landmarks')} onclick={() => onchart(true)} />
+		{#if !alone}
+			<IconButton icon="star" label={t('landmarks')} onclick={() => onchart(true)} />
+		{/if}
 	</div>
 {/if}
 

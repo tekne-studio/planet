@@ -58,6 +58,8 @@ pub(crate) struct Alone {
     home: Feet,
     /// Whether the body walks it.
     walks: bool,
+    /// Whether it was just opened, and nothing is yet in a hand.
+    fresh: bool,
     /// The middle of what is seen, up there, and how far off all of it is
     /// seen from.
     middle: DVec3,
@@ -110,6 +112,7 @@ impl Alone {
             ways: [east, north.normalize()],
             home,
             walks: false,
+            fresh: true,
             middle,
             basis: DMat3::from_cols(east, up, east.cross(up)),
             whole_m: radius_m.max(2.0) / (f64::from(FOV_Y) / 2.0).sin(),
@@ -131,6 +134,11 @@ impl Alone {
         along(1)
             .flat_map(|y| along(0).map(move |x| at(x, y)))
             .collect()
+    }
+
+    /// Whether it was opened since this was last asked.
+    pub fn take_fresh(&mut self) -> bool {
+        core::mem::take(&mut self.fresh)
     }
 
     pub fn home(&self) -> Feet {

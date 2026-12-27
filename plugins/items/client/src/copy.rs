@@ -12,7 +12,7 @@
 use client::{Host, PartId, PartPose, Seat};
 use glam::{DQuat, DVec3};
 
-use crate::{Items, Refusal, refuse};
+use crate::{Items, Refusal, item_of, refuse};
 
 /// The last part duplicated and its copy, by their names here.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -46,6 +46,9 @@ impl Items {
             return refuse(host, Refusal::Gone);
         };
         let (id, seat, part) = (gizmo.id, gizmo.seat, gizmo.part);
+        if host.is_alone() && item_of(part.shape).is_of_a_world() {
+            return refuse(host, Refusal::Alone);
+        }
         let step = self.step(id, seat, &part.pose, host);
         let mut copy = part.copy();
         copy.pose.at = (DVec3::from(part.pose.at) + step).to_array();

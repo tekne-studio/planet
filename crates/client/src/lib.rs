@@ -1384,6 +1384,11 @@ impl Client {
     /// is not there.
     fn alone_frame(&mut self, dt: f64, taken: &input::Taken, input: &mut Input) -> Frame {
         self.clock_s += dt.max(0.0);
+        // One just opened is seen from the eye, and what was in hand was of
+        // the one before.
+        if self.alone.as_mut().is_some_and(Alone::take_fresh) {
+            self.walk_alone(false);
+        }
         // Whoever takes the pointer works from the body.
         if self.pointer.is_some() && self.is_orbiting() {
             self.walk_alone(true);
@@ -2780,9 +2785,9 @@ impl Client {
         // Away, the holder keeps the controls and is pressed nothing.
         let held = self.controls_lent();
         let pad = (held && !self.away).then(|| self.controls.pad(input, tapped));
-        // Picking a thing is the first step of changing it, and nothing is
-        // changed in what is seen alone.
-        let inspected = taken.inspected && self.alone.is_none();
+        // Picking a thing is the first step of changing it, and that is a
+        // body's: an eye that turns about a build only looks.
+        let inspected = taken.inspected && !self.is_orbiting();
         let (plugins, lent) = self.lend();
         let clicked = taken.clicked.is_some();
         let once = Once {

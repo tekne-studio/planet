@@ -2,7 +2,7 @@
 	import { onMount, type Component } from 'svelte';
 	import { replaceState } from '$app/navigation';
 	import { handed } from '$lib/alone';
-	import { hashOf, kindOf } from '$lib/files';
+	import { games } from '$lib/games';
 	import { covers, weigh } from '$lib/engine/judge';
 	import { offered, wornAvatar } from '$lib/avatar';
 	import { Alert, IconButton, Veil } from '$lib/ds';
@@ -14,7 +14,7 @@
 	import { filled, presetName } from '$lib/engine/settings';
 	import { picked, readGpu } from '$lib/engine/start';
 	import { t } from '$lib/i18n';
-	import { Refused } from '$lib/instance';
+	import { Keep } from '$lib/keep';
 	import { kept } from '$lib/kept';
 	import { plugins } from '$lib/plugins';
 	import { layerProps, type AloneProps, type LayerProps, type Reads, type Seam } from '$lib/plugins/plugin';
@@ -22,8 +22,8 @@
 
 	// A file seen alone: the engine of a world with no world, no server and
 	// no socket. What a file is, and how it is opened and saved, is the
-	// plugin's that brings a view of it, and its layer over a world is here
-	// too, to change it by. This page holds the canvas, the engine, the files,
+	// plugin's that brings a view of it, and the layers of a world that change
+	// what stands are here too. This page holds the canvas, the engine, the files,
 	// which a world's server would keep, and the two ways to see it: an eye
 	// that turns about it, and one's own body.
 
@@ -62,7 +62,7 @@
 
 	// A game played goes in what a touch screen's pad leaves clear.
 	$effect(() => engine?.set_clear(touch.current && acting.lent ? acting.clear : null));
-	let shown = $state.raw<{ View: Component<AloneProps>; props: Omit<AloneProps, 'walks'>; Layer?: Component<LayerProps>; layer: LayerProps }>();
+	let shown = $state.raw<{ View: Component<AloneProps>; props: Omit<AloneProps, 'walks' | 'touch'>; layers: { name: string; Layer: Component<LayerProps>; props: LayerProps }[] }>();
 	let palette = $state.raw<string[]>([]);
 	let anchors = $state.raw<Anchor[]>([]);
 	let mode = $state<Mode>('walk');
@@ -86,32 +86,8 @@
 		pace: () => stats?.pace ?? null
 	};
 
-	/** The files this page keeps, by name, as a world's server would, and where the engine reads each. */
-	const files = new Map<string, Blob>();
-	const urls = new Map<string, string>();
-
-	async function read(asset: string): Promise<Blob> {
-		const held = files.get(asset.replace('asset://', ''));
-		if (!held) throw new Refused('unreachable');
-		return held;
-	}
-
-	/** Keeps a file under its own name, a world's way, for the engine to read. */
-	function give(name: string, blob: Blob) {
-		if (files.has(name)) return;
-		const url = URL.createObjectURL(blob);
-		files.set(name, blob);
-		urls.set(name, url);
-		engine?.give_file(name, url);
-	}
-
-	async function upload(file: Blob): Promise<string> {
-		const kind = kindOf(new Uint8Array(await file.slice(0, 16).arrayBuffer()));
-		if (!kind) throw new Refused('kind');
-		const name = `${await hashOf(file)}.${kind}`;
-		give(name, file);
-		return `asset://${name}`;
-	}
+	/** The files this page keeps, and tells the engine of. */
+	const keep = new Keep((name, url) => engine?.give_file(name, url));
 
 	/** The file handed over in the address. One that is gone by now is none. */
 	async function handedOver(): Promise<Blob | null> {
@@ -127,12 +103,12 @@
 
 	onMount(() => {
 		let gone = false;
-		const hearing = new Set<Hear>();
+		const hearing = new Map<string, Set<Hear>>();
 
 		(async () => {
 			const file = await handedOver();
 			const plugin = plugins.find((plugin) => plugin.alone);
-			const [module, View] = await Promise.all([loadEngine(), plugin?.alone?.()]);
+			const [module, View, shipped] = await Promise.all([loadEngine(), plugin?.alone?.(), games()]);
 			if (gone) return;
 			if (!module || !canvas || !plugin || !View) {
 				status = 'missing';
@@ -153,19 +129,24 @@
 					else if (event.type === 'palette') palette = event.colors;
 					else if (event.type === 'stats') stats = event;
 					else if (event.type === 'anchors') anchors = event.anchors;
-					if (!isPluginEvent(event) || !event.type.startsWith(`${plugin.name}.`)) return;
-					for (const hear of [...hearing]) hear(event.type.slice(plugin.name.length + 1), event);
+					if (!isPluginEvent(event)) return;
+					const dot = event.type.indexOf('.');
+					for (const hear of [...(hearing.get(event.type.slice(0, dot)) ?? [])]) hear(event.type.slice(dot + 1), event);
 				},
 				{ ...readGpu(kept('gpu')), effects }
 			);
 			if (gone) return made.free();
 			engine = made;
 			made.stand_alone();
-			const seam: Seam = {
-				command: (kind, body = {}) => made.command({ ...body, type: `${plugin.name}.${kind}` }),
+			for (const { cart, url } of shipped) keep.ships(cart, url);
+			const read = (asset: string) => keep.read(asset);
+			const cover = covers(read);
+			const seamOf = (name: string): Seam => ({
+				command: (kind, body = {}) => made.command({ ...body, type: `${name}.${kind}` }),
 				listen(hear) {
-					hearing.add(hear);
-					return () => hearing.delete(hear);
+					const heard = hearing.get(name) ?? new Set();
+					hearing.set(name, heard.add(hear));
+					return () => heard.delete(hear);
 				},
 				core: (command) => made.command(command),
 				release() {
@@ -173,13 +154,14 @@
 				},
 				take: () => canvas?.focus(),
 				read,
-				upload,
-				holds: async (asset) => files.has(asset.replace('asset://', '')),
+				upload: (file) => keep.upload(file),
+				holds: async (asset) => keep.holds(asset),
 				weigh,
 				cabinetTemplate: async () => module.cabinetTemplate(),
-				cover: covers(read)
-			};
-			shown = { View, props: { seam, give, file }, Layer: plugin.Layer, layer: layerProps(seam, reads) };
+				cover
+			});
+			const layers = plugins.flatMap(({ name, Layer, alters }) => (Layer && alters ? [{ name, Layer, props: layerProps(seamOf(name), reads) }] : []));
+			shown = { View, props: { seam: seamOf(plugin.name), give: (name, held) => keep.give(name, held), file }, layers };
 			status = 'running';
 			// Its keys work with no click before them.
 			canvas.focus();
@@ -188,7 +170,7 @@
 		return () => {
 			gone = true;
 			engine?.free();
-			for (const url of urls.values()) URL.revokeObjectURL(url);
+			keep.free();
 		};
 	});
 </script>
@@ -203,9 +185,9 @@
 	<canvas bind:this={canvas} tabindex="0" aria-label={t('alone.canvas')}></canvas>
 	<!-- Kept while a game or a picture has the screen, and out of its way. -->
 	<div hidden={acting.lent}>
-		{#if shown}<shown.View {...shown.props} {walks} />{/if}
+		{#if shown}<shown.View {...shown.props} {walks} touch={touch.current} />{/if}
 	</div>
-	{#if shown?.Layer && !acting.lent}<shown.Layer {...shown.layer} />{/if}
+	{#each shown?.layers ?? [] as { name, Layer, props } (name)}<Layer {...props} />{/each}
 	{#if status === 'running' && !acting.lent}
 		<Buttons touch={touch.current}>
 			<IconButton icon={walks ? 'rotate-3d' : 'person-standing'} label="{t(walks ? 'alone.orbit' : 'alone.walk')} · V" onclick={() => walk(!walks)} />

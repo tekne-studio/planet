@@ -11,7 +11,7 @@
 	// handed over by a world, or begun from nothing, and saved to a file of
 	// its own. The file it came from is never written. What changes it is the
 	// plugin's own layer, beside this.
-	let { seam, give, walks, file }: AloneProps = $props();
+	let { seam, give, walks, touch, file }: AloneProps = $props();
 
 	/** Whether a build was opened here, or anything changed. */
 	let begun = $state(false);
@@ -20,6 +20,7 @@
 	/** Whether it came from a world and is in no file yet. */
 	let fresh = $state(false);
 	const unsaved = $derived(changed || fresh);
+	const help = $derived(walks ? 'alone.walk' : begun ? 'alone.help' : 'alone.empty');
 	let busy = $state<'open' | 'save' | null>(null);
 	let failed = $state<Refusal | 'unread' | null>(null);
 	let picker = $state<HTMLInputElement>();
@@ -69,9 +70,12 @@
 		choose(from);
 	}
 
+	/** Takes a build dropped anywhere before another plugin hears of it. */
 	function dropped(event: DragEvent) {
+		const file = event.dataTransfer?.files[0];
+		if (!file?.name.endsWith('.build')) return;
 		event.preventDefault();
-		choose(event.dataTransfer?.files[0]);
+		choose(file);
 	}
 
 	onMount(() => {
@@ -87,17 +91,17 @@
 
 <svelte:window
 	ondragover={(event) => event.preventDefault()}
-	ondrop={dropped}
+	ondropcapture={dropped}
 	onbeforeunload={(event) => {
 		if (unsaved) event.preventDefault();
 	}}
 />
 
-<Panel title={t('alone.title')}>
+<Panel title={t('alone.title')} corner="top-right">
 	{#snippet aside()}
 		<span role="status">{#if unsaved}<Badge variant="solid">{t('alone.unsaved')}</Badge>{/if}</span>
 	{/snippet}
-	<p>{t(walks ? 'alone.walk' : begun ? 'alone.help' : 'alone.empty')}</p>
+	<p>{t(touch ? `${help}.touch` : help)}</p>
 	{#if failed}<Alert variant="info">{t(failed === 'unread' ? 'alone.unread' : `refused.${failed}`)}</Alert>{/if}
 	<div class="actions">
 		<Button variant="ghost" type="button" disabled={busy === 'save'} loading={busy === 'open'} onclick={() => picker?.click()}>{t('alone.choose')}</Button>

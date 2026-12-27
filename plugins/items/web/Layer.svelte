@@ -2,7 +2,7 @@
 	import type { LayerProps } from '$lib/plugins/plugin';
 	import Caption from './Caption.svelte';
 	import Drop from './Drop.svelte';
-	import { games } from './games';
+	import { games } from '$lib/games';
 	import Panel from './Panel.svelte';
 	import { parseHand, parseLandmarks, parseNear, parsePicked, parseRefused, parseReset, parseViewing, type Edge, type Finish, type Item, type LandmarkOne, type Mode, type NearOne, type Picked, type Refusal, type Resetting, type Viewing } from './protocol';
 	import Reset from './Reset.svelte';
@@ -19,7 +19,7 @@
 	// a touch screen plays a game, the game has the glass: the menu and its
 	// buttons wait for the controls to come back. Start held at a cabinet
 	// fills a ring over the game until it starts over.
-	let { seam, builds: builder, palette, lent, touch }: LayerProps = $props();
+	let { seam, builds: builder, palette, lent, touch, alone }: LayerProps = $props();
 
 	let editing = $state(false);
 	let item = $state<Item | null>(null);
@@ -117,6 +117,7 @@
 {#if !(lent && touch)}
 	<Panel
 		{builder}
+		{alone}
 		{editing}
 		{item}
 		{mode}

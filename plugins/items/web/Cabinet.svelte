@@ -8,7 +8,7 @@
 	import { Alert, Button, Field, Icon, IconButton, Select, Spinner } from '$lib/ds';
 	import type { CartridgeCover } from '$lib/engine';
 	import Cover from './Cover.svelte';
-	import { games, type Game } from './games';
+	import { games, type Game } from '$lib/games';
 	import type { KindProps } from './kinds';
 	import { parseHand } from './protocol';
 	import { saveCover, saveTemplate } from './template';

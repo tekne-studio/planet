@@ -11,6 +11,8 @@ export interface Game {
 	title: string;
 	/** `asset://<sha256>.wasm`. */
 	cart: string;
+	/** Where this page reads it, with no world to ask. */
+	url: string;
 }
 
 const isGame = (game: unknown): game is { name: string; title: string; file: string } =>
@@ -23,7 +25,7 @@ export function games(): Promise<Game[]> {
 	return fetch('/assets/carts/games.json')
 		.then((response) => (response.ok ? response.json() : []))
 		.then((listed: unknown) =>
-			Array.isArray(listed) ? listed.filter(isGame).map(({ name, title, file }) => ({ name, title, cart: `asset://${file}` })) : []
+			Array.isArray(listed) ? listed.filter(isGame).map(({ name, title, file }) => ({ name, title, cart: `asset://${file}`, url: `/assets/carts/${file}` })) : []
 		)
 		.catch(() => []);
 }

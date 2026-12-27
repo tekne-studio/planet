@@ -577,7 +577,7 @@ mod tests {
 
         let stood = feet(&mut client);
         input.pointer = Some([0.5, 0.5]);
-        // The other button picks nothing: nothing is changed there.
+        // The other button picks nothing: an eye only looks.
         input.inspect();
         update(&mut client, &mut input);
         assert!(!client.pointing(), "no menu opens on it");

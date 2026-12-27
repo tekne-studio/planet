@@ -52,8 +52,14 @@
 
 	async function drop(event: DragEvent) {
 		if (!hasFiles(event)) return;
-		event.preventDefault();
 		depth = 0;
+		const taken = event.defaultPrevented;
+		event.preventDefault();
+		if (taken) {
+			// A file of another plugin's, taken by it before this heard.
+			state = null;
+			return;
+		}
 		const file = event.dataTransfer?.files[0];
 		if (cancelled || !file) {
 			state = null;

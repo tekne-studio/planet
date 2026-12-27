@@ -97,6 +97,14 @@ pub enum Item {
     Cabinet,
 }
 
+impl Item {
+    /// Whether it leads through a world, and so has no use where a build is
+    /// seen alone: none is placed there. One a file brings stays as it is.
+    pub(crate) fn is_of_a_world(self) -> bool {
+        matches!(self, Item::Landmark | Item::Portal)
+    }
+}
+
 /// Why an item was not handed over, or a part not placed or set. A front
 /// end says it in its own words.
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Serialize)]
@@ -131,6 +139,9 @@ pub enum Refusal {
     /// A build is being stood by this hand: nothing else changes until it
     /// has.
     Busy,
+    /// It leads somewhere in a world, or is where one is led to, and what is
+    /// seen alone is in none.
+    Alone,
 }
 
 impl From<client::ModelRefusal> for Refusal {
@@ -1395,6 +1406,9 @@ impl Plugin for Items {
                     skin,
                 }) = read(body, host)
                 {
+                    if host.is_alone() && item.is_some_and(Item::is_of_a_world) {
+                        return refuse(host, Refusal::Alone);
+                    }
                     if let Some(name) = &cart {
                         let Some(cart) = cart_named(name, &self.games) else {
                             return host.reject(format!("`{name}` is no cartridge"));
@@ -3550,5 +3564,78 @@ mod tests {
         let said = events(&mut client);
         assert_eq!(said.last().unwrap()["reason"], "level");
         assert!(!client.pointing());
+    }
+
+    #[test]
+    fn seen_alone_items_are_placed_and_taken_back_and_none_that_leads_through_a_world() {
+        const LAND: &str = "4-77AEYRG";
+        let mut client = client();
+        client.go_to(LAND).unwrap();
+        client.stand_alone(LAND).unwrap();
+        let mut input = Input::default();
+        update(&mut client, &mut input);
+        client.command_json(r#"{"type":"items.edit","on":true}"#);
+        update(&mut client, &mut input);
+        assert!(!client.is_orbiting(), "the menu works from the body");
+        let floor = client.host("items").alone_over().unwrap();
+
+        client.command_json(r#"{"type":"items.take","item":"cube","ahead":true}"#);
+        update(&mut client, &mut input);
+        let all = |client: &Client| client.parts().all().map(|one| *one.2).collect::<Vec<_>>();
+        let [cube] = all(&client)[..] else {
+            panic!("one cube")
+        };
+        let stands = cube.pose.at[2] - floor.height_m / BLOCK_M;
+        assert!((-1e-3..4.0).contains(&stands), "{stands} over the floor");
+
+        // Nor is what was in hand placed in its stead.
+        events(&mut client);
+        for item in ["landmark", "portal"] {
+            client.command_json(&format!(
+                r#"{{"type":"items.take","item":"{item}","ahead":true}}"#
+            ));
+            update(&mut client, &mut input);
+            let said = events(&mut client);
+            let refused = said.iter().find(|e| e["type"] == "items.refused");
+            assert_eq!(refused.unwrap()["reason"], "alone", "{item}");
+            assert_eq!(all(&client).len(), 1);
+        }
+
+        input.key(Key::Undo, true);
+        update(&mut client, &mut input);
+        assert!(all(&client).is_empty());
+        input.key(Key::Redo, true);
+        update(&mut client, &mut input);
+        assert_eq!(all(&client).len(), 1);
+
+        // A portal a file brings stands, is picked, and is not made two.
+        let portal = Part {
+            shape: Shape::Portal(Portal {
+                to: None,
+                rim: Portal::RIM,
+            }),
+            ..cube
+        };
+        let [u, v, h] = cube.pose.at.map(|n| n.floor() as i32);
+        let build = client::Brought {
+            chunks: Vec::new(),
+            parts: vec![portal],
+        };
+        let round = voxel::Span::between([u - 2, v - 2, h], [u + 2, v + 2, h + 3]);
+        assert!(client.pointing() && !client.is_orbiting());
+        client.host("items").see_alone(build, round);
+        update(&mut client, &mut input);
+        update(&mut client, &mut input);
+        let closed = !client.pointing() && client.is_orbiting();
+        assert!(closed, "one opened is seen from the eye, the menu closed");
+        let id = client.parts().all().next().unwrap().0.0;
+        client.command_json(&format!(r#"{{"type":"items.duplicate","id":{id}}}"#));
+        update(&mut client, &mut input);
+        assert!(
+            events(&mut client)
+                .iter()
+                .any(|e| e["type"] == "items.refused" && e["reason"] == "alone")
+        );
+        assert_eq!(all(&client), [portal]);
     }
 }

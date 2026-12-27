@@ -8,6 +8,7 @@ const items: WebPlugin = {
 	name: 'items',
 	label: () => t('name'),
 	Layer,
+	alters: true,
 	Settings,
 	words: said,
 	hints: [
