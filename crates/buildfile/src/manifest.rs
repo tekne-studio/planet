@@ -22,14 +22,20 @@ fn unseated() -> Seat {
 
 pub fn write(build: &Build, files: impl Iterator<Item = (String, u64)>) -> Vec<u8> {
     // Only the paints it uses, in the order of the bytes that say them.
-    let used = build.chunks.values().flatten().filter_map(|c| c.paint());
-    let places: BTreeMap<u8, u8> = used.map(|paint| (paint, 0)).collect();
-    let places: BTreeMap<u8, u8> = places.into_keys().zip(0..).collect();
+    let mut used = [false; 256];
+    for paint in (build.chunks.values().flatten()).filter_map(|c| c.paint()) {
+        used[usize::from(paint)] = true;
+    }
+    let paints: Vec<u8> = (0..=u8::MAX).filter(|&b| used[usize::from(b)]).collect();
+    let mut places = [0; 256];
+    for (&paint, place) in paints.iter().zip(0..) {
+        places[usize::from(paint)] = place;
+    }
     let chunk = |(&[x, y, z], cells): (&[i32; 3], &Vec<Cell>)| {
         let named: Vec<Cell> = (cells.iter())
             .map(|cell| {
                 cell.paint()
-                    .map_or(Cell::AIR, |paint| Cell::solid(places[&paint]))
+                    .map_or(Cell::AIR, |paint| Cell::solid(places[usize::from(paint)]))
             })
             .collect();
         wire::Chunk {
@@ -41,7 +47,7 @@ pub fn write(build: &Build, files: impl Iterator<Item = (String, u64)>) -> Vec<u
     };
     wire::Build {
         generator: build.generator,
-        paints: places.keys().map(|&byte| paint_wire(byte)).collect(),
+        paints: paints.iter().map(|&byte| paint_wire(byte)).collect(),
         chunks: build.chunks.iter().map(chunk).collect(),
         parts: (build.parts.iter())
             .map(|part| protocol::parts::Part {

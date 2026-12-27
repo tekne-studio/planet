@@ -180,7 +180,7 @@ impl Bringing {
 fn steps(build: Brought) -> VecDeque<Step> {
     let plot = |at: [i32; 3]| [at[0] >> seat::PLOT_BITS, at[1] >> seat::PLOT_BITS];
     let mut chunks = build.chunks;
-    chunks.sort_by_key(|&(at, _)| (plot(at), at));
+    chunks.sort_unstable_by_key(|&(at, _)| (plot(at), at));
     let mut steps = VecDeque::new();
     let (mut lay, mut bytes, mut plots) = (Vec::new(), 0, Vec::new());
     for (at, cells) in chunks {

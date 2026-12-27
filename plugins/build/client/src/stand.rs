@@ -674,10 +674,14 @@ impl Standing {
     fn parts(&self, at: [i32; 3]) -> Vec<Part> {
         let turn = DQuat::from_rotation_z(f64::from(self.quarters) * FRAC_PI_2);
         let parts = self.build.parts();
-        let landmark = |part: &Part| matches!(part.shape, Shape::Landmark(_));
-        let mut order: Vec<usize> = (0..parts.len()).collect();
-        order.sort_by_key(|&place| !landmark(&parts[place]));
-        let went: BTreeMap<u64, u64> = order.iter().map(|&was| was as u64 + 1).zip(1..).collect();
+        let landmark = |&place: &usize| matches!(parts[place].shape, Shape::Landmark(_));
+        let (mut order, rest): (Vec<usize>, Vec<usize>) = (0..parts.len()).partition(landmark);
+        order.extend(rest);
+        let mut went = vec![0; parts.len()];
+        for (&was, now) in order.iter().zip(1..) {
+            went[was] = now;
+        }
+        let gone = |PartId(was): PartId| went.get(usize::try_from(was).ok()?.checked_sub(1)?);
         order
             .into_iter()
             .map(|place| {
@@ -691,8 +695,7 @@ impl Standing {
                 ];
                 part.pose.rotation = (turn * part.pose.rotation).normalize();
                 if let Shape::Portal(portal) = &mut part.shape {
-                    let to = portal.to.and_then(|PartId(was)| went.get(&was));
-                    portal.to = to.copied().map(PartId);
+                    portal.to = portal.to.and_then(gone).copied().map(PartId);
                 }
                 part
             })
