@@ -1,18 +1,19 @@
 //! What is built, seen alone: with no planet round it, on a plain floor, in
 //! the light of a morning that stays, an eye turning about it. The ground is
 //! not streamed, no body is drawn and nothing lives: what a frame draws is
-//! the cells and the parts, as the world draws them.
+//! the cells and the parts, as the world draws them. This client's own body
+//! may walk it, held up by the floor.
 
 use glam::{DMat3, DQuat, DVec3, Vec3};
 use scene::{Camera, VolumeDraw};
-use topology::BLOCK_M;
+use topology::{BLOCK_M, SurfacePoint};
 use voxel::{CHUNK, Cell, Span, Volumes};
 use worldgen::Generator;
 
-use crate::Seat;
 use crate::cells::Cells;
 use crate::controller::LOOK_RAD_PER_PX;
 use crate::day;
+use crate::{Feet, Seat};
 
 /// Vertical field of view, radians.
 const FOV_Y: f32 = 0.8;
@@ -34,6 +35,8 @@ const MORNING: f64 = -0.75;
 /// Blocks of floor past what stands on it, of its longer side, and at least.
 const MARGIN: f64 = 0.35;
 const MARGIN_MIN: i32 = 12;
+/// How far off what is built a body begins to walk it, blocks: on the floor.
+const CLEAR: f64 = 8.0;
 
 /// The view of what is built alone.
 pub(crate) struct Alone {
@@ -42,6 +45,13 @@ pub(crate) struct Alone {
     floor: Volumes,
     chunks: Vec<[i32; 3]>,
     drawn: bool,
+    /// The box of what is built, and the ways its `u` and `v` run, unit.
+    span: Span,
+    ways: [DVec3; 2],
+    /// Where the body was as this view was first opened: over dry land.
+    home: Feet,
+    /// Whether the body walks it.
+    walks: bool,
     /// The middle of what is seen, up there, and how far off all of it is
     /// seen from.
     middle: DVec3,
@@ -55,28 +65,27 @@ pub(crate) struct Alone {
 
 impl Alone {
     /// The view of a box of a seat's cells, its floor under them.
-    pub fn of(seat: Seat, span: Span, cells: &Cells, generator: &Generator) -> Alone {
+    pub fn of(home: Feet, span: Span, cells: &Cells, generator: &Generator) -> Alone {
+        let seat = home.seat;
         let size = span.size().map(f64::from);
-        let margin = (size[0].max(size[1]) * MARGIN) as i32;
-        let margin = margin.max(MARGIN_MIN);
-        let z = span.min[2] - 1;
-        let slab = Span::between(
-            [span.min[0] - margin, span.min[1] - margin, z],
-            [span.max[0] + margin, span.max[1] + margin, z],
-        );
-        let (floor, chunks) = slab_of(slab);
+        let (floor, chunks) = slab_of(floor_under(span));
         let corner = |p: [i32; 3]| cells.corner(generator, seat, p);
         let end = span.max.map(|n| n + 1);
         let middle = (corner(span.min) + corner(end)) / 2.0;
         let up = (corner([span.min[0], span.min[1], end[2]]) - corner(span.min)).normalize();
         let east = corner([end[0], span.min[1], span.min[2]]) - corner(span.min);
         let east = (east - up * east.dot(up)).normalize();
+        let north = corner([span.min[0], end[1], span.min[2]]) - corner(span.min);
         let radius_m = (size.iter().map(|n| n * n).sum::<f64>()).sqrt() * BLOCK_M / 2.0;
         Alone {
             seat,
             floor,
             chunks,
             drawn: false,
+            span,
+            ways: [east, north.normalize()],
+            home,
+            walks: false,
             middle,
             basis: DMat3::from_cols(east, up, east.cross(up)),
             whole_m: radius_m.max(2.0) / (f64::from(FOV_Y) / 2.0).sin(),
@@ -84,6 +93,37 @@ impl Alone {
             tilt: TILT,
             away: START,
         }
+    }
+
+    pub fn home(&self) -> Feet {
+        self.home
+    }
+
+    pub fn walks(&self) -> bool {
+        self.walks
+    }
+
+    pub fn walk(&mut self, on: bool) {
+        self.walks = on;
+    }
+
+    /// How high the top of the floor is over the datum, metres.
+    pub fn floor_m(&self) -> f64 {
+        f64::from(self.span.min[2]) * BLOCK_M
+    }
+
+    /// Where a body begins to walk it: on the floor, on the side the eye is
+    /// on, clear of all that is built; and the way it faces, to the middle.
+    pub fn start(&self) -> (SurfacePoint, DVec3) {
+        let eye = self.camera(1.0).position - self.middle;
+        let [x, y] = self.ways.map(|way| eye.dot(way));
+        let size = self.span.size().map(|n| f64::from(n) / 2.0);
+        // As far as leaves the box by the side the eye is on, then clear.
+        let out = f64::min(size[0] / x.abs().max(1e-9), size[1] / y.abs().max(1e-9));
+        let far = out + CLEAR / x.hypot(y).max(1e-9);
+        let along = |axis: usize, way: f64| f64::from(self.span.min[axis]) + size[axis] + way * far;
+        let point = SurfacePoint::new(self.seat.sector(), along(0, x), along(1, y));
+        (point, -(self.ways[0] * x + self.ways[1] * y).normalize())
     }
 
     pub fn middle(&self) -> DVec3 {
@@ -123,11 +163,22 @@ impl Alone {
             let sides: Vec<_> = (self.chunks.iter())
                 .flat_map(|&chunk| self.floor.faces(chunk))
                 .collect();
-            cells.lay_floor(self.seat, generator, &sides);
+            cells.lay_floor(self.seat, generator, floor_under(self.span), &sides);
             self.drawn = true;
         }
         cells.floor_drawn(self.seat)
     }
+}
+
+/// The floor under a box: a slab one block thick that goes on past it.
+fn floor_under(span: Span) -> Span {
+    let [x, y, _] = span.size().map(f64::from);
+    let margin = ((x.max(y) * MARGIN) as i32).max(MARGIN_MIN);
+    let z = span.min[2] - 1;
+    Span::between(
+        [span.min[0] - margin, span.min[1] - margin, z],
+        [span.max[0] + margin, span.max[1] + margin, z],
+    )
 }
 
 /// A slab of cells one thick, and the chunks it is in.

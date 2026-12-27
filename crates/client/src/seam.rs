@@ -366,6 +366,11 @@ pub enum Event {
     /// that becomes true again, after a new recipe or a walk, and after
     /// every leap, even to ground already drawn.
     Settled,
+    /// Whether this client's own body walks what is built alone, or an eye
+    /// turns about it: whenever that changes.
+    AloneWalked {
+        on: bool,
+    },
     /// The paints a cell can take, in order, as `#rrggbb`. Sent once, first
     /// after [`Event::Ready`].
     Palette {

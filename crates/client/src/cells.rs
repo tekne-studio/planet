@@ -531,6 +531,8 @@ pub struct Cells {
     ghost: Option<(Seat, Gesture)>,
     /// The guides shown now, each under the id its place in the list gives.
     guides: Vec<Guide>,
+    /// The floor under a build seen alone, while one is: a body stands on it.
+    floor: Option<(Seat, Span)>,
     /// The build shown where it would stand, while one is.
     showing: Option<Showing>,
     /// One more for every change to what the cells hold.
@@ -665,7 +667,7 @@ impl Cells {
     /// Whether a volume stands anywhere on a body.
     pub fn stands_on(&self, body: Body) -> bool {
         let whole = |site: &Seated| site.seat.body() == body && !site.afar();
-        self.sites.iter().any(whole)
+        self.sites.iter().any(whole) || self.floor.is_some_and(|(seat, _)| seat.body() == body)
     }
 
     /// Whether a volume stands on a column of a seat.
@@ -1588,14 +1590,29 @@ impl Cells {
         let site = self.site(seat).map(|site| &self.sites[site]);
         let reach = (feet_m + STEP_M) / BLOCK_M;
         let metres = |cells: i32| f64::from(cells) * BLOCK_M;
-        site.into_iter().flat_map(move |site| {
+        let floor = self.floor.filter(|(on, _)| *on == seat);
+        let floor = floor.into_iter().flat_map(move |(_, slab)| {
+            let under = move |[x, y]: &[i32; 2]| slab.contains([*x, *y, slab.min[2]]);
+            collision::columns(point).filter(under).map(move |_| {
+                let [bottom, top] = [slab.min[2], slab.max[2] + 1].map(metres);
+                match top <= feet_m + STEP_M {
+                    true => Footing::solid(top),
+                    false => Footing {
+                        floor_m: None,
+                        ceiling_m: Some(bottom),
+                    },
+                }
+            })
+        });
+        let built = site.into_iter().flat_map(move |site| {
             collision::columns(point)
                 .filter_map(move |[x, y]| site.volumes.gap(x, y, reach))
                 .map(move |gap| Footing {
                     floor_m: gap.floor.map(metres),
                     ceiling_m: gap.ceiling.map(metres),
                 })
-        })
+        });
+        built.chain(floor)
     }
 
     /// The highest floor a body with its feet `feet_m` over the datum
@@ -1708,7 +1725,14 @@ impl Cells {
 
     /// Draws the sides of the floor under a build seen alone, in place of the
     /// floor before: one pale grey, no edge.
-    pub(crate) fn lay_floor(&mut self, seat: Seat, generator: &Generator, sides: &[Quad]) {
+    pub(crate) fn lay_floor(
+        &mut self,
+        seat: Seat,
+        generator: &Generator,
+        slab: Span,
+        sides: &[Quad],
+    ) {
+        self.floor = Some((seat, slab));
         let look = |_| (FLOOR_COLOR, 0);
         let floor = mesh(seat.sector(), seat.sphere(generator), 1, sides, look, 0.0);
         self.changes.push(VolumeChange::Add(FLOOR, floor));

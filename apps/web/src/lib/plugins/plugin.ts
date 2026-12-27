@@ -62,6 +62,8 @@ export interface AloneProps {
 	seam: AloneSeam;
 	/** Gives the engine a file by its name, `<sha256>.<kind>`, for a part that shows it. */
 	give(name: string, file: Blob): void;
+	/** Whether the person walks it with a body of their own; else an eye turns about it. */
+	walks: boolean;
 	/** The file the page was opened with, null when a person is to choose one. */
 	file: Blob | null;
 }

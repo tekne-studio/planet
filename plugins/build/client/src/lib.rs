@@ -1061,11 +1061,8 @@ impl Build {
 
     /// Shows what was copied alone, in place of what was before.
     fn see_alone(&mut self, host: &mut Host<'_>) -> Result<(), Refusal> {
-        if !host.is_alone() {
-            return Err(Refusal::World);
-        }
+        let feet = host.alone_over().ok_or(Refusal::World)?;
         let copied = self.copied.as_ref().ok_or(Refusal::Nothing)?;
-        let feet = host.feet();
         let [x, y] = [feet.point.u, feet.point.v].map(|n| n.floor() as i32);
         let over = (feet.seat, [x, y, level(feet) + ALOFT]);
         let (build, span) = Standing::stood(copied.build.clone(), host, over)?;
@@ -1076,7 +1073,7 @@ impl Build {
         host.bring(feet.seat, build)?;
         host.take_brought();
         self.alone = true;
-        host.see_alone(feet.seat, span);
+        host.see_alone(span);
         Ok(())
     }
 

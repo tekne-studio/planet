@@ -434,6 +434,8 @@ export type EngineEvent =
 	| { type: 'whistled'; away_m: number; coming_s: number; answered: boolean }
 	/** Nothing is left to build for this view: the world is drawn whole. Again after a leap or a new recipe. */
 	| { type: 'settled' }
+	/** Whether this browser's own body walks what is seen alone, or an eye turns about it: whenever that changes. */
+	| { type: 'alone_walked'; on: boolean }
 	| { type: 'mode_changed'; mode: Mode }
 	/** What the prompt offers, whenever that changes; null when nothing is offered. */
 	| { type: 'prompt'; prompt: Prompt | null }
@@ -505,6 +507,7 @@ const CORE_EVENTS = {
 	recipe_changed: true,
 	rejected: true,
 	settled: true,
+	alone_walked: true,
 	mode_changed: true,
 	prompt: true,
 	prompt_at: true,

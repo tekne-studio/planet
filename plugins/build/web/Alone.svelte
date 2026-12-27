@@ -10,7 +10,7 @@
 	// A build seen alone: opened from a file chosen, dropped on the page or
 	// handed over by a world, looked at from every side, and saved again.
 	// Nothing of it can be changed here.
-	let { seam, give, file }: AloneProps = $props();
+	let { seam, give, walks, file }: AloneProps = $props();
 
 	let copied = $state<Copied | null>(null);
 	let busy = $state<'open' | 'save' | null>(null);
@@ -71,8 +71,8 @@
 
 <Panel title={t('alone.title')}>
 	{#if copied}
-		<p role="status">{t('copy.holds', { cells: copied.cells, parts: copied.parts, files: copied.files.length })}</p>
-		<p>{t('alone.help')}</p>
+		<p role="status">{t('copy.holds', { cells: copied.cells, parts: copied.parts })}</p>
+		<p>{t(walks ? 'alone.walk' : 'alone.help')}</p>
 	{:else}
 		<p>{t('alone.empty')}</p>
 	{/if}

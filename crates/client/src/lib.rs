@@ -367,7 +367,23 @@ pub struct Client {
     settled: bool,
     /// The view of what is built alone, in a client that shows nothing else.
     alone: Option<Alone>,
+    /// Whether a body was last said to walk it.
+    told_walks: bool,
     entropy: u64,
+}
+
+/// What a person's hands ask of the body this frame.
+fn wished(input: &mut Input, taken: &input::Taken) -> Wish {
+    Wish {
+        movement: input.movement(),
+        up: input.held(Key::Up),
+        down: input.held(Key::Down),
+        sprint: input.sprinting(),
+        struck: [Key::Forward, Key::Back].map(|key| taken.pressed.contains(&key)),
+        reach: input.reach(),
+        look: taken.look,
+        zoom: taken.zoom,
+    }
 }
 
 /// Blocks a side of the floor where what is built will be seen alone, while
@@ -375,6 +391,8 @@ pub struct Client {
 const EMPTY_BLOCKS: i32 = 24;
 /// Pixels of a pointer's look a drag across the whole view is.
 const DRAG_PX: f32 = 1250.0;
+/// How far under the floor a body that walked off it has fallen, metres.
+const FALLEN_M: f64 = 6.0;
 
 impl Client {
     /// A world that needs only its seed. A recipe that names a field is
@@ -479,6 +497,7 @@ impl Client {
             seen: BTreeMap::new(),
             settled: false,
             alone: None,
+            told_walks: false,
             entropy: 0,
         };
         client
@@ -1234,7 +1253,7 @@ impl Client {
     /// finger on it is its, one dragging and two pinching, and none opens
     /// the stick. So does the view of what is built alone.
     pub fn reads_pointer(&self) -> bool {
-        self.is_alone() || self.controls.reads_pointer()
+        self.is_orbiting() || self.controls.reads_pointer()
     }
 
     /// Whether a plugin that is on in this world asks for a key of the
@@ -1321,6 +1340,11 @@ impl Client {
         self.alone.is_some()
     }
 
+    /// Whether an eye turns about what is built alone, with no body in it.
+    pub fn is_orbiting(&self) -> bool {
+        self.alone.as_ref().is_some_and(|alone| !alone.walks())
+    }
+
     /// Shows what is built alone from now on, with no world round it: no
     /// ground is streamed, nothing lives, and whoever looks may build, since
     /// nobody else is there. It stands at `place`, on dry land. For a client
@@ -1339,7 +1363,12 @@ impl Client {
             [x - half, y - half, height],
             [x + half, y + half, height + half],
         );
-        self.alone = Some(Alone::of(seat, empty, &self.cells, &self.generator));
+        let home = Feet {
+            seat,
+            point,
+            height_m: self.controller.height_m(),
+        };
+        self.alone = Some(Alone::of(home, empty, &self.cells, &self.generator));
         Ok(())
     }
 
@@ -1361,43 +1390,110 @@ impl Client {
     /// Lives and draws a frame of what is built alone: the eye turns, the
     /// plugins take their turn and the parts play, and the rest of a world
     /// is not there.
-    fn alone_frame(&mut self, dt: f64, taken: &input::Taken, input: &Input) -> Frame {
+    fn alone_frame(&mut self, dt: f64, taken: &input::Taken, input: &mut Input) -> Frame {
         self.clock_s += dt.max(0.0);
-        let mut alone = self.alone.take().expect("a view of what is alone");
-        // A finger drags as a pointer looks: across the view, half a turn.
-        let drag = taken.drag.map(|part| part * DRAG_PX);
-        let look = [0, 1].map(|axis| taken.look[axis] + drag[axis]);
-        alone.look(look, taken.zoom);
-        let camera = alone.camera(self.aspect);
-        self.alone = Some(alone);
-        let once = Once {
-            interrupted: taken.interrupted,
-            inspected: taken.inspected,
-            clicked: false,
-            zoom: 0.0,
-            drag: [0.0; 2],
+        self.hear_keys(&taken.pressed);
+        let elapsed_s = dt;
+        let dt = dt.clamp(0.0, 0.1);
+        self.controls.ease(dt);
+        let walks = self.alone.as_ref().is_some_and(Alone::walks);
+        let own = match walks {
+            true => {
+                self.walk_alone_on(dt, taken, input);
+                self.controller.camera(&self.generator)
+            }
+            false => self.look_alone(taken),
         };
-        let eye = self.eye(&camera, [0.5, 0.5]);
-        let (plugins, lent) = self.lend();
-        plugins.turn(&eye, input, None, once, lent);
+        let camera = self.controls.eye(own);
+        self.measure_drawn(&camera);
+        let pointer = taken.clicked.or(input.pointer).unwrap_or([0.5, 0.5]);
+        let eye = self.eye(&camera, pointer);
+        let tapped = Pad::tapped(&taken.played);
+        self.hands(&eye, &camera, taken, tapped, input, dt);
+        self.tell_alone();
+        self.strikes.hear(camera.position);
+        self.sustains.hear(camera.position);
         self.cells.update_shown(&self.generator, false);
         self.cells.update(camera.position);
-        self.alone_drawn(camera, dt)
+        self.alone_drawn(camera, elapsed_s)
+    }
+
+    /// Turns the eye about what is built alone, and says where it is. While a
+    /// game or a picture has the controls the pointer is its. A drag looks as
+    /// a captured pointer does: across the view, half a turn.
+    fn look_alone(&mut self, taken: &input::Taken) -> scene::Camera {
+        let lent = self.controls_lent();
+        let alone = self.alone.as_mut().expect("a view of what is alone");
+        if !lent {
+            let drag = taken.drag.map(|part| part * DRAG_PX);
+            let look = [0, 1].map(|axis| taken.look[axis] + drag[axis]);
+            alone.look(look, taken.zoom);
+        }
+        alone.camera(self.aspect)
+    }
+
+    /// Steps the body that walks what is built alone. One that fell off the
+    /// floor is back where it began.
+    fn walk_alone_on(&mut self, dt: f64, taken: &input::Taken, input: &mut Input) {
+        self.step_body(dt, wished(input, taken));
+        let alone = self.alone.as_ref().expect("a view of what is alone");
+        if self.controller.height_m() < alone.floor_m() - FALLEN_M {
+            self.walk_alone(true);
+        }
+    }
+
+    /// Walks what is built alone with this client's own body, from the side
+    /// of it the eye is on, or goes back to turning about it. Nothing where
+    /// nothing is seen alone.
+    pub fn walk_alone(&mut self, on: bool) {
+        let Some(alone) = &mut self.alone else {
+            return;
+        };
+        alone.walk(on);
+        self.controls.take_back();
+        if on {
+            let (point, toward) = alone.start();
+            self.controller.teleport(point, &self.generator);
+            self.controller.stand_at(None, &self.generator);
+            self.controller.lift_onto(alone.floor_m());
+            let up = self.controller.up().to_array();
+            if let Some(bearing) = topology::bearing_deg(up, toward.to_array()) {
+                self.controller.face(bearing);
+            }
+        }
+        self.controls.arrive();
+        self.tell_mode();
+        self.tell_alone();
+    }
+
+    /// Says whether a body walks what is seen alone, whenever that changes.
+    fn tell_alone(&mut self) {
+        let walks = self.alone.as_ref().is_some_and(Alone::walks);
+        if walks != self.told_walks {
+            self.told_walks = walks;
+            self.events.push(Event::AloneWalked { on: walks });
+        }
     }
 
     /// The frame of what is built alone, as it is meshed so far.
     fn alone_drawn(&mut self, camera: scene::Camera, dt: f64) -> Frame {
         let mut alone = self.alone.take().expect("a view of what is alone");
-        self.drawn_from = self.cells.body_of(alone.middle());
+        let walks = alone.walks();
+        if !walks {
+            self.drawn_from = self.cells.body_of(alone.middle());
+        }
         let settled = self.cells.settled() && !self.plugins.busy();
         if settled && !self.settled {
             self.events.push(Event::Settled);
         }
         self.settled = settled;
+        let played = self.carts.pads_played();
         let pictures = self.pictures_drawn(&camera, dt.max(0.0));
-        let mut frame = self.frame(camera, Vec::new(), pictures, None, None);
-        frame.boxes.clear();
-        frame.skinned.clear();
+        let mut frame = self.frame(camera, Vec::new(), pictures, None, played);
+        if !walks {
+            frame.boxes.clear();
+            frame.skinned.clear();
+        }
         frame.shadow_patches.clear();
         frame.sun_direction = alone.sun();
         frame.sun_steps = scene::SunSteps::held(alone.sun());
@@ -2466,45 +2562,9 @@ impl Client {
         if self.alone.is_some() {
             return self.alone_frame(dt, &taken, input);
         }
-        let (look, zoom) = (taken.look, taken.zoom);
         self.entropy = self.entropy.wrapping_add(dt.to_bits()).rotate_left(7);
-        let struck = [Key::Forward, Key::Back].map(|key| taken.pressed.contains(&key));
-        let lent = self.controls_lent();
         let tapped = Pad::tapped(&taken.played);
-        for key in taken.pressed {
-            // While the controls are lent the keys are theirs: the key that
-            // acts reaches the holder's offers, and one key leaves.
-            if lent && !matches!(key, Key::Act | Key::Leave) {
-                continue;
-            }
-            match key {
-                // The key leaves a way of moving first, on foot.
-                Key::ToggleMode => self.toggle_mode(),
-                Key::NewSeed => {
-                    // A new seed over the same ground: a field world keeps its
-                    // coastlines and gets new mountains under them.
-                    let recipe = Recipe {
-                        params: self.recipe().params,
-                        ..Recipe::new(mix(self.recipe().seed ^ self.entropy))
-                    };
-                    self.command(Command::SetRecipe { recipe });
-                }
-                Key::FirstPerson => self.controller.toggle_first_person(),
-                Key::Undo => self.take_back(),
-                Key::Redo => self.put_back(),
-                // A key with nothing offered does nothing: no refusal.
-                Key::Act => {
-                    if let Some(prompt) = self.prompt() {
-                        self.press(prompt, true, false);
-                    }
-                }
-                Key::Whistle => self.command(Command::Sound {
-                    voice: voices::WHISTLE.name.to_owned(),
-                }),
-                Key::Leave => self.controls.take_back(),
-                _ => {}
-            }
-        }
+        self.hear_keys(&taken.pressed);
         // A plugin hears the keys it asked for by name, each a plugin's as it
         // went down: a game's went to the game, though the controls came
         // back since.
@@ -2517,25 +2577,7 @@ impl Client {
         self.clock_s += dt.max(0.0);
         let elapsed_s = dt.max(0.0);
         let dt = dt.clamp(0.0, 0.1);
-        let wish = Wish {
-            movement: input.movement(),
-            up: input.held(Key::Up),
-            down: input.held(Key::Down),
-            sprint: input.sprinting(),
-            struck,
-            reach: input.reach(),
-            look,
-            zoom,
-        };
-        // A clip asked for plays its time, or until the body moves when
-        // moving ends it, while the body moves as it did when asked and no
-        // passage takes it.
-        let moved = wish.movement != [0.0, 0.0] || wish.up || wish.down;
-        let (now_s, clips, controller) = (self.clock_s, &self.clips, &self.controller);
-        let passing = self.passage.is_some();
-        self.played = self.played.take().filter(|playing| {
-            !passing && controller.moves_as(&playing.mode) && playing.plays(now_s, clips, moved)
-        });
+        let wish = wished(input, &taken);
         // The moon has a gravity field of its own: fly into it and it becomes
         // down; turn flight off there and you fall to it, walk and jump high.
         let moon = self.moon_position();
@@ -2557,36 +2599,7 @@ impl Client {
         let (seat, point) = self.controller.over(&self.generator);
         let flora = self.flora.as_ref().filter(|_| self.living);
         self.trunks.around(&self.generator, flora, seat, point);
-        // A body in a passage is the passage's: it stands where it fell in,
-        // and never walks out the far side of a ring it crossed. A body whose
-        // controls are lent stands as it does there.
-        if self.passage.is_none() && !self.controls_lent() {
-            self.controller.update(
-                dt,
-                wish,
-                &self.generator,
-                Built {
-                    cells: &self.cells,
-                    parts: &self.parts,
-                    trunks: self.trunks.drawn(self.effects.trees),
-                },
-            );
-        }
-        self.passage_turn();
-        // Nothing holds a body a passage takes.
-        if self.passage.is_some() {
-            self.controls.take_back();
-        }
-        let motion = self.motion();
-        let held = self
-            .controller
-            .way()
-            .and_then(|way| self.ways.get(way))
-            .map(|(_, way)| &way.held);
-        self.figure.update(dt, &motion, &self.clips, held);
-        let hand = self.hand.as_deref().and_then(|hand| self.things.get(hand));
-        let arm = hand.map(|(_, thing)| thing.arm.as_slice());
-        self.figure.grasp(dt, arm);
+        self.step_body(dt, wish);
         self.peers
             .update(dt, moon, &self.clips, &self.ways, &self.things);
         // A body leapt off what it rode is heard landing on its feet, this
@@ -2618,31 +2631,7 @@ impl Client {
         // of the view.
         let pointer = taken.clicked.or(input.pointer).unwrap_or([0.5, 0.5]);
         let eye = self.eye(&camera, pointer);
-        // Each plugin's turn, then the cells drawn as the turns left them,
-        // and kept in step with what the world holds near the body.
-        // Away, the holder keeps the controls and is pressed nothing.
-        let held = self.controls_lent();
-        let pad = (held && !self.away).then(|| self.controls.pad(input, tapped));
-        let (plugins, lent) = self.lend();
-        let clicked = taken.clicked.is_some();
-        let once = Once {
-            interrupted: taken.interrupted,
-            inspected: taken.inspected,
-            clicked,
-            zoom: f64::from(zoom),
-            drag: taken.drag.map(f64::from),
-        };
-        plugins.turn(&eye, input, pad, once, lent);
-        self.tell_mode();
-        self.tell_controls(input);
-        self.tell_prompt();
-        // A click on what the pointer is on acts on it; while the controls
-        // are lent the click was their holder's, in its turn.
-        if clicked && !held {
-            self.click();
-        }
-        self.hold_on(dt, input.held(Key::Act) && !taken.interrupted);
-        self.prompt_at(&camera);
+        self.hands(&eye, &camera, &taken, tapped, input, dt);
         self.tell_markers(&camera);
         // Heard last, once everything that may strike in a frame has.
         self.strikes.hear(camera.position);
@@ -2679,6 +2668,139 @@ impl Client {
         let pictures = self.pictures_drawn(&camera, elapsed_s);
         self.waiting(&camera);
         self.frame(camera, patches, pictures, through.zip(seen), played)
+    }
+
+    /// The core's keys that went down, each once.
+    fn hear_keys(&mut self, pressed: &[Key]) {
+        let lent = self.controls_lent();
+        for &key in pressed {
+            // While the controls are lent the keys are theirs: the key that
+            // acts reaches the holder's offers, and one key leaves.
+            if lent && !matches!(key, Key::Act | Key::Leave) {
+                continue;
+            }
+            // Seen alone, nothing is changed: a body walks and flies there,
+            // and an eye that turns has no body to.
+            let bodied = matches!(key, Key::ToggleMode | Key::FirstPerson);
+            match &self.alone {
+                Some(alone) if bodied && !alone.walks() => continue,
+                Some(_) if !bodied && !matches!(key, Key::Act | Key::Leave) => continue,
+                _ => {}
+            }
+            match key {
+                // The key leaves a way of moving first, on foot.
+                Key::ToggleMode => self.toggle_mode(),
+                Key::NewSeed => {
+                    // A new seed over the same ground: a field world keeps its
+                    // coastlines and gets new mountains under them.
+                    let recipe = Recipe {
+                        params: self.recipe().params,
+                        ..Recipe::new(mix(self.recipe().seed ^ self.entropy))
+                    };
+                    self.command(Command::SetRecipe { recipe });
+                }
+                Key::FirstPerson => self.controller.toggle_first_person(),
+                Key::Undo => self.take_back(),
+                Key::Redo => self.put_back(),
+                // A key with nothing offered does nothing: no refusal.
+                Key::Act => {
+                    if let Some(prompt) = self.prompt() {
+                        self.press(prompt, true, false);
+                    }
+                }
+                Key::Whistle => self.command(Command::Sound {
+                    voice: voices::WHISTLE.name.to_owned(),
+                }),
+                Key::Leave => self.controls.take_back(),
+                _ => {}
+            }
+        }
+    }
+
+    /// Moves this client's own body as it wishes to, and its figure with it.
+    fn step_body(&mut self, dt: f64, wish: Wish) {
+        // A clip asked for plays its time, or until the body moves when
+        // moving ends it, while the body moves as it did when asked and no
+        // passage takes it.
+        let moved = wish.movement != [0.0, 0.0] || wish.up || wish.down;
+        let (now_s, clips, controller) = (self.clock_s, &self.clips, &self.controller);
+        let passing = self.passage.is_some();
+        self.played = self.played.take().filter(|playing| {
+            !passing && controller.moves_as(&playing.mode) && playing.plays(now_s, clips, moved)
+        });
+        // A body in a passage is the passage's: it stands where it fell in,
+        // and never walks out the far side of a ring it crossed. A body whose
+        // controls are lent stands as it does there.
+        if self.passage.is_none() && !self.controls_lent() {
+            self.controller.update(
+                dt,
+                wish,
+                &self.generator,
+                Built {
+                    cells: &self.cells,
+                    parts: &self.parts,
+                    trunks: self.trunks.drawn(self.effects.trees),
+                },
+            );
+        }
+        self.passage_turn();
+        // Nothing holds a body a passage takes.
+        if self.passage.is_some() {
+            self.controls.take_back();
+        }
+        let motion = self.motion();
+        let held = self
+            .controller
+            .way()
+            .and_then(|way| self.ways.get(way))
+            .map(|(_, way)| &way.held);
+        self.figure.update(dt, &motion, &self.clips, held);
+        let hand = self.hand.as_deref().and_then(|hand| self.things.get(hand));
+        let arm = hand.map(|(_, thing)| thing.arm.as_slice());
+        self.figure.grasp(dt, arm);
+    }
+
+    /// Hands the frame to whoever acts in it: each plugin's turn, a click
+    /// or the key on what the prompt offers, and what a front end is told of
+    /// the prompt and the controls. The same in a world and where what is
+    /// built is seen alone.
+    fn hands(
+        &mut self,
+        eye: &Eye,
+        camera: &scene::Camera,
+        taken: &input::Taken,
+        tapped: Pad,
+        input: &mut Input,
+        dt: f64,
+    ) {
+        // Each plugin's turn, then the cells drawn as the turns left them,
+        // and kept in step with what the world holds near the body.
+        // Away, the holder keeps the controls and is pressed nothing.
+        let held = self.controls_lent();
+        let pad = (held && !self.away).then(|| self.controls.pad(input, tapped));
+        // Picking a thing is the first step of changing it, and nothing is
+        // changed in what is seen alone.
+        let inspected = taken.inspected && self.alone.is_none();
+        let (plugins, lent) = self.lend();
+        let clicked = taken.clicked.is_some();
+        let once = Once {
+            interrupted: taken.interrupted,
+            inspected,
+            clicked,
+            zoom: f64::from(taken.zoom),
+            drag: taken.drag.map(f64::from),
+        };
+        plugins.turn(eye, input, pad, once, lent);
+        self.tell_mode();
+        self.tell_controls(input);
+        self.tell_prompt();
+        // A click on what the pointer is on acts on it; while the controls
+        // are lent the click was their holder's, in its turn.
+        if clicked && !held {
+            self.click();
+        }
+        self.hold_on(dt, input.held(Key::Act) && !taken.interrupted);
+        self.prompt_at(camera);
     }
 
     /// Says where the body is born once the first chart in a world answers,

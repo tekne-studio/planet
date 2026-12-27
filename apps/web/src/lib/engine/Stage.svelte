@@ -756,7 +756,6 @@
 
 <div
 	class="stage"
-	class:touch={touch.current}
 	style:top={visible.current && `${visible.current.top}px`}
 	style:bottom={visible.current && 'auto'}
 	style:height={visible.current && `${visible.current.height}px`}
@@ -1006,14 +1005,6 @@
 		user-select: none;
 		-webkit-user-select: none;
 		-webkit-touch-callout: none;
-	}
-	/* The thumbs' home on a touch screen: from the foot of the world up as
-	   high as the right thumb's two rows. The stick opens wherever the left
-	   thumb lands in it, so what is read or pressed on the left (the card,
-	   a plugin's readings) and the buttons over the world stand above it,
-	   never under a thumb. */
-	.stage.touch {
-		--thumb-home: calc(2 * var(--sp-5) + var(--control-h) + 2 * var(--thumb-h) + 2 * var(--sp-4));
 	}
 	.stage :global(:is(input, textarea)) {
 		user-select: text;

@@ -86,7 +86,13 @@ impl Items {
             }
             None if self.viewing.is_some() => Vec::new(),
             None => {
-                self.near = cabinets_near(host);
+                // With no body to be near one, the one the pointer is on.
+                let bodied = host.has_body();
+                self.near = match bodied {
+                    true => cabinets_near(host),
+                    false => cabinet_pointed(host, &turn.eye).into_iter().collect(),
+                };
+                let on = if bodied { On::Point } else { On::Pointed };
                 self.near
                     .iter()
                     .zip(1..)
@@ -98,7 +104,7 @@ impl Items {
                         let open = host.game_playable(id) && self.station_open(host, id);
                         open.then_some(Offer {
                             id: offer,
-                            on: On::Point(top),
+                            on: on(top),
                             card: None,
                             thing: word::CABINET,
                             tap: Some(tap),
@@ -161,7 +167,9 @@ impl Items {
         if !host.hold_controls(self.look(host, cabinet), Pad::ALL) {
             return host.reject(IN_PASSAGE.into());
         }
-        step_to_station(host, cabinet, station);
+        if host.has_body() {
+            step_to_station(host, cabinet, station);
+        }
         host.play_game(cabinet);
         self.played = Some(cabinet);
     }
@@ -221,6 +229,18 @@ fn cabinets_near(host: &Host<'_>) -> Vec<(PartId, DVec3)> {
             ((top - body).length() <= NEAR_M).then_some((id, top))
         })
         .collect()
+}
+
+/// The cabinet holding a cartridge the pointer is on, with nothing before it,
+/// and the point of it there.
+fn cabinet_pointed(host: &Host<'_>, eye: &Eye) -> Option<(PartId, DVec3)> {
+    let (at, toward) = eye.sight();
+    let from = at + toward * eye.first_drawn_m(toward);
+    let (id, away_m) = host.pick(from, toward)?;
+    let (_, part) = host.parts().get(id)?;
+    let plays = matches!(part.shape, Shape::Cabinet(held) if held.cart.is_some());
+    let clear = host.clear_m(from, toward, away_m) >= away_m;
+    (plays && clear).then_some((id, from + toward * away_m))
 }
 
 /// Where a cabinet's game shows in the world: the unit quad over its
@@ -527,6 +547,59 @@ mod tests {
         };
         assert_ne!(pad(0), 0, "player one's pad is the player's");
         assert_eq!(pad(1), 0, "player two's is released");
+    }
+
+    #[test]
+    fn seen_alone_a_click_on_a_cabinet_plays_it_and_escape_gives_the_eye_back() {
+        const LAND: &str = "4-77AEYRG";
+        let mut client = client();
+        client.go_to(LAND).unwrap();
+        games(&mut client);
+        placed(&mut client);
+        client.command_json(r#"{"type":"items.edit","on":false}"#);
+        client.stand_alone(LAND).unwrap();
+        let id = cabinet_of(&client);
+        let part = client.parts().get(id).unwrap().1;
+        let [u, v, h] = part.pose.at.map(|n| n.floor() as i32);
+        let round = voxel::Span::between([u - 2, v - 2, h], [u + 2, v + 2, h + 3]);
+        client.host("items").see_alone(round);
+        let mut input = Input::default();
+        // No body is near it: it is offered under the pointer alone.
+        input.pointer = Some([0.02, 0.02]);
+        update(&mut client, &mut input);
+        input.click([0.02, 0.02]);
+        update(&mut client, &mut input);
+        assert!(!client.controls_lent(), "a click on nothing plays nothing");
+
+        let stood = feet(&mut client);
+        input.pointer = Some([0.5, 0.5]);
+        // The other button picks nothing: nothing is changed there.
+        input.inspect();
+        update(&mut client, &mut input);
+        assert!(!client.pointing(), "no menu opens on it");
+        update(&mut client, &mut input);
+        assert_eq!(tap(&mut client), Some(word::PLAY));
+        input.click([0.5, 0.5]);
+        update(&mut client, &mut input);
+        assert!(client.controls_lent(), "played");
+        shown(&mut client).expect("the game opens");
+        for _ in 0..60 {
+            update(&mut client, &mut input);
+        }
+        let near = client.update(1.0 / 60.0, &mut input).camera.position;
+        let middle = client.host("items").part_transform(id).unwrap();
+        let away = |eye: DVec3| (eye - middle.translation).length();
+        assert!(away(near) < 3.0, "{} metres from its screen", away(near));
+
+        press(&client, &mut input, "Escape", true);
+        update(&mut client, &mut input);
+        assert!(!client.controls_lent(), "left");
+        for _ in 0..60 {
+            update(&mut client, &mut input);
+        }
+        let back = client.update(1.0 / 60.0, &mut input).camera.position;
+        assert!(away(back) > away(near), "the eye is back round it all");
+        assert_eq!(feet(&mut client), stood, "nobody stepped to it");
     }
 
     #[test]

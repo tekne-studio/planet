@@ -2,8 +2,13 @@
 	import { onMount, type Component } from 'svelte';
 	import { replaceState } from '$app/navigation';
 	import { handed } from '$lib/alone';
-	import { Alert, Veil } from '$lib/ds';
+	import { offered, wornAvatar } from '$lib/avatar';
+	import { Alert, IconButton, Veil } from '$lib/ds';
 	import { isPluginEvent, loadEngine, type Engine } from '$lib/engine';
+	import { Acting } from '$lib/engine/acts.svelte';
+	import ActingDrawn from '$lib/engine/Acting.svelte';
+	import Buttons from '$lib/engine/Buttons.svelte';
+	import Touch from '$lib/engine/Touch.svelte';
 	import { filled, presetName } from '$lib/engine/settings';
 	import { picked, readGpu } from '$lib/engine/start';
 	import { t } from '$lib/i18n';
@@ -11,17 +16,46 @@
 	import { kept } from '$lib/kept';
 	import { plugins } from '$lib/plugins';
 	import type { AloneProps, AloneSeam } from '$lib/plugins/plugin';
+	import { touch } from '$lib/touch.svelte';
 
 	// A file seen alone: the engine of a world with no world, no server and
 	// no socket. What a file is, and how it is opened, is the plugin's that
-	// brings a view of it; this page holds the canvas and the engine.
+	// brings a view of it; this page holds the canvas, the engine, and the
+	// two ways to see it: an eye that turns about it, and one's own body.
 
 	type Hear = Parameters<AloneSeam['listen']>[0];
 	type Status = 'loading' | 'missing' | 'failed' | 'running';
 
 	let canvas: HTMLCanvasElement | undefined = $state();
 	let status = $state<Status>('loading');
-	let shown = $state.raw<{ View: Component<AloneProps>; props: AloneProps }>();
+	let engine = $state.raw<Engine>();
+	const acting = new Acting();
+	/** Whether one's own body walks it, as the engine last said, and whether it flies. */
+	let walks = $state(false);
+	let flies = $state(false);
+	let dressed = false;
+
+	/** Goes in with one's own body, or back out. The first time in, it is dressed as this browser keeps it. */
+	function walk(on: boolean) {
+		engine?.walk_alone(on);
+		canvas?.focus();
+		if (!on || dressed) return;
+		dressed = true;
+		void offered().then((offer) => {
+			const path = wornAvatar('', offer);
+			if (path) engine?.command({ type: 'set_avatar', path });
+		});
+	}
+
+	function onKey(event: KeyboardEvent) {
+		// A game played has its keys, this one among them.
+		if (event.code !== 'KeyV' || event.repeat || event.metaKey || event.ctrlKey || event.altKey || acting.lent || status !== 'running') return;
+		walk(!walks);
+	}
+
+	// A game played goes in what a touch screen's pad leaves clear.
+	$effect(() => engine?.set_clear(touch.current && acting.lent ? acting.clear : null));
+	let shown = $state.raw<{ View: Component<AloneProps>; props: Omit<AloneProps, 'walks'> }>();
 
 	/** The files a view gave, by name, for it to read back, and where the engine reads each. */
 	const files = new Map<string, Blob>();
@@ -41,7 +75,6 @@
 
 	onMount(() => {
 		let gone = false;
-		let engine: Engine | undefined;
 		const hearing = new Set<Hear>();
 
 		(async () => {
@@ -60,6 +93,9 @@
 			const made = await module.create(
 				canvas,
 				(event) => {
+					acting.hear(event);
+					if (event.type === 'alone_walked') walks = event.on;
+					else if (event.type === 'mode_changed') flies = event.mode === 'fly';
 					if (!isPluginEvent(event) || !event.type.startsWith(`${plugin.name}.`)) return;
 					for (const hear of [...hearing]) hear(event.type.slice(plugin.name.length + 1), event);
 				},
@@ -103,9 +139,23 @@
 	<title>{t('alone.title')} · {t('common.appName')}</title>
 </svelte:head>
 
-<main>
+<svelte:window onkeydown={onKey} />
+
+<main class:walks>
 	<canvas bind:this={canvas} tabindex="0" aria-label={t('alone.canvas')}></canvas>
-	{#if shown}<shown.View {...shown.props} />{/if}
+	<!-- Kept while a game or a picture has the screen, and out of its way. -->
+	<div hidden={acting.lent}>
+		{#if shown}<shown.View {...shown.props} {walks} />{/if}
+	</div>
+	{#if status === 'running' && !acting.lent}
+		<Buttons touch={touch.current}>
+			<IconButton icon={walks ? 'rotate-3d' : 'person-standing'} label="{t(walks ? 'alone.orbit' : 'alone.walk')} · V" onclick={() => walk(!walks)} />
+		</Buttons>
+		{#if walks && touch.current}
+			<Touch flying={flies} onkey={(code, down) => engine?.key(code, down)} />
+		{/if}
+	{/if}
+	<ActingDrawn {acting} {plugins} touch={touch.current} onkey={(code, down) => engine?.key(code, down)} />
 	<Veil lifted={status === 'running'} busy word={status === 'loading' ? t('engine.loading') : undefined} children={status === 'loading' ? undefined : alerts} />
 </main>
 
@@ -134,5 +184,8 @@
 	}
 	canvas:active {
 		cursor: grabbing;
+	}
+	.walks canvas {
+		cursor: auto;
 	}
 </style>

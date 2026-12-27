@@ -20,6 +20,8 @@ export const zh: Messages = {
 	'world.seed': '种子',
 
 	'alone.title': '单独查看文件',
+	'alone.walk': '走进去',
+	'alone.orbit': '从外面看',
 	'alone.canvas': '从外面查看文件内容。拖动可旋转。',
 
 	'engine.canvas': '星球。点击即可操控。',

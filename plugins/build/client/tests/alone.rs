@@ -1,7 +1,7 @@
 //! A build seen alone: read from a file by a client with no world, stood on
 //! a floor and turned about, with nothing of a planet drawn.
 
-use client::{Client, Event, Frame, Input, Level, Recipe};
+use client::{Client, Event, Frame, Input, Key, Level, Recipe};
 use serde_json::{Value, json};
 use topology::SurfacePoint;
 use voxel::{Gesture, Span};
@@ -118,4 +118,77 @@ fn a_world_shows_no_build_alone() {
     see(&mut world, &head);
     let (_, said) = lived(&mut world, &mut Input::default());
     assert_eq!(refusals(&said), 1, "{said:?}");
+}
+
+/// What a client said of a body walking what it sees alone, last.
+fn walked(client: &mut Client) -> Option<bool> {
+    let said = client.drain_events().into_iter().rev();
+    said.into_iter().find_map(|event| match event {
+        Event::AloneWalked { on } => Some(on),
+        _ => None,
+    })
+}
+
+#[test]
+fn a_body_walks_the_floor_is_stopped_by_the_build_and_comes_back_when_it_falls() {
+    let mut alone = client();
+    alone.stand_alone(LAND).unwrap();
+    see(&mut alone, &wall(12));
+    let mut input = Input::default();
+    let (turned, _) = lived(&mut alone, &mut input);
+    assert!(
+        turned.boxes.is_empty() && turned.skinned.is_empty(),
+        "no body"
+    );
+    let ground_m = alone.host("build").feet().height_m;
+
+    alone.walk_alone(true);
+    assert_eq!(walked(&mut alone), Some(true));
+    let (walks, _) = lived(&mut alone, &mut input);
+    assert!(
+        !walks.boxes.is_empty() || !walks.skinned.is_empty(),
+        "a body"
+    );
+    let start = alone.host("build").feet();
+    assert!(
+        start.height_m > ground_m + 10.0,
+        "on the floor, not the ground"
+    );
+
+    // Ahead is the middle of the wall: it is met, and holds.
+    input.key(Key::Forward, true);
+    for _ in 0..600 {
+        alone.update(1.0 / 60.0, &mut input);
+    }
+    let met = alone.host("build").feet();
+    let went = (met.point.u - start.point.u).hypot(met.point.v - start.point.v);
+    assert!(went > 3.0, "it walked {went} blocks");
+    assert_eq!(met.height_m, start.height_m, "still on the floor");
+    input.key(Key::Forward, false);
+
+    // Back past the edge it falls, and is where it began.
+    input.key(Key::Back, true);
+    let mut fell = false;
+    for _ in 0..3600 {
+        alone.update(1.0 / 60.0, &mut input);
+        let now = alone.host("build").feet();
+        fell |= now.height_m < start.height_m - 1.0;
+        if fell && now.height_m == start.height_m {
+            break;
+        }
+    }
+    let back = alone.host("build").feet();
+    assert!(fell, "the floor has an edge");
+    assert_eq!(back.height_m, start.height_m);
+    let off = (back.point.u - start.point.u).hypot(back.point.v - start.point.v);
+    assert!(off < 1.0, "{off} blocks off where it began");
+    input.key(Key::Back, false);
+
+    // Another build opened is turned about, and stands where the first did.
+    see(&mut alone, &wall(6));
+    let (turned, said) = lived(&mut alone, &mut input);
+    assert_eq!(refusals(&said), 0, "{said:?}");
+    assert!(turned.boxes.is_empty() && turned.skinned.is_empty());
+    alone.walk_alone(true);
+    assert_eq!(alone.host("build").feet().height_m, start.height_m);
 }

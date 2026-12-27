@@ -481,6 +481,12 @@ impl Engine {
             .map_err(|e| JsError::new(&e))
     }
 
+    /// Walks what is built alone with this browser's own body, or goes back
+    /// to turning about it.
+    pub fn walk_alone(&self, on: bool) {
+        self.state.borrow_mut().client.walk_alone(on);
+    }
+
     /// How loud each group of what is heard is, as JSON (`audio::Loudness`):
     /// the shell's mix, heard at once. A level left out is full.
     pub fn set_loudness(&self, json: &str) {
@@ -795,7 +801,9 @@ impl State {
         self.audio.sustain(&frame.camera, self.client.sustains());
         // A tool aims with a free pointer, and the controls lent take the
         // eye: either lets a captured pointer go.
-        if (self.client.pointing() || self.client.controls_lent()) && locked(&self.canvas) {
+        let free =
+            self.client.pointing() || self.client.controls_lent() || self.client.is_orbiting();
+        if free && locked(&self.canvas) {
             if let Some(document) = web_sys::window().and_then(|w| w.document()) {
                 document.exit_pointer_lock();
             }
@@ -1181,14 +1189,11 @@ fn listen(canvas: &HtmlCanvasElement, state: &Rc<RefCell<State>>) -> Vec<Listene
                     .down(event.pointer_id(), offset(&event), size, reads);
                 return;
             }
-            // Seen alone, what is built turns under either button.
-            if state.client.is_alone() {
-                let _ = canvas.set_pointer_capture(event.pointer_id());
-                state.looking = true;
-                return;
-            }
             if event.button() == SECONDARY {
                 state.secondary_down = Some((event.client_x().into(), event.client_y().into()));
+            }
+            if state.client.is_orbiting() && event.button() == SECONDARY {
+                state.looking = true;
             }
             if state.client.pointing() {
                 event.prevent_default();
@@ -1209,7 +1214,9 @@ fn listen(canvas: &HtmlCanvasElement, state: &Rc<RefCell<State>>) -> Vec<Listene
                 // that is only near.
                 match locked(&canvas) {
                     true => state.input.click([0.5, 0.5]),
-                    false if state.client.controls_lent() => {
+                    // Seen alone, what is built turns under a drag, so a
+                    // press clicks as it lets go there too.
+                    false if state.client.controls_lent() || state.client.is_orbiting() => {
                         let _ = canvas.set_pointer_capture(event.pointer_id());
                         state.input.pointer = Some(at);
                         state.primary.down(client(&event));
@@ -1242,17 +1249,13 @@ fn listen(canvas: &HtmlCanvasElement, state: &Rc<RefCell<State>>) -> Vec<Listene
             {
                 return;
             }
-            if state.client.is_alone() {
-                state.looking = false;
-                return;
-            }
             // Let go still, while the controls are lent, the primary clicks
             // where it is; whichever button lets go, none is held.
             let clicks = state.primary.up(event.button() == PRIMARY, cancel);
             match event.button() {
                 PRIMARY => {
                     state.input.key(Key::Use, false);
-                    if clicks && state.client.controls_lent() {
+                    if clicks && (state.client.controls_lent() || state.client.is_orbiting()) {
                         let at = fraction(&canvas, &event);
                         state.input.pointer = Some(at);
                         state.input.click(at);

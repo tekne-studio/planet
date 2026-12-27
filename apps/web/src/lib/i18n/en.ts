@@ -23,6 +23,8 @@ export const en = {
 	'world.seed': 'Seed',
 
 	'alone.title': 'A file alone',
+	'alone.walk': 'Walk in it',
+	'alone.orbit': 'See it from outside',
 	'alone.canvas': 'What the file holds, seen from outside. Drag to turn it.',
 
 	'engine.canvas': 'The planet. Click to take control.',

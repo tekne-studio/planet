@@ -1200,13 +1200,25 @@ impl Host<'_> {
         self.lent.alone.is_some()
     }
 
-    /// Turns the eye about a box of a seat's cells, on a floor under it, in
-    /// a client that shows what is built alone. Nothing in any other.
-    pub fn see_alone(&mut self, seat: Seat, span: Span) {
-        if self.lent.alone.is_some() {
-            let seen = Alone::of(seat, span, self.lent.cells, self.lent.generator);
+    /// Turns the eye about a box of cells over [`Host::alone_over`], on a
+    /// floor under it, in a client that shows what is built alone. Nothing in any other.
+    pub fn see_alone(&mut self, span: Span) {
+        if let Some(home) = self.alone_over() {
+            let seen = Alone::of(home, span, self.lent.cells, self.lent.generator);
             *self.lent.alone = Some(seen);
         }
+    }
+
+    /// The place on the ground what is seen alone stands over, wherever a
+    /// body walks it now; `None` in a client that shows a world.
+    pub fn alone_over(&self) -> Option<Feet> {
+        self.lent.alone.as_ref().map(Alone::home)
+    }
+
+    /// Whether this client's own body is here: always in a world, and alone
+    /// while it walks what is seen.
+    pub fn has_body(&self) -> bool {
+        self.lent.alone.as_ref().is_none_or(Alone::walks)
     }
 
     /// Closes the volume over a column of a seat with all the parts whose

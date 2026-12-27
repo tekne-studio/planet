@@ -1646,7 +1646,10 @@ impl Plugin for Items {
             return;
         }
         // The body moved: through a pane, it is taken where the portal leads.
-        self.cross(host);
+        // Seen alone, no place it leads to is there.
+        if !host.is_alone() {
+            self.cross(host);
+        }
         // The chart answered: a crossing that waited on it leaps, and the
         // landmarks are said.
         if let Some(charted) = host.take_charted() {

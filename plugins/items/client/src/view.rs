@@ -939,7 +939,8 @@ fn on_view(quad: &DAffine3, look: &Look, eye: &Eye) -> [f64; 4] {
 /// The picture the prompt offers, where its offer stands, and where its
 /// card hangs: the one under the eye's pointer, else the one near.
 fn offered(host: &Host<'_>, eye: &Eye) -> Option<(PartId, On, DVec3)> {
-    let (id, on) = pointed(host, eye).or_else(|| near(host, eye))?;
+    let near = || near(host, eye).filter(|_| host.has_body());
+    let (id, on) = pointed(host, eye).or_else(near)?;
     let card = card_on(&Hung::of(host, id)?.quad, eye);
     Some((id, on, card))
 }

@@ -24,6 +24,8 @@ export interface Engine {
 	give_file(name: string, url: string): void;
 	/** Shows what is built alone, with no world: a floor, and an eye that turns about it. The page opens no socket after. */
 	stand_alone(): void;
+	/** Walks what is seen alone with this browser's own body, or goes back to turning about it. */
+	walk_alone(on: boolean): void;
 	/** How loud each group of what is heard is: the shell's mix, heard at once. */
 	set_loudness(loudness: Loudness): void;
 	/** The part of the canvas the page leaves clear of what it lays over it: a game played fills it. Null leaves room round the middle, as for a page with keys. */
@@ -99,6 +101,7 @@ interface RawEngine {
 	set_files(base: string): void;
 	give_file(name: string, url: string): void;
 	stand_alone(): void;
+	walk_alone(on: boolean): void;
 	set_loudness(json: string): void;
 	set_clear(clear?: Float64Array): void;
 	set_covered(covered: boolean): void;
@@ -179,6 +182,7 @@ async function load(): Promise<EngineModule | null> {
 				set_files: (base) => engine.set_files(base),
 				give_file: (name, url) => engine.give_file(name, url),
 				stand_alone: () => engine.stand_alone(),
+				walk_alone: (on) => engine.walk_alone(on),
 				set_loudness: (loudness) => engine.set_loudness(JSON.stringify(loudness)),
 				set_clear: (clear) => engine.set_clear(clear ? new Float64Array(clear) : undefined),
 				set_covered: (covered) => engine.set_covered(covered),
