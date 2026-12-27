@@ -210,7 +210,26 @@ fn highest_under(build: &Build, client: &mut Client, point: SurfacePoint) -> i32
         let (u, v) = (square.corner[0] + dx, square.corner[1] + dy);
         highest = highest.max(ground(client, point.sector, f64::from(u), f64::from(v)));
     }
-    highest.ceil() as i32
+    highest.floor() as i32 + 1
+}
+
+#[test]
+fn a_platform_stands_over_its_highest_ground_never_level_with_it() {
+    let square = Platform::over(0, 0, 3, 0);
+    let over = |highest: f64, feet: i32| {
+        let mut corners = vec![0.0; (square.side as usize + 1).pow(2)];
+        corners[4] = highest;
+        let survey = Survey {
+            seat: Sector::new(0).unwrap().into(),
+            square,
+            room: None,
+            corners,
+        };
+        survey.platform(feet).top
+    };
+    assert_eq!(over(10.0, 10), 11, "ground at the edge of a cell");
+    assert_eq!(over(9.5, 10), 10);
+    assert_eq!(over(10.0, 12), 12, "the feet are higher");
 }
 
 #[test]

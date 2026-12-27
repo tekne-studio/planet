@@ -565,11 +565,12 @@ impl Survey {
 
     /// The platform a body with its feet `feet` cells high is given on this
     /// square: its top is the higher of the highest ground under it and the
-    /// feet.
+    /// feet. Over that ground, never level with it, or the two would be drawn
+    /// in one another: a floor is as high as a cell's edge.
     fn platform(&self, feet: i32) -> Platform {
         let highest = self.corners.iter().copied().fold(f64::MIN, f64::max);
         Platform {
-            top: (highest.ceil() as i32).max(feet),
+            top: (highest.floor() as i32 + 1).max(feet),
             ..self.square
         }
     }
