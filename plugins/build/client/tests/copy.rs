@@ -147,6 +147,18 @@ fn what_stands_around_the_body_is_copied_whatever_volume_holds_it() {
     );
     assert_eq!(client.cells().revision(), before, "a copy changes nothing");
 
+    // The cells alone, when asked: no part, and no file with them.
+    ask(&mut client, json!({"type": "build.copy", "parts": false}));
+    let bare = heard(&mut client, "copied");
+    assert_eq!(bare[0]["cells"], 101);
+    assert_eq!(
+        (&bare[0]["parts"], &bare[0]["files"]),
+        (&json!(0), &json!([]))
+    );
+    assert!(written(&mut client, &[]).build.parts().is_empty());
+    ask(&mut client, json!({"type": "build.copy", "parts": true}));
+    assert_eq!(heard(&mut client, "copied"), copied);
+
     let opened = written(&mut client, &[10, 20, 30]);
     assert_eq!(opened.files[2].name, files[2]);
     assert_eq!(opened.files[2].bytes.end - opened.files[2].bytes.start, 30);

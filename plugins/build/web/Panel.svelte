@@ -61,8 +61,8 @@
 		/** Stand the stairs shown ahead of the body, solid or open under the steps. */
 		onclimb: (solid: boolean) => void;
 		onreach: (reach: number) => void;
-		/** Copy what stands within reach of the body. */
-		oncopy: () => void;
+		/** Copy what stands within reach of the body, with the items in it or the blocks alone. */
+		oncopy: (parts: boolean) => void;
 		/** Save what was copied to a file. */
 		onsave: () => void;
 		/** Open a build saved to a file. */
@@ -143,6 +143,16 @@
 	// Whether the items in a volume are deleted with it.
 	let itemsToo = $state(false);
 
+	// Whether a copy takes the items with the blocks.
+	let withItems = $state(true);
+
+	// A choice changed asks for a new copy, as a new reach does: what was
+	// copied before is not what the box says.
+	function setItems(on: boolean) {
+		withItems = on;
+		if (reach !== null) onreach(reach);
+	}
+
 	let picker = $state<HTMLInputElement>();
 
 	function chosen() {
@@ -214,8 +224,9 @@
 			<section>
 				<h3>{t('copy.around')}</h3>
 				<Segmented options={reachOptions} value={String(reach ?? '')} label={t('copy.around')} onselect={(value) => onreach(Number(value))} />
+				<Checkbox checked={withItems} onchange={setItems}>{t('copy.items')}</Checkbox>
 				<div class="pair">
-					<Button variant="ghost" type="button" disabled={reach === null || busy === 'save'} loading={busy === 'copy'} onclick={oncopy}>{t('copy')}</Button>
+					<Button variant="ghost" type="button" disabled={reach === null || busy === 'save'} loading={busy === 'copy'} onclick={() => oncopy(withItems)}>{t('copy')}</Button>
 					<Button variant="ghost" type="button" disabled={!copied || busy !== null} onclick={onbring}>{t('copy.bring')}</Button>
 				</div>
 				{#if copied}

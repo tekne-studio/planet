@@ -95,9 +95,9 @@
 		seam.command('reach', { reach: next });
 	}
 
-	function copy() {
+	function copy(parts: boolean) {
 		[refused, failed, copied, busy] = [null, null, null, 'copy'];
-		seam.command('copy');
+		seam.command('copy', { parts });
 	}
 
 	async function save() {

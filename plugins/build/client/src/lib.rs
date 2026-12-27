@@ -25,7 +25,7 @@
 //! {"type":"build.undo"}
 //! {"type":"build.redo"}
 //! {"type":"build.reach","reach":128}
-//! {"type":"build.copy"}
+//! {"type":"build.copy","parts":true}
 //! {"type":"build.write","lengths":[10240]}
 //! {"type":"build.read","head":"iUJMRA0K...","length":48211}
 //! {"type":"build.bring"}
@@ -238,7 +238,8 @@ pub const OUTLINE: &str = "outline";
 /// blocks each way along the ground, or with `null` shows it no more. The
 /// reach on offer nearest to it is taken, and the copy uses it.
 pub const REACH: &str = "reach";
-/// `build.copy`: copies every cell and part within reach of the body,
+/// `build.copy`: copies every cell within reach of the body, and every part
+/// unless asked for the cells alone,
 /// answered with [`COPIED`] once the ground under them is read. It changes
 /// nothing in the world. A builder's and an admin's, whoever built what
 /// stands there.
@@ -340,6 +341,16 @@ struct Side {
 struct Lay {
     #[serde(default)]
     base: Base,
+}
+
+#[derive(Deserialize)]
+struct CopyOf {
+    #[serde(default = "yes")]
+    parts: bool,
+}
+
+fn yes() -> bool {
+    true
 }
 
 #[derive(Deserialize)]
@@ -956,12 +967,12 @@ impl Build {
         }
     }
 
-    /// Copies what stands within reach of the body.
-    fn copy(&mut self, host: &mut Host<'_>) -> Result<(), Refusal> {
+    /// Copies what stands within reach of the body, with its parts or without.
+    fn copy(&mut self, parts: bool, host: &mut Host<'_>) -> Result<(), Refusal> {
         if !host.may_change() {
             return Err(Refusal::Level);
         }
-        self.copying = Some(Copying::of(host.feet(), self.reach, host)?);
+        self.copying = Some(Copying::of(host.feet(), self.reach, parts, host)?);
         Ok(())
     }
 
@@ -1296,7 +1307,9 @@ impl Plugin for Build {
                 }
             }
             COPY => {
-                if let Err(reason) = self.copy(host) {
+                if let Some(CopyOf { parts }) = read(body, host)
+                    && let Err(reason) = self.copy(parts, host)
+                {
                     refuse(host, reason);
                 }
             }

@@ -72,8 +72,14 @@ pub struct Copying {
 }
 
 impl Copying {
-    /// Copies the cells and the parts within reach of a body's feet.
-    pub fn of(feet: Feet, reach: u32, host: &Host<'_>) -> Result<Copying, Refusal> {
+    /// Copies the cells within reach of a body's feet, and the parts if
+    /// asked.
+    pub fn of(
+        feet: Feet,
+        reach: u32,
+        with_parts: bool,
+        host: &Host<'_>,
+    ) -> Result<Copying, Refusal> {
         let span = around(feet, reach);
         let seat = feet.seat;
         let (cells, parts) = (host.cells(), host.parts());
@@ -103,7 +109,7 @@ impl Copying {
             .near(seat, feet.point, reach_m)
             .filter(|(_, on, part)| {
                 let [u, v, _] = part.pose.at;
-                *on == seat && span.contains([span_floor(u), span_floor(v), 0])
+                with_parts && *on == seat && span.contains([span_floor(u), span_floor(v), 0])
             })
             .map(|(id, _, part)| {
                 let mut part = *part;
