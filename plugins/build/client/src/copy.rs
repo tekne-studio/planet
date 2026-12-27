@@ -1,0 +1,230 @@
+//! What stands around a body, copied: every cell and part within reach of
+//! its feet, said from them, whatever volumes they stand in. It is read off
+//! what this client holds, so nothing is asked of the world.
+//!
+//! The cells and the parts are read at once, as they stand when it is asked
+//! for; the ground under them is read a few rows a turn after.
+
+use buildfile::{Build, Ground};
+use client::{Feet, Host, PartId, Seat};
+use topology::{BLOCK_M, SurfacePoint};
+use voxel::{Cell, Span};
+
+use crate::{Refusal, level};
+
+/// How far around the feet a copy may reach, in blocks, along each side of
+/// the ground: 16, 32, 64 and 128 metres. The corner of the widest is well
+/// within what a client holds of a world whole.
+pub const REACHES: [u32; 4] = [32, 64, 128, 256];
+/// The sides of what is copied are cut by this many blocks, so what shows
+/// it stands still while a body takes a few steps.
+const CUT: i32 = 8;
+/// Blocks between the columns whose ground is read.
+const STEP: u32 = 4;
+/// How far what shows a copy stands under the feet and over them, in blocks:
+/// a copy takes what is at any height, and a wall to the sky shows nothing.
+const SHOWN: [i32; 2] = [16, 48];
+
+/// The box a copy takes around a body: the columns within reach of its
+/// feet, at any height.
+pub fn around(feet: Feet, reach: u32) -> Span {
+    let reach = reach as i32;
+    let side = |at: f64| {
+        let at = at.floor() as i32;
+        let low = (at - reach).div_euclid(CUT) * CUT;
+        let high = (at + reach).div_euclid(CUT) * CUT + CUT - 1;
+        [low, high]
+    };
+    let ([x0, x1], [y0, y1]) = (side(feet.point.u), side(feet.point.v));
+    Span {
+        min: [x0, y0, i32::MIN / 2],
+        max: [x1, y1, i32::MAX / 2],
+    }
+}
+
+/// The same box as it is shown: near the feet alone.
+pub fn shown(feet: Feet, reach: u32) -> Span {
+    let floor = level(feet).div_euclid(CUT) * CUT;
+    let Span { mut min, mut max } = around(feet, reach);
+    (min[2], max[2]) = (floor - SHOWN[0], floor + SHOWN[1] - 1);
+    Span { min, max }
+}
+
+/// What was copied, and what of it does not come.
+#[derive(Clone, Debug)]
+pub struct Copied {
+    pub build: Build,
+    /// Portals that lead to a landmark that stays behind: here they lead
+    /// nowhere.
+    pub astray: usize,
+    /// Whether something built goes on past the reach, and is cut there.
+    pub cut: bool,
+}
+
+/// A copy whose ground is still being read.
+pub struct Copying {
+    seat: Seat,
+    /// The cell the feet are in: what the copy is counted from.
+    origin: [i32; 3],
+    ground: Ground,
+    rows: u32,
+    copied: Copied,
+}
+
+impl Copying {
+    /// Copies the cells and the parts within reach of a body's feet.
+    pub fn of(feet: Feet, reach: u32, host: &Host<'_>) -> Result<Copying, Refusal> {
+        let span = around(feet, reach);
+        let seat = feet.seat;
+        let (cells, parts) = (host.cells(), host.parts());
+        if !cells.come() || cells.wanting(seat, span) {
+            return Err(Refusal::Far);
+        }
+        let origin = [
+            span_floor(feet.point.u),
+            span_floor(feet.point.v),
+            level(feet),
+        ];
+        let from = |at: [i32; 3]| [0, 1, 2].map(|i| at[i] - origin[i]);
+        let mut build = Build::new(host.generator_version());
+        let mut cut = false;
+        for (held, laid) in cells.stored(seat, span) {
+            if build.chunks().len() > buildfile::CHUNKS {
+                return Err(Refusal::Size);
+            }
+            for (at, cell) in held.cells().zip(laid).filter(|(_, cell)| !cell.is_air()) {
+                build.set(from(at), cell);
+                cut |= beyond(span, at).is_some_and(|next| !cells.cell(seat, next).is_air());
+            }
+        }
+        // A part goes when its anchor is in the box: a part is never cut.
+        let reach_m = f64::from(reach as i32 + CUT) * BLOCK_M;
+        let taken: Vec<(PartId, part::Part)> = parts
+            .near(seat, feet.point, reach_m)
+            .filter(|(_, on, part)| {
+                let [u, v, _] = part.pose.at;
+                *on == seat && span.contains([span_floor(u), span_floor(v), 0])
+            })
+            .map(|(id, _, part)| {
+                let mut part = *part;
+                part.pose.at = [0, 1, 2].map(|i| part.pose.at[i] - f64::from(origin[i]));
+                // A portal says its landmark by the name everyone knows it
+                // by; one the world has yet to name is led to by none.
+                (PartId(parts.known_as(id).unwrap_or(0)), part)
+            })
+            .collect();
+        if taken.len() > buildfile::PARTS {
+            return Err(Refusal::Size);
+        }
+        let astray = build.take_parts(&taken);
+        let Some([low, high]) = columns(&build) else {
+            return Err(Refusal::Nothing);
+        };
+        let across = |i: usize| ((high[i] - low[i]) as u32).div_ceil(STEP) + 1;
+        Ok(Copying {
+            seat,
+            origin,
+            ground: Ground {
+                corner: low,
+                step: STEP,
+                across: across(0),
+                heights: Vec::with_capacity((across(0) * across(1)) as usize),
+            },
+            rows: across(1),
+            copied: Copied { build, astray, cut },
+        })
+    }
+
+    /// Reads the ground at up to `columns` more columns, whole rows of them.
+    /// What was copied, once all is read.
+    pub fn more(&mut self, host: &Host<'_>, columns: usize) -> Option<Copied> {
+        let Copying { seat, origin, .. } = *self;
+        let ground = &mut self.ground;
+        let across = ground.across as usize;
+        let read = ground.heights.len() / across;
+        let rows = (columns / across).max(1);
+        for row in read..read.saturating_add(rows).min(self.rows as usize) {
+            let v = origin[1] + ground.corner[1] + row as i32 * STEP as i32;
+            ground.heights.extend((0..across).map(|column| {
+                let u = origin[0] + ground.corner[0] + column as i32 * STEP as i32;
+                let point = SurfacePoint::new(seat.sector(), f64::from(u), f64::from(v));
+                (host.ground(seat, point) - f64::from(origin[2])) as f32
+            }));
+        }
+        if ground.heights.len() < across * self.rows as usize {
+            return None;
+        }
+        let mut copied = self.copied.clone();
+        copied.build.ground = Some(ground.clone());
+        Some(copied)
+    }
+}
+
+fn span_floor(at: f64) -> i32 {
+    at.floor() as i32
+}
+
+/// The cell next to one on the side of a box, out of it along the ground.
+fn beyond(span: Span, at: [i32; 3]) -> Option<[i32; 3]> {
+    (0..2).find_map(|axis| {
+        let step = match at[axis] {
+            n if n == span.min[axis] => -1,
+            n if n == span.max[axis] => 1,
+            _ => return None,
+        };
+        let mut next = at;
+        next[axis] += step;
+        Some(next)
+    })
+}
+
+/// The columns a build stands over, from its lowest corner to past its
+/// highest. `None` for one that holds nothing.
+fn columns(build: &Build) -> Option<[[i32; 2]; 2]> {
+    let solid = |(span, cells): (Span, &[Cell])| {
+        let held = span.cells().zip(cells.to_vec());
+        let held = held.filter(|(_, cell)| !cell.is_air());
+        held.map(|([x, y, _], _)| [x, y]).collect::<Vec<_>>()
+    };
+    let cells = build.chunks().flat_map(solid);
+    let parts = (build.parts().iter()).map(|part| {
+        let [x, y, _] = part.pose.at.map(span_floor);
+        [x, y]
+    });
+    cells.chain(parts).fold(None, |held, [x, y]| {
+        let [low, high] = held.unwrap_or([[x, y], [x + 1, y + 1]]);
+        Some([
+            [low[0].min(x), low[1].min(y)],
+            [high[0].max(x + 1), high[1].max(y + 1)],
+        ])
+    })
+}
+
+/// Bytes as JSON carries them: base64.
+pub fn base64(bytes: &[u8]) -> String {
+    const DIGITS: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    let mut out = String::with_capacity(bytes.len().div_ceil(3) * 4);
+    for three in bytes.chunks(3) {
+        let at = |i: usize| u32::from(three.get(i).copied().unwrap_or(0));
+        let bits = at(0) << 16 | at(1) << 8 | at(2);
+        for digit in 0..4 {
+            out.push(match digit <= three.len() {
+                true => char::from(DIGITS[(bits >> (18 - 6 * digit)) as usize & 63]),
+                false => '=',
+            });
+        }
+    }
+    out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::base64;
+
+    #[test]
+    fn bytes_go_as_base64() {
+        let said = ["", "f", "fo", "foo", "foob"].map(|text| base64(text.as_bytes()));
+        assert_eq!(said, ["", "Zg==", "Zm8=", "Zm9v", "Zm9vYg=="]);
+        assert_eq!(base64(&[0xff, 0xef, 0xbe]), "/+++");
+    }
+}

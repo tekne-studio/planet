@@ -28,6 +28,12 @@ export interface Seam {
 	 */
 	upload(file: Blob): Promise<string>;
 	/**
+	 * The bytes of a file the world holds, by its name,
+	 * `asset://<sha256>.<ext>`. Throws a `Refused`, `unreachable`, when the
+	 * world does not give it.
+	 */
+	read(asset: string): Promise<Blob>;
+	/**
 	 * Weighs a file the world judges by what it holds, before it is sent:
 	 * a 3D model (`.glb`) against what a world draws of one, a cartridge
 	 * (`.wasm`) against the contract. Throws a `Refused` with why: for a

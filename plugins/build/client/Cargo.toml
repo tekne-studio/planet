@@ -10,7 +10,9 @@ repository.workspace = true
 
 [dependencies]
 build-world = { path = "../world" }
+buildfile.workspace = true
 client.workspace = true
+part.workspace = true
 topology.workspace = true
 voxel = { workspace = true, features = ["serde"] }
 glam.workspace = true

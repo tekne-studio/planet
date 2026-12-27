@@ -524,6 +524,11 @@ impl Host<'_> {
         self.lent.generator.sphere()
     }
 
+    /// The version of the generator that makes the world.
+    pub fn generator_version(&self) -> u32 {
+        self.lent.generator.recipe().generator_version
+    }
+
     /// How high the ground of a seat stands at a column of it, in blocks:
     /// the ground in full detail, as a body stands on it.
     pub fn ground(&self, seat: Seat, point: SurfacePoint) -> f64 {

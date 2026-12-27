@@ -322,9 +322,11 @@ name = "build-client"
 version = "0.0.0"
 dependencies = [
  "build-world",
+ "buildfile",
  "client",
  "glam",
  "module",
+ "part",
  "prost",
  "protocol",
  "scene",

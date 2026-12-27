@@ -1,8 +1,9 @@
 /**
  * Building's own part of the seam: the commands `build.take`, `build.paint`,
  * `build.finish`, `build.edge`, `build.platform`, `build.lay`, `build.open`, `build.close`,
- * `build.undo`, `build.redo` and `build.state`, and the events `build.hand`,
- * `build.over`, `build.stroke`, `build.refused` and `build.history`, as the
+ * `build.undo`, `build.redo`, `build.reach`, `build.copy`, `build.write` and
+ * `build.state`, and the events `build.hand`, `build.over`, `build.stroke`,
+ * `build.refused`, `build.history`, `build.copied` and `build.written`, as the
  * plugin's crate writes them. Pure: no WASM, no DOM.
  */
 
@@ -25,9 +26,12 @@ export const platforms = [8, 16, 32, 64] as const;
 export type Base = 'deck' | 'solid' | 'floating';
 export const bases = ['deck', 'solid', 'floating'] as const satisfies readonly Base[];
 
-/** Why a tool was not handed over, no platform laid or no volume deleted: where the body stands, or who it is. */
-export type Refusal = 'sea' | 'seam' | 'high' | 'level' | 'empty';
-const refusals = ['sea', 'seam', 'high', 'level', 'empty'] as const satisfies readonly Refusal[];
+/** How far around the body a copy takes, in cells of half a metre. The engine takes the nearest. */
+export const reaches = [32, 64, 128, 256] as const;
+
+/** Why a tool was not handed over, no platform laid, no volume deleted or nothing copied: where the body stands, who it is, or what is there. */
+export type Refusal = 'sea' | 'seam' | 'high' | 'level' | 'empty' | 'nothing' | 'far' | 'size';
+const refusals = ['sea', 'seam', 'high', 'level', 'empty', 'nothing', 'far', 'size'] as const satisfies readonly Refusal[];
 
 /** `build.hand`: the tool in hand, null when not building, the colour it lays, in which finish and with which edge, and the side of the next platform. */
 export interface Hand {
@@ -43,6 +47,18 @@ export interface Hand {
 export interface History {
 	undo: boolean;
 	redo: boolean;
+}
+
+/** `build.copied`: what was copied, and what of it does not come. */
+export interface Copied {
+	cells: number;
+	parts: number;
+	/** Portals that lead to a landmark that stays behind, and so lead nowhere in the copy. */
+	astray: number;
+	/** Whether something built goes on past the reach, and is cut there. */
+	cut: boolean;
+	/** The files its parts show, `<sha256>.<kind>`, in the order they go in the file. */
+	files: string[];
 }
 
 const isTool = (value: unknown): value is Tool => tools.some((tool) => tool === value);
@@ -80,4 +96,18 @@ export function parseHistory(event: Record<string, unknown>): History | null {
 	const { undo, redo } = event;
 	if (typeof undo !== 'boolean' || typeof redo !== 'boolean') return null;
 	return { undo, redo };
+}
+
+/** Reads a `copied` event. Null for one that does not say what was copied. */
+export function parseCopied(event: Record<string, unknown>): Copied | null {
+	const { cells, parts, astray, cut, files } = event;
+	if (typeof cells !== 'number' || typeof parts !== 'number' || typeof astray !== 'number' || typeof cut !== 'boolean') return null;
+	if (!Array.isArray(files) || !files.every((name) => typeof name === 'string')) return null;
+	return { cells, parts, astray, cut, files };
+}
+
+/** Reads a `written` event: the first bytes of the file of what was copied. Null for one that holds none. */
+export function parseWritten(event: Record<string, unknown>): Uint8Array<ArrayBuffer> | null {
+	if (typeof event.head !== 'string') return null;
+	return Uint8Array.from(atob(event.head), (byte) => byte.charCodeAt(0));
 }

@@ -677,6 +677,38 @@ impl Cells {
             .map_or_else(Cell::default, |site| self.sites[site].volumes.get(at))
     }
 
+    /// Every chunk of a seat's cells that holds something in a box: the part
+    /// of it in the box, and its cells in [`Span::cells`] order.
+    pub fn stored(&self, seat: Seat, span: Span) -> impl Iterator<Item = (Span, Vec<Cell>)> {
+        let volumes = self.site(seat).map(|site| &self.sites[site].volumes);
+        volumes.into_iter().flat_map(move |volumes| {
+            let within = move |plot: &[i32; 2]| {
+                let bounds = volumes.bounds(*plot);
+                bounds.is_some_and(|bounds| bounds.meet(span).is_some())
+            };
+            let chunks = volumes.plots().filter(within);
+            let chunks = chunks.flat_map(|plot| volumes.stored(plot));
+            chunks.filter_map(move |chunk| {
+                let held = Volumes::chunk_span(chunk).meet(span)?;
+                Some((held, volumes.cells(held)))
+            })
+        })
+    }
+
+    /// Whether a volume over a box of a seat is held as it is seen from
+    /// afar and not whole: some of what stands there is yet to come.
+    pub fn wanting(&self, seat: Seat, span: Span) -> bool {
+        let plots = |axis: usize| span.min[axis] >> PLOT_BITS..=span.max[axis] >> PLOT_BITS;
+        plots(1)
+            .flat_map(|y| plots(0).map(move |x| [x, y]))
+            .any(|plot| {
+                let afar = seat::AFAR
+                    .iter()
+                    .any(|step| self.held_at(seat, plot, step.scale));
+                afar && !self.held_at(seat, plot, 1)
+            })
+    }
+
     /// The cells the volume of the plot a column of a seat is on holds, or
     /// would hold once opened: the room there is to build in. Why none can
     /// stand there, where none can.

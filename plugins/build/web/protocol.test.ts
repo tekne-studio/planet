@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test';
-import { parseHand, parseHistory, parseOver, parseRefused, parseStroke } from './protocol';
+import { parseCopied, parseHand, parseHistory, parseOver, parseRefused, parseStroke } from './protocol';
 
 describe('building at the seam', () => {
 	test('reads the hand, with a tool or without', () => {
@@ -30,6 +30,14 @@ describe('building at the seam', () => {
 		expect(parseOver({ volume: false })).toBe(false);
 		expect(parseOver({ volume: 'yes' })).toBeNull();
 		expect(parseRefused({ reason: 'empty' })).toBe('empty');
+	});
+
+	test('reads what was copied', () => {
+		const copied = { cells: 9, parts: 1, astray: 0, cut: true, files: ['a.png'] };
+		expect(parseCopied({ type: 'build.copied', ...copied })).toEqual(copied);
+		expect(parseCopied({ ...copied, files: [3] })).toBeNull();
+		expect(parseCopied({ ...copied, cut: undefined })).toBeNull();
+		expect(parseRefused({ reason: 'far' })).toBe('far');
 	});
 
 	test('reads how many cells a stroke covers, and that none is drawn', () => {

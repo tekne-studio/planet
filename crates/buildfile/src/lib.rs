@@ -144,7 +144,7 @@ impl Build {
 
     /// The chunks that hold something: the box of each and its cells, in
     /// [`Span::cells`] order.
-    pub fn chunks(&self) -> impl Iterator<Item = (Span, &[Cell])> {
+    pub fn chunks(&self) -> impl ExactSizeIterator<Item = (Span, &[Cell])> {
         (self.chunks.iter()).map(|(&chunk, cells)| (span_of(chunk), cells.as_slice()))
     }
 

@@ -1,7 +1,7 @@
 <script lang="ts">
 	import { Alert, Button, IconButton, Palette, Panel, Segmented } from '$lib/ds';
 	import { t as core } from '$lib/i18n';
-	import { bases, edges, finishes, platforms, tools, type Base, type Edge, type Finish, type Refusal, type Tool } from './protocol';
+	import { bases, edges, finishes, platforms, reaches, tools, type Base, type Copied, type Edge, type Finish, type Refusal, type Tool } from './protocol';
 	import { t } from './words';
 
 	// Building: a button in the bottom right corner, and the panel it opens
@@ -10,7 +10,8 @@
 	// back, close. Under the tools, each with the key that takes it, comes
 	// what the tool in hand works with. The volume tool: the size of the
 	// platform, the volume under the body, to open with nothing in it or to
-	// delete, and the bases a platform is laid on. Then the material a stroke
+	// delete, the bases a platform is laid on, and a copy of what stands
+	// around the body, to save to a file. Then the material a stroke
 	// or a platform lays: the palette shows every colour in the finish and
 	// with the edge picked, as it will be laid. The foot says how many cells
 	// the stroke being drawn covers.
@@ -33,6 +34,14 @@
 		refused: Refusal | null;
 		/** Whether there is a change to take back, and one to put back. */
 		history: { undo: boolean; redo: boolean };
+		/** How far around the body a copy takes, in cells, null while none is shown. */
+		reach: number | null;
+		/** What was copied last, null until something is. */
+		copied: Copied | null;
+		/** What is under way with the copy. */
+		busy: 'copy' | 'save' | null;
+		/** Whether the world did not give a file the copy shows. */
+		unread: boolean;
 		onbuild: (tool: Tool | null) => void;
 		onpaint: (paint: number) => void;
 		onfinish: (finish: Finish) => void;
@@ -40,6 +49,11 @@
 		onplatform: (side: number) => void;
 		/** Lay a platform where the body stands, on a base. */
 		onlay: (base: Base) => void;
+		onreach: (reach: number) => void;
+		/** Copy what stands within reach of the body. */
+		oncopy: () => void;
+		/** Save what was copied to a file. */
+		onsave: () => void;
 		/** Open the volume of the plot the body is over, with nothing built in it. */
 		onopenvolume: () => void;
 		/** Delete the volume the body is in, with all built in it. */
@@ -59,12 +73,19 @@
 		stroke,
 		refused,
 		history,
+		reach,
+		copied,
+		busy,
+		unread,
 		onbuild,
 		onpaint,
 		onfinish,
 		onedge,
 		onplatform,
 		onlay,
+		onreach,
+		oncopy,
+		onsave,
 		onopenvolume,
 		onclosevolume,
 		onundo,
@@ -76,6 +97,8 @@
 	const finishOptions = $derived(finishes.map((value) => ({ value, label: t(`finish.${value}`) })));
 	const edgeOptions = $derived(edges.map((value) => ({ value, label: t(`edge.${value}`) })));
 	const platformOptions = platforms.map((side) => ({ value: String(side), label: String(side) }));
+
+	const reachOptions = reaches.map((cells) => ({ value: String(cells), label: `${cells / 2} m` }));
 
 	// Building again takes the tool put down last, as B does in the engine:
 	// the volume tool the first time.
@@ -119,6 +142,20 @@
 						<Button variant="ghost" type="button" onclick={() => onlay(base)}>{t(`lay.${base}`)}</Button>
 					{/each}
 				</div>
+			</section>
+			<section>
+				<h3>{t('copy.around')}</h3>
+				<Segmented options={reachOptions} value={String(reach ?? '')} label={t('copy.around')} onselect={(value) => onreach(Number(value))} />
+				<div class="copy">
+					<Button variant="ghost" type="button" disabled={reach === null || busy === 'save'} loading={busy === 'copy'} onclick={oncopy}>{t('copy')}</Button>
+					<Button variant="ghost" type="button" disabled={!copied} loading={busy === 'save'} onclick={onsave}>{t('copy.save')}</Button>
+				</div>
+				{#if copied}
+					<p role="status">{t('copy.holds', { cells: copied.cells, parts: copied.parts, files: copied.files.length })}</p>
+					{#if copied.cut}<Alert variant="info">{t('copy.cut')}</Alert>{/if}
+					{#if copied.astray}<Alert variant="info">{t('copy.astray', { n: copied.astray })}</Alert>{/if}
+				{/if}
+				{#if unread}<Alert variant="danger">{t('copy.unread')}</Alert>{/if}
 			</section>
 		{/if}
 		{#if refused}
@@ -207,6 +244,11 @@
 	}
 	.lay :global(button) {
 		padding-inline: 0;
+	}
+	.copy {
+		display: grid;
+		grid-template-columns: 1fr 1fr;
+		gap: var(--sp-2);
 	}
 	/* The volume under the body: one thing to do with it, as wide as the panel. */
 	.volume {

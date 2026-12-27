@@ -68,3 +68,11 @@ export async function upload(file: Blob, key: string): Promise<Asset> {
 export function assetUrl(asset: Asset, files: string): string {
 	return `${files.replace(/\/$/, '')}/${asset.slice('asset://'.length)}`;
 }
+
+/** The bytes of an asset the world holds. Throws a `Refused`, `unreachable`, when it does not come whole. */
+export async function download(asset: Asset, files: string): Promise<Blob> {
+	const response = await fetch(assetUrl(asset, files)).catch(() => null);
+	const blob = response?.ok ? await response.blob().catch(() => null) : null;
+	if (!blob) throw new Refused('unreachable');
+	return blob;
+}

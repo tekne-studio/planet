@@ -21,6 +21,9 @@
 //! {"type":"build.close"}
 //! {"type":"build.undo"}
 //! {"type":"build.redo"}
+//! {"type":"build.reach","reach":128}
+//! {"type":"build.copy"}
+//! {"type":"build.write","lengths":[10240]}
 //! {"type":"build.state"}
 //! ```
 //!
@@ -32,8 +35,11 @@
 //! {"type":"build.stroke","size":[12,1,5]}
 //! {"type":"build.refused","reason":"sea"}
 //! {"type":"build.history","undo":true,"redo":false}
+//! {"type":"build.copied","cells":9120,"parts":3,"astray":0,"cut":false,"files":["<sha256>.webp"]}
+//! {"type":"build.written","head":"iUJMRA0K..."}
 //! ```
 
+mod copy;
 mod stroke;
 
 use build_world::Platform;
@@ -46,6 +52,7 @@ use voxel::Span;
 /// sides: a cell's own words, said at the seam as the cells say them.
 pub use voxel::{Edge, Finish};
 
+use copy::{Copied, Copying, REACHES};
 use stroke::Stroke;
 
 /// The plugin's name, its version and the sides a platform can have are said
@@ -106,6 +113,12 @@ pub enum Refusal {
     Level,
     /// No volume stands under the body: there is none to close.
     Empty,
+    /// Nothing built stands within reach of the body.
+    Nothing,
+    /// What stands within reach has not all come from the world yet.
+    Far,
+    /// More stands within reach than a file holds.
+    Size,
 }
 
 impl From<client::Refusal> for Refusal {
@@ -146,6 +159,19 @@ pub const CLOSE: &str = "close";
 pub const UNDO: &str = "undo";
 /// `build.redo`: puts back the last change taken back.
 pub const REDO: &str = "redo";
+/// `build.reach`: shows what a copy would take around the body, this many
+/// blocks each way along the ground, or with `null` shows it no more. The
+/// reach on offer nearest to it is taken, and the copy uses it.
+pub const REACH: &str = "reach";
+/// `build.copy`: copies every cell and part within reach of the body,
+/// answered with [`COPIED`] once the ground under them is read. It changes
+/// nothing in the world. A builder's and an admin's, whoever built what
+/// stands there.
+pub const COPY: &str = "copy";
+/// `build.write`: writes what was copied to a file, given how long each
+/// file it shows is, in the order [`COPIED`] named them. Answered with
+/// [`WRITTEN`].
+pub const WRITE: &str = "write";
 /// `build.state`: asks what is in hand, what the body is over and what there
 /// is to take back. It changes nothing, and is answered with [`HAND`],
 /// [`OVER`] and [`HISTORY`].
@@ -168,6 +194,14 @@ pub const REFUSED: &str = "refused";
 /// `build.history`: whether there is a change to take back and one to put
 /// back, whenever that changes.
 pub const HISTORY: &str = "history";
+/// `build.copied`: what was copied: how many cells and parts, how many
+/// portals lead to a landmark that is not among them, whether something
+/// built goes on past the reach and is cut there, and the files the parts
+/// show, by name.
+pub const COPIED: &str = "copied";
+/// `build.written`: the first bytes of the file of what was copied, in
+/// base64: the bytes of each file it shows follow them, in order.
+pub const WRITTEN: &str = "written";
 
 #[derive(Deserialize)]
 struct Take {
@@ -198,6 +232,30 @@ struct Side {
 struct Lay {
     #[serde(default)]
     base: Base,
+}
+
+#[derive(Deserialize)]
+struct Reach {
+    reach: Option<u32>,
+}
+
+#[derive(Deserialize)]
+struct Write {
+    lengths: Vec<u64>,
+}
+
+#[derive(Serialize)]
+struct Taken {
+    cells: usize,
+    parts: usize,
+    astray: usize,
+    cut: bool,
+    files: Vec<String>,
+}
+
+#[derive(Serialize)]
+struct Written {
+    head: String,
 }
 
 #[derive(Serialize)]
@@ -252,6 +310,9 @@ const PAINTS: u8 = client::PALETTE.len() as u8;
 /// Rows of the ground under a platform read in one turn: a platform of 64
 /// reads 65 rows of 65 corners, each a sample of the ground in full detail.
 const GROUND_ROWS_PER_TURN: usize = 13;
+/// Columns of the ground under a copy read in one turn: as many samples as
+/// a platform's rows come to.
+const GROUND_COLUMNS_PER_TURN: usize = 845;
 
 /// The ground under the square of a platform, read a few rows a turn: the
 /// height of each corner of each column, in blocks, row by row.
@@ -387,6 +448,14 @@ pub struct Build {
     /// Whether laying a slab would make a cell, as last worked out: the
     /// slab, and the count of the cells' changes it was read at.
     lays: Option<(Span, u64, bool)>,
+    /// How far around the body a copy takes, in blocks.
+    reach: u32,
+    /// Whether what a copy would take is shown.
+    reaching: bool,
+    /// The copy asked for whose ground is still being read.
+    copying: Option<Copying>,
+    /// What was copied last.
+    copied: Option<Copied>,
     /// Whether a volume stood under the body, as last said.
     over: bool,
     /// How many cells the stroke being drawn covered each way, as last said.
@@ -413,6 +482,10 @@ impl Default for Build {
             laying: None,
             survey: None,
             lays: None,
+            reach: REACHES[1],
+            reaching: false,
+            copying: None,
+            copied: None,
             over: false,
             drawn: None,
             history: (false, false),
@@ -474,6 +547,7 @@ impl Build {
             host.guide(&[]);
             self.survey = None;
             self.lays = None;
+            self.reaching = false;
         }
         self.say_hand(host);
     }
@@ -578,6 +652,13 @@ impl Build {
                 span,
                 paint: None,
             });
+        // What a copy would take is shown in place of what a platform would
+        // lay: one thing asked of the ground at a time.
+        if self.reaching {
+            let span = copy::shown(feet, self.reach);
+            let paint = None;
+            return host.guide(&[Guide { seat, span, paint }]);
+        }
         let slab = match self.tool {
             Some(Tool::Volume) => self.slab(feet, host, rows),
             _ => {
@@ -621,6 +702,61 @@ impl Build {
         };
         self.lays = Some((slab, revision, lays));
         lays.then_some(slab)
+    }
+
+    /// Shows what a copy would take, `reach` blocks each way of the body,
+    /// or shows it no more.
+    fn set_reach(&mut self, reach: Option<u32>) {
+        self.reaching = reach.is_some();
+        if let Some(reach) = reach {
+            let nearest = REACHES.into_iter().min_by_key(|on| on.abs_diff(reach));
+            self.reach = nearest.unwrap_or(REACHES[0]);
+        }
+    }
+
+    /// Copies what stands within reach of the body.
+    fn copy(&mut self, host: &mut Host<'_>) -> Result<(), Refusal> {
+        if !host.may_change() {
+            return Err(Refusal::Level);
+        }
+        self.copying = Some(Copying::of(host.feet(), self.reach, host)?);
+        Ok(())
+    }
+
+    /// Reads up to `columns` more columns of the ground under what is being
+    /// copied, and says what was copied once all of it is read.
+    fn read_copy(&mut self, host: &mut Host<'_>, columns: usize) {
+        let copying = self.copying.as_mut();
+        let Some(copied) = copying.and_then(|copying| copying.more(host, columns)) else {
+            return;
+        };
+        self.copying = None;
+        let build = &copied.build;
+        let taken = Taken {
+            cells: build.solid(),
+            parts: build.parts().len(),
+            astray: copied.astray,
+            cut: copied.cut,
+            files: build.files(),
+        };
+        host.emit(COPIED, &taken);
+        self.copied = Some(copied);
+    }
+
+    /// Writes what was copied to a file, all but the bytes of the files it
+    /// shows, which are `lengths` long.
+    fn write(&self, lengths: &[u64], host: &mut Host<'_>) {
+        let Some(copied) = &self.copied else {
+            return refuse(host, Refusal::Nothing);
+        };
+        match copied.build.write(lengths) {
+            Ok(head) => {
+                let head = copy::base64(&head);
+                host.emit(WRITTEN, &Written { head });
+            }
+            Err(buildfile::Refusal::Size) => refuse(host, Refusal::Size),
+            Err(_) => host.reject("a length for each file of the copy".to_owned()),
+        }
     }
 
     /// Says whether there is a change to take back or to put back, when that
@@ -766,6 +902,21 @@ impl Plugin for Build {
                     refuse(host, reason);
                 }
             }
+            REACH => {
+                if let Some(Reach { reach }) = read(body, host) {
+                    self.set_reach(reach);
+                }
+            }
+            COPY => {
+                if let Err(reason) = self.copy(host) {
+                    refuse(host, reason);
+                }
+            }
+            WRITE => {
+                if let Some(Write { lengths }) = read(body, host) {
+                    self.write(&lengths, host);
+                }
+            }
             UNDO => self.undo(host),
             REDO => self.redo(host),
             STATE => {
@@ -823,6 +974,7 @@ impl Plugin for Build {
         self.handle(turn, host);
         self.say_stroke(host);
         self.read_ground(host, GROUND_ROWS_PER_TURN);
+        self.read_copy(host, GROUND_COLUMNS_PER_TURN);
         self.guide(host, GROUND_ROWS_PER_TURN);
         if self.tool.is_some() {
             self.say_over(host);
@@ -832,17 +984,19 @@ impl Plugin for Build {
 
     fn busy(&self) -> bool {
         let reading = |survey: &Survey| survey.room.is_some() && !survey.read();
-        self.laying.is_some() || self.survey.as_ref().is_some_and(reading)
+        self.laying.is_some() || self.copying.is_some() || self.survey.as_ref().is_some_and(reading)
     }
 
     fn settle(&mut self, host: &mut Host<'_>) {
         self.read_ground(host, usize::MAX);
+        self.read_copy(host, usize::MAX);
         self.guide(host, usize::MAX);
         self.say_history(host);
     }
 
     fn rest(&mut self, host: &mut Host<'_>) {
         self.laying = None;
+        self.copying = None;
         self.using = false;
         self.over = false;
         if self.tool.is_some() {
