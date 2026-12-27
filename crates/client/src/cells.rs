@@ -100,6 +100,19 @@ const ROOM_COLOR: [u8; 3] = [255, 255, 255];
 const ROOM_FILL: u8 = 3;
 const ROOM_INK: u8 = 56;
 const ROOM_RIM: [u8; 4] = [0, 0, 0, 64];
+/// What a guide in a paint is drawn in: a frame of light, the ground and the
+/// body seen through it. A breath of the paint between the cells, a thin line
+/// between each two, and bars of light along the edges of the box and, finer,
+/// between the bays of its top.
+const FRAME_COLOR: [u8; 3] = [64, 224, 255];
+const FRAME_FILL: u8 = 14;
+const FRAME_INK: u8 = 90;
+const FRAME_BAR: u8 = 235;
+/// Half as wide as a bar is, in cells: along an edge, and between two bays.
+const EDGE_BAR: f64 = 0.06;
+const BAY_BAR: f64 = 0.03;
+/// Cells across a bay, as the lines between them are drawn.
+const BAY: i32 = 8;
 /// How much shows of what a hand would make, of 255, between its lines and
 /// on them: plain to see, and the world still seen through it.
 const GHOST_FILL: u8 = 105;
@@ -2469,8 +2482,8 @@ fn guide_mesh(sphere: QuadSphere, guide: Guide) -> GuideMesh {
     let sector = guide.seat.sector();
     let (color, ink, rim) = match guide.paint {
         Some(paint) => {
-            let (color, ink) = ghost_look(paint_rgb(paint));
-            (color, ink, [0; 4])
+            let ([r, g, b], [ir, ig, ib]) = (paint_rgb(paint), FRAME_COLOR);
+            ([r, g, b, FRAME_FILL], [ir, ig, ib, FRAME_INK], [0; 4])
         }
         None => {
             let [r, g, b] = ROOM_COLOR;
@@ -2531,7 +2544,94 @@ fn guide_mesh(sphere: QuadSphere, guide: Guide) -> GuideMesh {
             }
         }
     }
+    if guide.paint.is_some() {
+        for (from, to, half) in bars(low, high) {
+            bar(&mut mesh, from, to, half, at);
+        }
+    }
     mesh
+}
+
+/// The bars of light of a box, each from one end to the other and half as
+/// wide as said: its twelve edges, and the lines between the bays of its top.
+fn bars(low: [i32; 3], high: [i32; 3]) -> Vec<([i32; 3], [i32; 3], f64)> {
+    let mut bars = Vec::new();
+    for axis in 0..3 {
+        let (a, b) = ((axis + 1) % 3, (axis + 2) % 3);
+        for (pa, pb) in [
+            (low[a], low[b]),
+            (high[a], low[b]),
+            (low[a], high[b]),
+            (high[a], high[b]),
+        ] {
+            let (mut from, mut to) = (low, high);
+            (from[a], to[a]) = (pa, pa);
+            (from[b], to[b]) = (pb, pb);
+            bars.push((from, to, EDGE_BAR));
+        }
+    }
+    for axis in 0..2 {
+        let across = 1 - axis;
+        let bays = (low[across] + 1..high[across]).filter(|n| n.rem_euclid(BAY) == 0);
+        for n in bays {
+            let (mut from, mut to) = (low, high);
+            (from[across], to[across]) = (n, n);
+            from[2] = high[2];
+            bars.push((from, to, BAY_BAR));
+        }
+    }
+    bars
+}
+
+/// One bar along an axis, four sides of it, cut as a guide's sides are so it
+/// bends with them.
+fn bar(
+    mesh: &mut GuideMesh,
+    from: [i32; 3],
+    to: [i32; 3],
+    half: f64,
+    at: impl Fn([f64; 3]) -> DVec3,
+) {
+    let axis = (0..3).find(|&axis| from[axis] != to[axis]).unwrap_or(0);
+    let (a, b) = ((axis + 1) % 3, (axis + 2) % 3);
+    let [red, green, blue] = FRAME_COLOR;
+    let color = [red, green, blue, FRAME_BAR];
+    // Past its ends by its own width, so bars meet in a whole corner.
+    let (start, end) = (f64::from(from[axis]) - half, f64::from(to[axis]) + half);
+    let mut cuts = vec![start];
+    if axis != 2 {
+        let inner = (from[axis] + 1..to[axis]).filter(|n| (n - from[axis]) % GUIDE_STEP == 0);
+        cuts.extend(inner.map(f64::from));
+    }
+    cuts.push(end);
+    let round = [[-half, -half], [half, -half], [half, half], [-half, half]];
+    for piece in cuts.windows(2) {
+        for side in 0..4 {
+            let base = mesh.vertices.len() as u32;
+            let (one, next) = (round[side], round[(side + 1) % 4]);
+            for (along, off) in [
+                (piece[0], one),
+                (piece[1], one),
+                (piece[1], next),
+                (piece[0], next),
+            ] {
+                let mut p = from.map(f64::from);
+                p[axis] = along;
+                p[a] += off[0];
+                p[b] += off[1];
+                mesh.vertices.push(GuideVertex {
+                    position: (at(p) - mesh.origin).as_vec3().to_array(),
+                    // The middle of a cell: no line runs through a bar.
+                    lattice: [0.5; 2],
+                    color,
+                    ink: color,
+                    rim: [0; 4],
+                });
+            }
+            mesh.indices
+                .extend([0, 1, 2, 0, 2, 3].map(|corner| base + corner));
+        }
+    }
 }
 
 /// Bends the sides of a sector's cells onto the planet: every corner goes
