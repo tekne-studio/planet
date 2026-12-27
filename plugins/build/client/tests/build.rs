@@ -495,11 +495,14 @@ fn what_is_laid_is_a_colour_in_a_finish_with_an_edge() {
     let mut client = rehearsed();
     let feet = client.host("build").feet();
     // Building starts with the platform tool: a stroke starts on what is
-    // built. The fourth key takes it too, and the fifth the volume tool.
+    // built. The fourth key takes it too, the fifth the stairs and the sixth
+    // the volume tool.
     press(&mut client, "KeyB", Chord::default());
     assert_eq!(said(&mut client).last().unwrap().1["tool"], "platform");
     press(&mut client, "Digit1", Chord::default());
     press(&mut client, "Digit5", Chord::default());
+    assert_eq!(said(&mut client).last().unwrap().1["tool"], "stairs");
+    press(&mut client, "Digit6", Chord::default());
     assert_eq!(said(&mut client).last().unwrap().1["tool"], "volume");
     press(&mut client, "Digit4", Chord::default());
     assert_eq!(said(&mut client).last().unwrap().1["tool"], "platform");

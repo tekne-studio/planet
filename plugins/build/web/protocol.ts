@@ -9,9 +9,9 @@
  * writes them. Pure: no WASM, no DOM.
  */
 
-/** What a hand does while building: three make a stroke, one drag each, the fourth lays a platform, the fifth works with what stands whole, a volume, a copy, a build from a file, and the sixth stands stairs ahead of the body. */
-export type Tool = 'create' | 'delete' | 'paint' | 'platform' | 'volume' | 'stairs';
-export const tools = ['create', 'delete', 'paint', 'platform', 'volume', 'stairs'] as const satisfies readonly Tool[];
+/** What a hand does while building: three make a stroke, one drag each, the fourth lays a platform, the fifth stands stairs ahead of the body, and the sixth works with what stands whole: a volume, a copy, a build from a file. */
+export type Tool = 'create' | 'delete' | 'paint' | 'platform' | 'stairs' | 'volume';
+export const tools = ['create', 'delete', 'paint', 'platform', 'stairs', 'volume'] as const satisfies readonly Tool[];
 
 /** How what is laid takes the light: lit, see-through, or shining and lighting what is near. */
 export type Finish = 'matte' | 'glass' | 'light';

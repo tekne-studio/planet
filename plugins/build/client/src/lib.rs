@@ -83,10 +83,10 @@ pub use build_world::{NAME, PLATFORMS, VERSION};
 /// air with the paint, from what is built, its ground or its sides, empty
 /// cells, or repaint what is solid, and one drag is one stroke, however many
 /// cells it covers. The fourth shows the slab a platform would lay where the
-/// body stands until a base is asked for, and the fifth works with what
-/// stands whole: it opens a volume and closes it, and copies what is built
-/// and stands it again. The sixth shows a flight of stairs ahead of the body until
-/// it is asked for.
+/// body stands until a base is asked for, and the fifth a flight of stairs
+/// ahead of the body until it is asked for. The sixth works with what stands
+/// whole: it opens a volume and closes it, and copies what is built and
+/// stands it again.
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Tool {
@@ -94,8 +94,8 @@ pub enum Tool {
     Delete,
     Paint,
     Platform,
-    Volume,
     Stairs,
+    Volume,
 }
 
 /// What carries the slab of a platform down to the ground: a deck's pillars
@@ -1366,8 +1366,8 @@ impl Plugin for Build {
             KeyAsk::pressed(key::DELETE, "Digit2"),
             KeyAsk::pressed(key::PAINT, "Digit3"),
             KeyAsk::pressed(key::PLATFORM, "Digit4"),
-            KeyAsk::pressed(key::VOLUME, "Digit5"),
-            KeyAsk::pressed(key::STAIRS, "Digit6"),
+            KeyAsk::pressed(key::STAIRS, "Digit5"),
+            KeyAsk::pressed(key::VOLUME, "Digit6"),
             KeyAsk::pressed(key::CANCEL, "Escape"),
             KeyAsk::held(key::TURN, "AltLeft"),
             KeyAsk::held(key::TURN, "AltRight"),
