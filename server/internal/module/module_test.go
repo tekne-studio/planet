@@ -78,17 +78,17 @@ func TestTheModuleSaysWhatItCarries(t *testing.T) {
 	// The cells come first: a system of the core, on in every world, whose
 	// ops a builder asks and whose look anyone does.
 	cells := carried[0]
-	if cells.Plugin.Name() != "cells" || !cells.Fixed || !cells.On || len(cells.Plugin.Ops()) != 6 {
+	if cells.Plugin.Name() != "cells" || !cells.Fixed || !cells.On || len(cells.Plugin.Ops()) != 7 {
 		t.Fatalf("the core's cells are carried as an owner: %v %v", cells, cells.Plugin.Ops())
 	}
 	// Then the parts, the second system of the core: placed things, and
 	// the chart's home and favourites, an account's.
 	parts := carried[1]
 	ops := parts.Plugin.Ops()
-	if parts.Plugin.Name() != "parts" || !parts.Fixed || !parts.On || len(ops) != 9 {
+	if parts.Plugin.Name() != "parts" || !parts.Fixed || !parts.On || len(ops) != 11 {
 		t.Fatalf("the core's parts are carried as an owner: %v %v", parts, ops)
 	}
-	if mine := ops[7:]; mine[0] != (world.Op{Kind: "favour", Level: world.LevelSignedIn}) || mine[1] != (world.Op{Kind: "home", Level: world.LevelSignedIn}) {
+	if mine := ops[9:]; mine[0] != (world.Op{Kind: "favour", Level: world.LevelSignedIn}) || mine[1] != (world.Op{Kind: "home", Level: world.LevelSignedIn}) {
 		t.Fatalf("a home and a favourite are an account's: %v", mine)
 	}
 	// Then the life of a world: a system of the core a world's admin
