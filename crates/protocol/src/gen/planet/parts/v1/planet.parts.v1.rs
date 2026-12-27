@@ -285,6 +285,16 @@ pub struct Changed {
     #[prost(message, optional, tag="2")]
     pub record: ::core::option::Option<Record>,
 }
+/// Removes several parts as one change. One already gone is passed over.
+#[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
+pub struct RemoveAll {
+    #[prost(uint64, repeated, tag="1")]
+    pub ids: ::prost::alloc::vec::Vec<u64>,
+    /// Goes on with the session's last change, which was a `remove_all`: the
+    /// world keeps all of them to be taken back, or none.
+    #[prost(bool, tag="2")]
+    pub joins: bool,
+}
 /// `removed`: a part was removed, to everyone near where it stood.
 #[derive(Clone, Copy, PartialEq, Eq, Hash, ::prost::Message)]
 pub struct Removed {

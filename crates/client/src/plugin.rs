@@ -1180,6 +1180,30 @@ impl Host<'_> {
         Ok(())
     }
 
+    /// Closes the volume over a column of a seat with all the parts whose
+    /// middle is in it, as one change: how it ended is said as a build's
+    /// is, by [`Host::take_brought`]. False when none stands there.
+    pub fn clear(&mut self, seat: Seat, point: SurfacePoint) -> Result<bool, Refusal> {
+        self.permitted()?;
+        let Some(room) = self.lent.cells.bounds_over(seat, point) else {
+            return Ok(false);
+        };
+        let within = |part: &Part| room.contains(part.pose.at.map(|n| n.floor() as i32));
+        let parts = self.lent.parts.all();
+        let parts: Vec<PartId> = parts
+            .filter(|(_, on, part)| *on == seat && within(part))
+            .map(|(id, _, _)| id)
+            .collect();
+        let on = bring::Ground {
+            generator: self.lent.generator,
+            cells: self.lent.cells,
+            parts: self.lent.parts,
+            history: self.lent.history,
+        };
+        self.lent.bringing.clear(seat, point, &parts, on);
+        Ok(true)
+    }
+
     /// How the build last brought ended, once: it stands, or the code of why
     /// the world refused it, and then nothing of it does.
     pub fn take_brought(&mut self) -> Option<Result<(), String>> {

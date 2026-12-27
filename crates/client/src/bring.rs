@@ -3,12 +3,16 @@
 //! Landed whole, it is one change of the one history. Refused on the way,
 //! what landed of it is taken back, and the world is as it was.
 //!
-//! Nothing else is changed by this hand while one is being stood, so what
-//! the world joins to the last op is always the op before.
+//! A volume closed with all that stands in it goes the same way: the volume,
+//! then its parts, as one change.
+//!
+//! Nothing else is changed by this hand meanwhile, so what the world joins to
+//! the last op is always the op before.
 
 use std::collections::VecDeque;
 
-use part::Part;
+use part::{Part, PartId};
+use topology::SurfacePoint;
 use voxel::{Cell, pack};
 use worldgen::Generator;
 
@@ -37,13 +41,15 @@ const LAY_PLOTS: usize = 4;
 enum Step {
     Lay(Vec<([i32; 3], Vec<Cell>)>),
     Place(Vec<Part>),
+    Close(SurfacePoint),
+    Remove(Vec<PartId>),
 }
 
 impl Step {
     fn owner(&self) -> Owner {
         match self {
-            Step::Lay(_) => Owner::Cells,
-            Step::Place(_) => Owner::Parts,
+            Step::Lay(_) | Step::Close(_) => Owner::Cells,
+            Step::Place(_) | Step::Remove(_) => Owner::Parts,
         }
     }
 }
@@ -78,12 +84,24 @@ impl Bringing {
 
     /// Starts to stand a build on a seat.
     pub fn begin(&mut self, seat: Seat, build: Brought, on: Ground<'_>) {
+        self.start(seat, steps(build), on);
+    }
+
+    /// Starts to close the volume over a column of a seat, with some parts.
+    pub fn clear(&mut self, seat: Seat, over: SurfacePoint, parts: &[PartId], on: Ground<'_>) {
+        let parts = parts.chunks(seat::PLACE_PARTS);
+        let parts = parts.map(|some| Step::Remove(some.to_vec()));
+        let steps = core::iter::once(Step::Close(over)).chain(parts).collect();
+        self.start(seat, steps, on);
+    }
+
+    fn start(&mut self, seat: Seat, steps: VecDeque<Step>, on: Ground<'_>) {
         // What of the parts waits for its cadence goes first: an op in the
         // middle of the build would come between those that join.
         on.parts.send_sets();
         *self = Bringing {
             seat: Some(seat),
-            steps: steps(build),
+            steps,
             ..Bringing::default()
         };
         self.next(on);
@@ -101,6 +119,11 @@ impl Bringing {
             self.waiting = match step {
                 Step::Lay(chunks) => on.cells.lay(on.generator, seat, chunks, joins),
                 Step::Place(parts) => on.parts.place_all(on.generator, seat, &parts, joins),
+                Step::Close(over) => {
+                    on.cells.close(seat, over);
+                    on.cells.last_ask()
+                }
+                Step::Remove(parts) => on.parts.remove_all(&parts, joins),
             };
             self.landed.push(owner);
             if self.waiting.is_some() {
@@ -203,7 +226,7 @@ mod tests {
             .into_iter()
             .map(|step| match step {
                 Step::Lay(chunks) => chunks.into_iter().map(|(at, _)| at).collect(),
-                Step::Place(_) => panic!("it has no parts"),
+                _ => panic!("it is cells alone"),
             })
             .collect();
         assert_eq!(laid.iter().map(Vec::len).sum::<usize>(), 720);

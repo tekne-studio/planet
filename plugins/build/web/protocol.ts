@@ -1,6 +1,6 @@
 /**
  * Building's own part of the seam: the commands `build.take`, `build.paint`,
- * `build.finish`, `build.edge`, `build.platform`, `build.lay`, `build.open`, `build.close`,
+ * `build.finish`, `build.edge`, `build.platform`, `build.lay`, `build.open`, `build.close`, `build.outline`,
  * `build.undo`, `build.redo`, `build.reach`, `build.copy`, `build.write`, `build.read`,
  * `build.bring`, `build.turn`, `build.shift`, `build.meet`, `build.hold`,
  * `build.stand`, `build.drop` and `build.state`, and the events `build.hand`, `build.over`, `build.stroke`,

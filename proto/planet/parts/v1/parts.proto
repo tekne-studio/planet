@@ -241,6 +241,14 @@ message Changed {
   Record record = 2;
 }
 
+// Removes several parts as one change. One already gone is passed over.
+message RemoveAll {
+  repeated uint64 ids = 1;
+  // Goes on with the session's last change, which was a `remove_all`: the
+  // world keeps all of them to be taken back, or none.
+  bool joins = 2;
+}
+
 // `removed`: a part was removed, to everyone near where it stood.
 message Removed {
   uint32 session = 1;

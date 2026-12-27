@@ -1,5 +1,5 @@
 <script lang="ts">
-	import { Alert, Button, IconButton, Palette, Panel, Segmented } from '$lib/ds';
+	import { Alert, Button, Checkbox, IconButton, Palette, Panel, Segmented } from '$lib/ds';
 	import { t as core } from '$lib/i18n';
 	import Placing from './Placing.svelte';
 	import { bases, edges, finishes, platforms, reaches, tools, type Base, type Brought, type Copied, type Edge, type Finish, type Footing, type Refusal, type Tool } from './protocol';
@@ -71,8 +71,10 @@
 		ondrop: () => void;
 		/** Open the volume of the plot the body is over, with nothing built in it. */
 		onopenvolume: () => void;
-		/** Delete the volume the body is in, with all built in it. */
-		onclosevolume: () => void;
+		/** Show the volume that would open, while its button is pointed at. */
+		onoutline: (on: boolean) => void;
+		/** Delete the volume the body is in, with all built in it, and with the items in it when asked. */
+		onclosevolume: (parts: boolean) => void;
 		onundo: () => void;
 		onredo: () => void;
 	}
@@ -111,6 +113,7 @@
 		onstand,
 		ondrop,
 		onopenvolume,
+		onoutline,
 		onclosevolume,
 		onundo,
 		onredo
@@ -123,6 +126,9 @@
 	const platformOptions = platforms.map((side) => ({ value: String(side), label: String(side) }));
 
 	const reachOptions = reaches.map((cells) => ({ value: String(cells), label: `${cells / 2} m` }));
+
+	// Whether the items in a volume are deleted with it.
+	let itemsToo = $state(false);
 
 	let picker = $state<HTMLInputElement>();
 
@@ -191,9 +197,20 @@
 			<section>
 				<h3>{t('volume')}</h3>
 				{#if volume}
-					<Button variant="danger" type="button" onclick={onclosevolume}>{t('close')}</Button>
+					<Button variant="danger" type="button" onclick={() => onclosevolume(itemsToo)}>{t('close')}</Button>
+					<Checkbox checked={itemsToo} onchange={(on) => (itemsToo = on)}>{t('close.items')}</Checkbox>
 				{:else}
-					<Button variant="ghost" type="button" onclick={onopenvolume}>{t('open')}</Button>
+					<Button
+						variant="ghost"
+						type="button"
+						onclick={onopenvolume}
+						onpointerenter={() => onoutline(true)}
+						onpointerleave={() => onoutline(false)}
+						onfocus={() => onoutline(true)}
+						onblur={() => onoutline(false)}
+					>
+						{t('open')}
+					</Button>
 				{/if}
 			</section>
 		{/if}
@@ -250,14 +267,22 @@
 		display: flex;
 		gap: var(--sp-1);
 	}
-	/* Two tools to a row, the last one a row of its own: they fit the panel in every language. */
+	/* Three tools to a row, each under its key: the longest word fits the
+	   panel in every language, and there is room for a sixth. */
 	.tools :global(.segmented) {
 		display: grid;
-		grid-template-columns: 1fr 1fr;
+		grid-template-columns: repeat(3, 1fr);
 		align-self: stretch;
 	}
-	.tools :global(button:last-child) {
-		grid-column: 1 / -1;
+	.tools :global(button) {
+		display: flex;
+		flex-direction: column;
+		align-items: center;
+		gap: var(--sp-1);
+		padding: var(--sp-2) 0;
+	}
+	.tools :global(kbd) {
+		margin: 0;
 	}
 	section {
 		display: flex;

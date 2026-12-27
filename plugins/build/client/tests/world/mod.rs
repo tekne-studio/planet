@@ -168,6 +168,7 @@ impl World {
             "place_all",
             "set",
             "remove",
+            "remove_all",
         ];
         let builder = builder.contains(&envelope.kind.as_str());
         let may = self.refuses != Some(envelope.kind.as_str())

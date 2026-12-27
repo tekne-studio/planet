@@ -144,12 +144,13 @@
 
 	function openVolume() {
 		refused = null;
+		seam.command('outline', { on: false });
 		seam.command('open');
 	}
 
-	function closeVolume() {
+	function closeVolume(parts: boolean) {
 		refused = null;
-		seam.command('close');
+		seam.command('close', { parts });
 	}
 </script>
 
@@ -188,6 +189,7 @@
 		ondrop={() => change('drop', {})}
 		onlay={lay}
 		onopenvolume={openVolume}
+		onoutline={(on) => seam.command('outline', { on })}
 		onclosevolume={closeVolume}
 		onundo={() => seam.command('undo')}
 		onredo={() => seam.command('redo')}

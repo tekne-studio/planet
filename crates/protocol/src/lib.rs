@@ -87,6 +87,7 @@ pub mod parts {
     pub const PLACE_ALL: &str = "place_all";
     pub const SET: &str = "set";
     pub const REMOVE: &str = "remove";
+    pub const REMOVE_ALL: &str = "remove_all";
     pub const TAKE_BACK: &str = "take_back";
     pub const PUT_BACK: &str = "put_back";
     pub const LOOK: &str = "look";

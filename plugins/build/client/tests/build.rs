@@ -361,6 +361,20 @@ fn a_tool_in_hand_shows_where_cells_are() {
     live(&mut client);
     assert!(client.cells().guides().is_empty());
 
+    // The volume tool shows the volume that would open, whole, while it is
+    // asked to, and no other tool does.
+    let outline = r#"{"type":"build.outline","on":true}"#;
+    client.command_json(outline);
+    live(&mut client);
+    assert!(client.cells().guides().is_empty());
+    client.command_json(r#"{"type":"build.take","tool":"volume"}"#);
+    client.command_json(outline);
+    live(&mut client);
+    let room = client.host("build").room(feet.seat, feet.point).unwrap();
+    assert_eq!(client.cells().guides().len(), 1);
+    assert_eq!(client.cells().guides()[0].span, room);
+    assert_eq!(room.size()[..2], [64, 64]);
+
     // The platform tool shows the slab one would lay, in the colour in
     // hand, as wide as the side picked. Its pointer makes no stroke.
     client.command_json(TAKE_PLATFORM);

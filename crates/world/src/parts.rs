@@ -203,7 +203,7 @@ enum Change {
     Removed(u64, Kept),
     /// Parts of a build placed, in the order asked, by name.
     PlacedAll { joins: bool, ids: Vec<u64> },
-    /// Parts of a build taken back: as they were, `None` for one that stood
+    /// Parts taken back or removed together: as they were, `None` for one that stood
     /// no more, so each keeps its place.
     TakenAll {
         joins: bool,
@@ -546,6 +546,27 @@ impl Parts {
             .did(Change::Removed(remove.id, kept));
     }
 
+    /// Removes several parts as one change, taken back with one op.
+    fn remove_all(&mut self, payload: &[u8], who: &Who, room: &mut dyn Room) {
+        let Ok(remove) = wire::RemoveAll::decode(payload) else {
+            return room.refuse("message");
+        };
+        if remove.ids.is_empty() {
+            return room.refuse("message");
+        }
+        if remove.ids.len() > seat::PLACE_PARTS {
+            return room.refuse("size");
+        }
+        let history = self.histories.entry(who.session).or_default();
+        if remove.joins && !matches!(history.done.last(), Some(Change::TakenAll { .. })) {
+            return room.refuse("joins");
+        }
+        let kept = self.take_all(room, who, &remove.ids);
+        let joins = remove.joins;
+        let history = self.histories.entry(who.session).or_default();
+        history.did(Change::TakenAll { joins, kept });
+    }
+
     /// Takes back the last change of a session, or puts back the last it
     /// took back. A part placed is taken out and stands again under the
     /// same name; a part set goes back to how it was, one version on, set
@@ -837,6 +858,7 @@ impl Plugin for Parts {
             wire::PLACE_ALL,
             wire::SET,
             wire::REMOVE,
+            wire::REMOVE_ALL,
             wire::TAKE_BACK,
             wire::PUT_BACK,
         ];
@@ -868,6 +890,7 @@ impl Plugin for Parts {
             wire::PLACE_ALL => self.place_all(payload, who, room),
             wire::SET => self.set(payload, who, room),
             wire::REMOVE => self.remove(payload, who, room),
+            wire::REMOVE_ALL => self.remove_all(payload, who, room),
             wire::TAKE_BACK | wire::PUT_BACK => {
                 if !self.restore(kind == wire::TAKE_BACK, who, room) {
                     room.refuse("none");

@@ -241,7 +241,7 @@ enum Change {
         joins: bool,
         ids: Vec<PartId>,
     },
-    /// Parts of a build taken back together, as they were.
+    /// Parts taken back or removed together, as they were.
     RemovedAll {
         joins: bool,
         parts: Vec<(PartId, Option<(Seat, Part)>)>,
@@ -1471,6 +1471,23 @@ impl Parts {
             }
         }
         true
+    }
+
+    /// Removes several parts as one change, one that `joins` the change
+    /// before it, which was another. In a world they go once it says so.
+    /// The number it was asked under, or `None` alone.
+    pub(crate) fn remove_all(&mut self, ids: &[PartId], joins: bool) -> Option<u32> {
+        if let Some(link) = &mut self.link {
+            let named = ids.iter().filter_map(|id| link.world_of.get(id));
+            let ids = named.copied().collect();
+            let asked = link.ask(wire::REMOVE_ALL, &wire::RemoveAll { ids, joins });
+            link.waiting.insert(asked, 0);
+            return Some(asked);
+        }
+        let parts = ids.iter().map(|&id| (id, self.let_go(id))).collect();
+        self.undone.clear();
+        self.done.push(Change::RemovedAll { joins, parts });
+        None
     }
 
     /// Removes a part by its name. False for a name nothing holds.

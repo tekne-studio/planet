@@ -18,7 +18,8 @@
 //! {"type":"build.platform","side":32}
 //! {"type":"build.lay","base":"deck"}
 //! {"type":"build.open"}
-//! {"type":"build.close"}
+//! {"type":"build.close","parts":true}
+//! {"type":"build.outline","on":true}
 //! {"type":"build.undo"}
 //! {"type":"build.redo"}
 //! {"type":"build.reach","reach":128}
@@ -208,11 +209,16 @@ pub const LAY: &str = "lay";
 pub const OPEN: &str = "open";
 /// `build.close`: closes the volume the body is over. What was built in it
 /// goes with it and its plot is nature again: one change, taken back as one.
+/// With `parts`, every part whose middle is in it goes too, whoever placed
+/// it, in the same change; without, they stay where they are.
 pub const CLOSE: &str = "close";
 /// `build.undo`: takes back the last change that landed.
 pub const UNDO: &str = "undo";
 /// `build.redo`: puts back the last change taken back.
 pub const REDO: &str = "redo";
+/// `build.outline`: shows the volume that would open under the body, or shows
+/// it no more. With the volume tool in hand, and where none stands.
+pub const OUTLINE: &str = "outline";
 /// `build.reach`: shows what a copy would take around the body, this many
 /// blocks each way along the ground, or with `null` shows it no more. The
 /// reach on offer nearest to it is taken, and the copy uses it.
@@ -319,6 +325,17 @@ struct Side {
 struct Lay {
     #[serde(default)]
     base: Base,
+}
+
+#[derive(Deserialize)]
+struct Close {
+    #[serde(default)]
+    parts: bool,
+}
+
+#[derive(Deserialize)]
+struct Outline {
+    on: bool,
 }
 
 #[derive(Deserialize)]
@@ -583,6 +600,8 @@ pub struct Build {
     reach: u32,
     /// Whether what a copy would take is shown.
     reaching: bool,
+    /// Whether the volume that would open is shown.
+    outlining: bool,
     /// The copy asked for whose ground is still being read.
     copying: Option<Copying>,
     /// What was copied last.
@@ -592,6 +611,8 @@ pub struct Build {
     stands: Option<Stands>,
     /// Whether the world is standing it.
     landing: bool,
+    /// Whether the world is closing a volume with the parts in it.
+    clearing: bool,
     /// The clock at the last turn, seconds.
     now_s: f64,
     /// Whether a volume stood under the body, as last said.
@@ -622,11 +643,13 @@ impl Default for Build {
             lays: None,
             reach: REACHES[1],
             reaching: false,
+            outlining: false,
             copying: None,
             copied: None,
             standing: None,
             stands: None,
             landing: false,
+            clearing: false,
             now_s: 0.0,
             over: false,
             drawn: None,
@@ -690,9 +713,11 @@ impl Build {
             self.survey = None;
             self.lays = None;
         }
-        // The box of a copy is the volume tool's to show.
+        // The box of a copy and a volume to open are the volume tool's to
+        // show.
         if tool != Some(Tool::Volume) {
             self.reaching = false;
+            self.outlining = false;
         }
         self.say_hand(host);
     }
@@ -756,8 +781,8 @@ impl Build {
         }
     }
 
-    /// Closes the volume the body is over.
-    fn close(&mut self, host: &mut Host<'_>) -> Result<(), Refusal> {
+    /// Closes the volume the body is over, with the parts in it if asked.
+    fn close(&mut self, parts: bool, host: &mut Host<'_>) -> Result<(), Refusal> {
         if !host.may_change() {
             return Err(Refusal::Level);
         }
@@ -765,7 +790,12 @@ impl Build {
         // What was half done in it goes with it.
         self.cancel();
         self.laying = None;
-        match host.close(feet.seat, feet.point)? {
+        let closed = match parts {
+            true => host.clear(feet.seat, feet.point)?,
+            false => host.close(feet.seat, feet.point)?,
+        };
+        self.clearing = parts && closed;
+        match closed {
             true => Ok(()),
             false => Err(Refusal::Empty),
         }
@@ -789,14 +819,13 @@ impl Build {
         }
         let feet = host.feet();
         let seat = feet.seat;
-        let room = host
-            .cells()
-            .bounds_over(seat, feet.point)
-            .map(|span| Guide {
-                seat,
-                span,
-                paint: None,
-            });
+        let stands = host.cells().bounds_over(seat, feet.point);
+        let room = stands.or_else(|| self.outlined(feet, host));
+        let room = room.map(|span| Guide {
+            seat,
+            span,
+            paint: None,
+        });
         // What a copy would take is shown in place of the volume.
         if self.reaching {
             let span = copy::shown(feet, self.reach);
@@ -805,6 +834,7 @@ impl Build {
         }
         let slab = match self.tool {
             Some(Tool::Platform) => self.slab(feet, host, rows),
+            _ if self.outlining => None,
             _ => {
                 self.survey = None;
                 None
@@ -817,6 +847,18 @@ impl Build {
         });
         let guides: Vec<Guide> = room.into_iter().chain(slab).collect();
         host.guide(&guides);
+    }
+
+    /// The volume that would open under the body, while it is shown.
+    fn outlined(&mut self, feet: Feet, host: &Host<'_>) -> Option<Span> {
+        if !self.outlining {
+            return None;
+        }
+        // The square of a plot is read once, and held while the body is in it.
+        if !matches!(&self.survey, Some(held) if held.is_under(feet, client::PLOT_BITS)) {
+            self.survey = Some(Survey::under(feet, client::PLOT_BITS, host));
+        }
+        self.survey.as_ref()?.room
     }
 
     /// The slab of the platform a body would be given where it stands, once
@@ -960,6 +1002,14 @@ impl Build {
     /// Works out where the build in hand would stand, `columns` columns of
     /// ground a turn, shows it there, and lands it once it is asked for.
     fn stand(&mut self, host: &mut Host<'_>, dt_s: f64, columns: usize) {
+        if self.clearing
+            && let Some(ended) = host.take_brought()
+        {
+            self.clearing = false;
+            if let Err(code) = ended {
+                refuse(host, refused_by(&code));
+            }
+        }
         let ended = self.landing.then(|| host.take_brought()).flatten();
         if let Some(ended) = ended {
             self.landing = false;
@@ -1160,8 +1210,15 @@ impl Plugin for Build {
                 }
             }
             CLOSE => {
-                if let Err(reason) = self.close(host) {
+                if let Some(Close { parts }) = read(body, host)
+                    && let Err(reason) = self.close(parts, host)
+                {
                     refuse(host, reason);
+                }
+            }
+            OUTLINE => {
+                if let Some(Outline { on }) = read(body, host) {
+                    self.outlining = on && self.tool == Some(Tool::Volume);
                 }
             }
             REACH => {
@@ -1302,6 +1359,7 @@ impl Plugin for Build {
         let placing = self.standing.as_ref().is_some_and(Standing::working);
         placing
             || self.landing
+            || self.clearing
             || self.laying.is_some()
             || self.copying.is_some()
             || self.survey.as_ref().is_some_and(reading)
@@ -1319,6 +1377,7 @@ impl Plugin for Build {
         self.laying = None;
         self.copying = None;
         self.landing = false;
+        self.clearing = false;
         self.put_down(host);
         self.using = false;
         self.over = false;
