@@ -8,6 +8,7 @@ use client::{Aim, Cells, Eye, Host, Met, Seat, Turn};
 use glam::DVec3;
 use voxel::{Gesture, Hit, Span};
 
+use crate::stairs::Flight;
 use crate::{Build, Tool, key, refuse};
 
 /// What a stroke does to the cells it covers.
@@ -19,14 +20,14 @@ pub(crate) enum Mark {
 }
 
 impl Tool {
-    /// What a stroke of the tool does. None for the platform
-    /// and the volume tools, which make no stroke.
+    /// What a stroke of the tool does. None for the platform,
+    /// the volume and the stairs, which make no stroke.
     pub(crate) fn mark(self) -> Option<Mark> {
         match self {
             Tool::Create => Some(Mark::Create),
             Tool::Delete => Some(Mark::Delete),
             Tool::Paint => Some(Mark::Paint),
-            Tool::Platform | Tool::Volume => None,
+            Tool::Platform | Tool::Volume | Tool::Stairs => None,
         }
     }
 }
@@ -105,8 +106,13 @@ impl Build {
         let turning = turn.held(key::TURN);
         let turned = turning && !self.turning;
         self.turning = turning;
-        // A volume and a platform are asked for, never drawn: with the volume
-        // tool in hand the pointer makes no stroke.
+        if self.tool == Some(Tool::Stairs) {
+            let forward = eye.rotation * DVec3::NEG_Z;
+            let before = self.flight.take();
+            self.flight = Some(Flight::ahead(host, forward, self.stairs, before));
+        }
+        // A volume, a platform and stairs are asked for, never drawn: with
+        // their tools in hand the pointer makes no stroke.
         let Some(mark) = self.tool.and_then(Tool::mark) else {
             self.using = turn.using;
             self.aim = None;

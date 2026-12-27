@@ -616,7 +616,7 @@ impl Standing {
 }
 
 /// Puts a cell in the chunk it is in.
-fn put(chunks: &mut BTreeMap<[i32; 3], Vec<Cell>>, at: [i32; 3], cell: Cell) {
+pub(crate) fn put(chunks: &mut BTreeMap<[i32; 3], Vec<Cell>>, at: [i32; 3], cell: Cell) {
     let side = CHUNK as i32;
     let corner = at.map(|n| n.div_euclid(side) * side);
     let cells = chunks
@@ -627,7 +627,7 @@ fn put(chunks: &mut BTreeMap<[i32; 3], Vec<Cell>>, at: [i32; 3], cell: Cell) {
 
 /// The room the plot of some chunks has, asked by the first of their columns
 /// a volume can stand by, as the world asks it.
-fn room(host: &Host<'_>, seat: Seat, columns: &[[i32; 2]]) -> Result<Span, Refusal> {
+pub(crate) fn room(host: &Host<'_>, seat: Seat, columns: &[[i32; 2]]) -> Result<Span, Refusal> {
     let mut why = Refusal::Seam;
     for column in columns {
         let [u, v] = column.map(|n| f64::from(n) + f64::from(CHUNK) / 2.0);

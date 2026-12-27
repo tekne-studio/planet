@@ -3,7 +3,7 @@ import { parseBrought, parseCopied, parseHand, parseHistory, parseOver, parseRef
 
 describe('building at the seam', () => {
 	test('reads the hand, with a tool or without', () => {
-		const look = { finish: 'glass', edge: 'white' };
+		const look = { finish: 'glass', edge: 'white', stairs: { way: 'auto', width: 4, depth: 2, steps: null } };
 		expect(parseHand({ type: 'build.hand', tool: 'paint', paint: 4, platform: 16, ...look })).toEqual({ tool: 'paint', paint: 4, platform: 16, ...look });
 		expect(parseHand({ tool: null, paint: 0, platform: 8, ...look })).toEqual({ tool: null, paint: 0, platform: 8, ...look });
 		expect(parseHand({ tool: 'volume', paint: 0, platform: 8, ...look })?.tool).toBe('volume');

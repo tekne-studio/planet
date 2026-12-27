@@ -1,6 +1,6 @@
 /**
  * Building's own part of the seam: the commands `build.take`, `build.paint`,
- * `build.finish`, `build.edge`, `build.platform`, `build.lay`, `build.open`, `build.close`, `build.outline`,
+ * `build.finish`, `build.edge`, `build.platform`, `build.lay`, `build.stairs`, `build.climb`, `build.open`, `build.close`, `build.outline`,
  * `build.undo`, `build.redo`, `build.reach`, `build.copy`, `build.write`, `build.read`,
  * `build.bring`, `build.turn`, `build.shift`, `build.meet`, `build.hold`,
  * `build.stand`, `build.drop` and `build.state`, and the events `build.hand`, `build.over`, `build.stroke`,
@@ -9,9 +9,9 @@
  * writes them. Pure: no WASM, no DOM.
  */
 
-/** What a hand does while building: three make a stroke, one drag each, the fourth lays a platform, and the fifth works with what stands whole: a volume, a copy, a build from a file. */
-export type Tool = 'create' | 'delete' | 'paint' | 'platform' | 'volume';
-export const tools = ['create', 'delete', 'paint', 'platform', 'volume'] as const satisfies readonly Tool[];
+/** What a hand does while building: three make a stroke, one drag each, the fourth lays a platform, the fifth works with what stands whole, a volume, a copy, a build from a file, and the sixth stands stairs ahead of the body. */
+export type Tool = 'create' | 'delete' | 'paint' | 'platform' | 'volume' | 'stairs';
+export const tools = ['create', 'delete', 'paint', 'platform', 'volume', 'stairs'] as const satisfies readonly Tool[];
 
 /** How what is laid takes the light: lit, see-through, or shining and lighting what is near. */
 export type Finish = 'matte' | 'glass' | 'light';
@@ -28,6 +28,22 @@ export const platforms = [8, 16, 32, 64] as const;
 export type Base = 'deck' | 'solid' | 'floating';
 export const bases = ['deck', 'solid', 'floating'] as const satisfies readonly Base[];
 
+/** Which way a flight of stairs goes: down from an edge ahead or else up, or one of them alone. */
+export type Way = 'auto' | 'up' | 'down';
+export const ways = ['auto', 'up', 'down'] as const satisfies readonly Way[];
+
+/** How the next flight of stairs is made: its width and the depth of each step in cells, and how many steps, null for as many as reach. Each step is a cell high. */
+export interface Stairs {
+	way: Way;
+	width: number;
+	depth: number;
+	steps: number | null;
+}
+/** What a flight can be asked for. The engine takes the nearest. */
+export const stairWidths = [2, 4, 8, 16] as const;
+export const stairDepths = [1, 2, 3] as const;
+export const stairSteps = [4, 8, 16, 32] as const;
+
 /** How far around the body a copy takes, in cells of half a metre. The engine takes the nearest. */
 export const reaches = [32, 64, 128, 256] as const;
 
@@ -36,10 +52,10 @@ export type Footing = 'ground' | 'floating';
 export const footings = ['ground', 'floating'] as const satisfies readonly Footing[];
 
 /** Why what was asked for was not done: where the body stands, who it is, what is there, or what a file holds. */
-const refusals = ['sea', 'seam', 'high', 'low', 'level', 'empty', 'nothing', 'far', 'size', 'busy', 'format', 'newer', 'damaged', 'world'] as const;
+const refusals = ['sea', 'seam', 'high', 'low', 'level', 'empty', 'nothing', 'steps', 'far', 'size', 'busy', 'format', 'newer', 'damaged', 'world'] as const;
 export type Refusal = (typeof refusals)[number];
 
-/** `build.hand`: the tool in hand, null when not building, the colour it lays, in which finish and with which edge, and the side of the next platform. */
+/** `build.hand`: the tool in hand, null when not building, the colour it lays, in which finish and with which edge, the side of the next platform, and how the next stairs are made. */
 export interface Hand {
 	tool: Tool | null;
 	/** Index into the world's palette. */
@@ -47,6 +63,7 @@ export interface Hand {
 	finish: Finish;
 	edge: Edge;
 	platform: number;
+	stairs: Stairs;
 }
 
 /** `build.history`: whether there is a change to take back, and one to put back. */
@@ -93,8 +110,17 @@ export function parseHand(event: Record<string, unknown>): Hand | null {
 	if (typeof paint !== 'number' || typeof platform !== 'number') return null;
 	const finish = finishes.find((finish) => finish === event.finish);
 	const edge = edges.find((edge) => edge === event.edge);
-	if (!finish || !edge) return null;
-	return { tool, paint, finish, edge, platform };
+	const stairs = parseStairs(event.stairs);
+	if (!finish || !edge || !stairs) return null;
+	return { tool, paint, finish, edge, platform, stairs };
+}
+
+function parseStairs(value: unknown): Stairs | null {
+	const { width, depth, steps, way: said } = (value ?? {}) as Record<string, unknown>;
+	const way = ways.find((way) => way === said);
+	if (!way || typeof width !== 'number' || typeof depth !== 'number') return null;
+	if (steps !== null && typeof steps !== 'number') return null;
+	return { way, width, depth, steps };
 }
 
 /** Reads an `over` event: whether a volume stands under the body. Null for one that does not say. */

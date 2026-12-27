@@ -133,7 +133,7 @@ fn a_tool_in_hand_builds_nothing() {
             "hand".to_owned(),
             json!({
                 "type": "build.hand", "tool": "create", "paint": 0,
-                "finish": "matte", "edge": "none", "platform": 16
+                "finish": "matte", "edge": "none", "platform": 16, "stairs": {"way": "auto", "width": 4, "depth": 2, "steps": null}
             })
         )]
     );

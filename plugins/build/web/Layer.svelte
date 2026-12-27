@@ -17,6 +17,7 @@
 		type Edge,
 		type Finish,
 		type Refusal,
+		type Stairs,
 		type Tool
 	} from './protocol';
 
@@ -32,6 +33,7 @@
 	let finish = $state<Finish>('matte');
 	let edge = $state<Edge>('none');
 	let platform = $state(16);
+	let stairs = $state<Stairs>({ way: 'auto', width: 4, depth: 2, steps: null });
 	let volume = $state(false);
 	let stroke = $state<[number, number, number] | null>(null);
 	let refused = $state<Refusal | null>(null);
@@ -50,7 +52,7 @@
 		const stop = seam.listen((kind, event) => {
 			if (kind === 'hand') {
 				const hand = parseHand(event);
-				if (hand) ({ tool, paint, finish, edge, platform } = hand);
+				if (hand) ({ tool, paint, finish, edge, platform, stairs } = hand);
 				// The engine shows a reach with the volume tool alone.
 				if (tool !== 'volume') reach = null;
 			} else if (kind === 'over') volume = parseOver(event) ?? volume;
@@ -81,6 +83,11 @@
 	function lay(base: Base) {
 		refused = null;
 		seam.command('lay', { base });
+	}
+
+	function climb(solid: boolean) {
+		refused = null;
+		seam.command('climb', { solid });
 	}
 
 	function setReach(next: number) {
@@ -161,6 +168,7 @@
 		{finish}
 		{edge}
 		{platform}
+		{stairs}
 		{palette}
 		{volume}
 		{stroke}
@@ -188,6 +196,8 @@
 		onstand={stand}
 		ondrop={() => change('drop', {})}
 		onlay={lay}
+		onstairs={(next) => seam.command('stairs', { ...next })}
+		onclimb={climb}
 		onopenvolume={openVolume}
 		onoutline={(on) => seam.command('outline', { on })}
 		onclosevolume={closeVolume}

@@ -16,6 +16,8 @@
 //! {"type":"build.finish","finish":"glass"}
 //! {"type":"build.edge","edge":"black"}
 //! {"type":"build.platform","side":32}
+//! {"type":"build.stairs","way":"auto","width":4,"depth":2,"steps":null}
+//! {"type":"build.climb","solid":false}
 //! {"type":"build.lay","base":"deck"}
 //! {"type":"build.open"}
 //! {"type":"build.close","parts":true}
@@ -52,6 +54,7 @@
 //! ```
 
 mod copy;
+mod stairs;
 mod stand;
 mod stroke;
 
@@ -67,6 +70,7 @@ pub use voxel::{Edge, Finish};
 
 use copy::{Copied, Copying, REACHES};
 pub use copy::{base64, from_base64};
+use stairs::{Flight, Stairs};
 pub use stand::Footing;
 use stand::{Standing, Stands};
 use stroke::Stroke;
@@ -81,7 +85,8 @@ pub use build_world::{NAME, PLATFORMS, VERSION};
 /// cells it covers. The fourth shows the slab a platform would lay where the
 /// body stands until a base is asked for, and the fifth works with what
 /// stands whole: it opens a volume and closes it, and copies what is built
-/// and stands it again.
+/// and stands it again. The sixth shows a flight of stairs ahead of the body until
+/// it is asked for.
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Tool {
@@ -90,6 +95,7 @@ pub enum Tool {
     Paint,
     Platform,
     Volume,
+    Stairs,
 }
 
 /// What carries the slab of a platform down to the ground: a deck's pillars
@@ -133,6 +139,8 @@ pub enum Refusal {
     Empty,
     /// Nothing built stands within reach of the body.
     Nothing,
+    /// No flight of stairs fits ahead of the body that way.
+    Steps,
     /// What stands within reach has not all come from the world yet.
     Far,
     /// More stands within reach than a file holds.
@@ -200,6 +208,13 @@ pub const EDGE: &str = "edge";
 /// `build.platform`: the side of the platform laid next, in cells. The size
 /// on offer nearest to it is taken.
 pub const PLATFORM: &str = "platform";
+/// `build.stairs`: how the next flight of stairs is made: the way it goes, its
+/// width and how deep each step is, in blocks, and how many steps it has,
+/// null for as many as reach; the nearest on offer of each.
+pub const STAIRS: &str = "stairs";
+/// `build.climb`: stands the flight of stairs shown ahead of the body, open
+/// under its steps or solid.
+pub const CLIMB: &str = "climb";
 /// `build.lay`: lays a platform where the body stands, opening the volume of
 /// its plot where none stands: a slab as high as the higher of the highest
 /// ground under it and the feet, on a base. A deck when the base is left out.
@@ -405,6 +420,11 @@ struct Written {
     head: String,
 }
 
+#[derive(Deserialize)]
+struct Climb {
+    solid: bool,
+}
+
 #[derive(Serialize)]
 struct Hand {
     tool: Option<Tool>,
@@ -412,6 +432,7 @@ struct Hand {
     finish: Finish,
     edge: Edge,
     platform: u32,
+    stairs: Stairs,
 }
 
 #[derive(Serialize)]
@@ -444,6 +465,7 @@ mod key {
     pub const DELETE: &str = "delete";
     pub const PAINT: &str = "paint";
     pub const PLATFORM: &str = "platform";
+    pub const STAIRS: &str = "stairs";
     pub const VOLUME: &str = "volume";
     /// Each time it goes down, the stroke turns to the next of the three
     /// layers through its start: on its side, then standing one way, then
@@ -611,8 +633,12 @@ pub struct Build {
     stands: Option<Stands>,
     /// Whether the world is standing it.
     landing: bool,
-    /// Whether the world is closing a volume with the parts in it.
-    clearing: bool,
+    /// How the next flight of stairs is made, and the one ahead of the body.
+    stairs: Stairs,
+    flight: Option<Flight>,
+    /// Whether the world is doing what was asked as several ops: closing a
+    /// volume with the parts in it, or a flight of stairs.
+    asked: bool,
     /// The clock at the last turn, seconds.
     now_s: f64,
     /// Whether a volume stood under the body, as last said.
@@ -649,7 +675,9 @@ impl Default for Build {
             standing: None,
             stands: None,
             landing: false,
-            clearing: false,
+            asked: false,
+            stairs: Stairs::default(),
+            flight: None,
             now_s: 0.0,
             over: false,
             drawn: None,
@@ -703,6 +731,7 @@ impl Build {
             self.last_tool = tool;
         }
         self.stroke = None;
+        self.flight = None;
         self.turned = 0;
         self.aim = None;
         host.point(tool.is_some());
@@ -753,6 +782,7 @@ impl Build {
                 finish: self.finish,
                 edge: self.edge,
                 platform: self.platform(),
+                stairs: self.stairs,
             },
         );
     }
@@ -781,6 +811,26 @@ impl Build {
         }
     }
 
+    /// Stands the flight of stairs shown ahead of the body.
+    fn climb(&mut self, solid: bool, host: &mut Host<'_>) -> Result<(), Refusal> {
+        if !host.may_change() {
+            return Err(Refusal::Level);
+        }
+        if self.asked || self.landing {
+            return Err(Refusal::Busy);
+        }
+        let flight = self.flight.as_ref().ok_or(Refusal::Steps)?;
+        let build = flight.build(host, self.made_of(), solid)?;
+        // A body where the flight passes stands on it.
+        let floor_m = flight.floor_m(host.feet());
+        host.bring(flight.seat(), build)?;
+        self.asked = true;
+        if let Some(floor_m) = floor_m {
+            host.lift(floor_m);
+        }
+        Ok(())
+    }
+
     /// Closes the volume the body is over, with the parts in it if asked.
     fn close(&mut self, parts: bool, host: &mut Host<'_>) -> Result<(), Refusal> {
         if !host.may_change() {
@@ -794,7 +844,7 @@ impl Build {
             true => host.clear(feet.seat, feet.point)?,
             false => host.close(feet.seat, feet.point)?,
         };
-        self.clearing = parts && closed;
+        self.asked = parts && closed;
         match closed {
             true => Ok(()),
             false => Err(Refusal::Empty),
@@ -845,7 +895,13 @@ impl Build {
             span,
             paint: Some(self.paint),
         });
-        let guides: Vec<Guide> = room.into_iter().chain(slab).collect();
+        let steps = self.flight.iter().flat_map(|flight| {
+            let seat = flight.seat();
+            let paint = Some(self.paint);
+            let treads = flight.treads().iter();
+            treads.map(move |&span| Guide { seat, span, paint })
+        });
+        let guides: Vec<Guide> = room.into_iter().chain(slab).chain(steps).collect();
         host.guide(&guides);
     }
 
@@ -1002,10 +1058,10 @@ impl Build {
     /// Works out where the build in hand would stand, `columns` columns of
     /// ground a turn, shows it there, and lands it once it is asked for.
     fn stand(&mut self, host: &mut Host<'_>, dt_s: f64, columns: usize) {
-        if self.clearing
+        if self.asked
             && let Some(ended) = host.take_brought()
         {
-            self.clearing = false;
+            self.asked = false;
             if let Err(code) = ended {
                 refuse(host, refused_by(&code));
             }
@@ -1197,6 +1253,19 @@ impl Plugin for Build {
                     self.say_hand(host);
                 }
             }
+            STAIRS => {
+                if let Some(stairs) = read::<Stairs>(body, host) {
+                    self.stairs = stairs.on_offer();
+                    self.say_hand(host);
+                }
+            }
+            CLIMB => {
+                if let Some(Climb { solid }) = read(body, host)
+                    && let Err(reason) = self.climb(solid, host)
+                {
+                    refuse(host, reason);
+                }
+            }
             LAY => {
                 if let Some(Lay { base }) = read(body, host)
                     && let Err(reason) = self.lay(base, host)
@@ -1298,6 +1367,7 @@ impl Plugin for Build {
             KeyAsk::pressed(key::PAINT, "Digit3"),
             KeyAsk::pressed(key::PLATFORM, "Digit4"),
             KeyAsk::pressed(key::VOLUME, "Digit5"),
+            KeyAsk::pressed(key::STAIRS, "Digit6"),
             KeyAsk::pressed(key::CANCEL, "Escape"),
             KeyAsk::held(key::TURN, "AltLeft"),
             KeyAsk::held(key::TURN, "AltRight"),
@@ -1317,6 +1387,7 @@ impl Plugin for Build {
             key::DELETE => self.take(Some(Tool::Delete), host),
             key::PAINT => self.take(Some(Tool::Paint), host),
             key::PLATFORM => self.take(Some(Tool::Platform), host),
+            key::STAIRS => self.take(Some(Tool::Stairs), host),
             key::VOLUME => self.take(Some(Tool::Volume), host),
             // A build in hand goes first, then a stroke half drawn, then the
             // tool itself.
@@ -1359,7 +1430,7 @@ impl Plugin for Build {
         let placing = self.standing.as_ref().is_some_and(Standing::working);
         placing
             || self.landing
-            || self.clearing
+            || self.asked
             || self.laying.is_some()
             || self.copying.is_some()
             || self.survey.as_ref().is_some_and(reading)
@@ -1377,7 +1448,7 @@ impl Plugin for Build {
         self.laying = None;
         self.copying = None;
         self.landing = false;
-        self.clearing = false;
+        self.asked = false;
         self.put_down(host);
         self.using = false;
         self.over = false;

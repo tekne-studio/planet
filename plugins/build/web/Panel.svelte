@@ -2,7 +2,7 @@
 	import { Alert, Button, Checkbox, IconButton, Palette, Panel, Segmented } from '$lib/ds';
 	import { t as core } from '$lib/i18n';
 	import Placing from './Placing.svelte';
-	import { bases, edges, finishes, platforms, reaches, tools, type Base, type Brought, type Copied, type Edge, type Finish, type Footing, type Refusal, type Tool } from './protocol';
+	import { bases, edges, finishes, platforms, reaches, stairDepths, stairSteps, stairWidths, tools, ways, type Base, type Brought, type Copied, type Edge, type Finish, type Footing, type Refusal, type Stairs, type Tool } from './protocol';
 	import { t } from './words';
 
 	// Building: a button in the bottom right corner, and the panel it opens
@@ -10,7 +10,8 @@
 	// for another. What is always at hand sits in its head: take back, put
 	// back, close. Under the tools, each with the key that takes it, comes
 	// what the tool in hand works with. The platform tool: the size of the
-	// platform and the bases it is laid on. The volume tool: a copy of what
+	// platform and the bases it is laid on. The stairs tool: the way they go,
+	// their measures, and the two ways they are made. The volume tool: a copy of what
 	// stands around the body, to place again or save to a file, a build opened
 	// from one, and the volume under the body, to open with nothing in it or
 	// to delete. A build in hand to be placed takes the panel until it stands
@@ -27,6 +28,8 @@
 		edge: Edge;
 		/** The side of the platform laid next, in cells. */
 		platform: number;
+		/** How the next flight of stairs is made. */
+		stairs: Stairs;
 		/** The paints a cell can take, as `#rrggbb`, in order. */
 		palette: string[];
 		/** Whether a volume stands under the body: one to delete, or none and one to open. */
@@ -54,6 +57,9 @@
 		onplatform: (side: number) => void;
 		/** Lay a platform where the body stands, on a base. */
 		onlay: (base: Base) => void;
+		onstairs: (stairs: Stairs) => void;
+		/** Stand the stairs shown ahead of the body, solid or open under the steps. */
+		onclimb: (solid: boolean) => void;
 		onreach: (reach: number) => void;
 		/** Copy what stands within reach of the body. */
 		oncopy: () => void;
@@ -85,6 +91,7 @@
 		finish,
 		edge,
 		platform,
+		stairs,
 		palette,
 		volume,
 		stroke,
@@ -101,6 +108,8 @@
 		onedge,
 		onplatform,
 		onlay,
+		onstairs,
+		onclimb,
 		onreach,
 		oncopy,
 		onsave,
@@ -124,6 +133,10 @@
 	const finishOptions = $derived(finishes.map((value) => ({ value, label: t(`finish.${value}`) })));
 	const edgeOptions = $derived(edges.map((value) => ({ value, label: t(`edge.${value}`) })));
 	const platformOptions = platforms.map((side) => ({ value: String(side), label: String(side) }));
+
+	const wayOptions = $derived(ways.map((value) => ({ value, label: t(`stairs.way.${value}`) })));
+	const numbers = (from: readonly number[]) => from.map((n) => ({ value: String(n), label: String(n) }));
+	const stepOptions = $derived([{ value: '', label: t('stairs.way.auto') }, ...numbers(stairSteps)]);
 
 	const reachOptions = reaches.map((cells) => ({ value: String(cells), label: `${cells / 2} m` }));
 
@@ -172,6 +185,29 @@
 					{#each bases as base (base)}
 						<Button variant="ghost" type="button" onclick={() => onlay(base)}>{t(`lay.${base}`)}</Button>
 					{/each}
+				</div>
+			</section>
+		{:else if !brought && tool === 'stairs'}
+			<section>
+				<div class="row">
+					<span>{t('stairs.way')}</span>
+					<Segmented options={wayOptions} value={stairs.way} label={t('stairs.way')} onselect={(way) => onstairs({ ...stairs, way })} />
+				</div>
+				<div class="row">
+					<span>{t('stairs.width')}</span>
+					<Segmented options={numbers(stairWidths)} value={String(stairs.width)} label={t('stairs.width')} onselect={(n) => onstairs({ ...stairs, width: Number(n) })} />
+				</div>
+				<div class="row">
+					<span>{t('stairs.steps')}</span>
+					<Segmented options={stepOptions} value={String(stairs.steps ?? '')} label={t('stairs.steps')} onselect={(n) => onstairs({ ...stairs, steps: n ? Number(n) : null })} />
+				</div>
+				<div class="row">
+					<span>{t('stairs.depth')}</span>
+					<Segmented options={numbers(stairDepths)} value={String(stairs.depth)} label={t('stairs.depth')} onselect={(n) => onstairs({ ...stairs, depth: Number(n) })} />
+				</div>
+				<div class="pair" role="group" aria-label={t('platform.lay')}>
+					<Button variant="ghost" type="button" onclick={() => onclimb(false)}>{t('stairs.open')}</Button>
+					<Button variant="ghost" type="button" onclick={() => onclimb(true)}>{t('lay.solid')}</Button>
 				</div>
 			</section>
 		{:else if !brought && tool === 'volume'}
@@ -240,7 +276,7 @@
 				<span>{t('stroke.cells', { n: stroke[0] * stroke[1] * stroke[2] })}</span>
 			</p>
 		{:else if !brought}
-			<p class="foot">{t(tool === 'platform' ? 'help.platform' : tool === 'volume' ? 'help.volume' : 'help.stroke')}</p>
+			<p class="foot">{t(tool === 'platform' ? 'help.platform' : tool === 'volume' ? 'help.volume' : tool === 'stairs' ? 'help.stairs' : 'help.stroke')}</p>
 		{/if}
 	</Panel>
 {:else}
@@ -268,7 +304,7 @@
 		gap: var(--sp-1);
 	}
 	/* Three tools to a row, each under its key: the longest word fits the
-	   panel in every language, and there is room for a sixth. */
+	   panel in every language. */
 	.tools :global(.segmented) {
 		display: grid;
 		grid-template-columns: repeat(3, 1fr);
