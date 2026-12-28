@@ -30,15 +30,17 @@
 	import { Keep } from '$lib/keep';
 	import { keep as keepHere, kept } from '$lib/kept';
 	import { Refused } from '$lib/instance';
+	import { linkOf, Visit, visiting, visitOf } from '$lib/visit';
 	import { addressOf, asked, doorOf, mundosOf, PARTING_BYTES, pictureOf, Space, type Choice } from '$lib/space';
 	import { plugins } from '$lib/plugins';
-	import type { AloneProps, AloneSpace, LayerProps } from '$lib/plugins/plugin';
+	import type { AloneProps, AloneSpace, LayerProps, VisitProps } from '$lib/plugins/plugin';
 	import { touch } from '$lib/touch.svelte';
 
 	// A file seen alone: the engine of a world with no world, no server and
 	// no socket. What a file is, and how it is opened and saved, is the
 	// plugin's that brings a view of it, and the layers of a world that change
-	// what stands are here too. This page holds the canvas, the engine, the files,
+	// what stands are here too. A space another person published has a view of
+	// its own, and nothing changes it. This page holds the canvas, the engine, the files,
 	// which a world's server would keep, and the two ways to see it: an eye
 	// that turns about it, and one's own body.
 
@@ -101,7 +103,10 @@
 		else if (event.code === 'KeyC' && !walks) engine?.centre_alone();
 	}
 
-	let shown = $state.raw<{ View: Component<AloneProps>; props: Omit<AloneProps, 'walks' | 'touch'>; layers: { name: string; Layer: Component<LayerProps>; props: LayerProps }[] }>();
+	let shown = $state.raw<{ View: Component<AloneProps>; props: Omit<AloneProps, 'walks' | 'touch'> }>();
+	/** Another person's space, in the place of a view that opens and saves. */
+	let visited = $state.raw<{ View: Component<VisitProps>; props: VisitProps }>();
+	let layers = $state.raw<{ name: string; Layer: Component<LayerProps>; props: LayerProps }[]>([]);
 
 	/** The files this page keeps, and tells the engine of. */
 	const keep = new Keep((name, url) => engine?.give_file(name, url));
@@ -133,7 +138,8 @@
 			alone: () => true,
 			spaces: () => false,
 			me: () => null,
-			builds: () => !touch.current,
+			builds: () => !touch.current && !visited,
+			visits: () => visited !== undefined,
 			peers: () => []
 		}
 	);
@@ -193,6 +199,27 @@
 		return { space, file: await space.file() };
 	}
 
+	/**
+	 * The visit the address asks for, the same way. One not published is
+	 * said by mundos, on the page its link leads to.
+	 */
+	async function visitAsked(): Promise<{ visit: Visit; file: Blob } | 'leaving' | null> {
+		const wanted = visiting(location);
+		const mundos = wanted && (await mundosOf());
+		if (!wanted || !mundos) return null;
+		const { id, pass } = wanted;
+		replaceState(visitOf(id), {});
+		try {
+			if (!pass) throw new Refused('not_found');
+			const visit = await Visit.open(mundos, id, pass);
+			return { visit, file: await visit.file() };
+		} catch (error) {
+			if (!(error instanceof Refused) || error.code === 'unreachable' || error.code === 'unavailable') throw error;
+			location.replace(linkOf(mundos, id));
+			return 'leaving';
+		}
+	}
+
 	/** A save that met the account's limit, while the person says what leaves for it. */
 	let meeting = $state.raw<{ space: Space; full: object; answer: (choice: Choice) => void } | null>(null);
 
@@ -243,7 +270,9 @@
 	/** A space as the view of it is handed it: a save leaves its picture on the list too. */
 	function aloneSpace(space: Space): AloneSpace {
 		return {
-			name: space.name,
+			get name() {
+				return space.name;
+			},
 			list: space.list,
 			get light() {
 				return light;
@@ -281,6 +310,16 @@
 				light = space.light;
 				return space.file();
 			},
+			get place() {
+				return space.place;
+			},
+			link: space.link,
+			async publish() {
+				const picture = await portrait();
+				if (picture) await space.cover(picture);
+				await space.publish();
+			},
+			unpublish: () => space.unpublish(),
 			stands: () => (unpictured = space.pictured ? null : space)
 		};
 	}
@@ -301,14 +340,15 @@
 		let gone = false;
 
 		(async () => {
-			const opened = await spaceAsked();
-			if (opened === 'leaving') return;
-			if (opened) light = opened.space.light;
-			const file = opened ? opened.file : await handedOver();
-			const plugin = plugins.find((plugin) => plugin.alone);
-			const [module, View, shipped] = await Promise.all([loadEngine(), plugin?.alone?.(), games()]);
+			const seen = await visitAsked();
+			const opened = seen ? null : await spaceAsked();
+			if (seen === 'leaving' || opened === 'leaving') return;
+			light = seen?.visit.light ?? opened?.space.light ?? light;
+			const file = seen?.file ?? (opened ? opened.file : await handedOver());
+			const plugin = plugins.find((plugin) => plugin.alone && plugin.visit);
+			const [module, View, Visited, shipped] = await Promise.all([loadEngine(), plugin?.alone?.(), plugin?.visit?.(), games()]);
 			if (gone) return;
-			if (!module || !canvas || !plugin || !View) {
+			if (!module || !canvas || !plugin || !View || !Visited) {
 				status = 'missing';
 				return;
 			}
@@ -331,9 +371,12 @@
 			if (gone) return made.free();
 			engine = made;
 			made.stand_alone();
+			if (seen) made.only_look();
 			for (const { cart, url } of shipped) keep.ships(cart, url);
-			const layers = plugins.flatMap(({ name, Layer, alters }) => (Layer && alters ? [{ name, Layer, props: frame.layerOf(name) }] : []));
-			shown = { View, props: { seam: atOnce(frame.layerOf(plugin.name).seam), give: (name, held) => keep.give(name, held), walk, file, space: opened && aloneSpace(opened.space) }, layers };
+			const props = { seam: atOnce(frame.layerOf(plugin.name).seam), give: (name: string, held: Blob) => keep.give(name, held) };
+			if (seen) visited = { View: Visited, props: { ...props, ...seen } };
+			else shown = { View, props: { ...props, walk, file, space: opened && aloneSpace(opened.space) } };
+			layers = plugins.flatMap(({ name, Layer, alters }) => (Layer && alters ? [{ name, Layer, props: frame.layerOf(name) }] : []));
 			status = 'running';
 			// Its keys work with no click before them.
 			canvas.focus();
@@ -351,7 +394,7 @@
 </script>
 
 <svelte:head>
-	<title>{shown?.props.space ? shown.props.space.name || t('alone.space') : t('alone.title')} · {t('common.appName')}</title>
+	<title>{visited ? visited.props.visit.name : shown?.props.space ? shown.props.space.name || t('alone.space') : t('alone.title')} · {t('common.appName')}</title>
 </svelte:head>
 
 <svelte:window onkeydown={onKey} />
@@ -359,7 +402,7 @@
 <main class:walks>
 	<canvas bind:this={canvas} tabindex="0" aria-label={t('alone.canvas')}></canvas>
 	<Side at="left" oncover={(box) => (covered = box)}>
-		{#each shown?.layers ?? [] as { name, Layer, props } (name)}<Layer {...props} />{/each}
+		{#each layers as { name, Layer, props } (name)}<Layer {...props} />{/each}
 		{#if frame.opened === 'light' && chosen.wanted}
 			{@const wanted = $state.snapshot(chosen.wanted)}
 			<LightPanel {light} onlight={(next) => (light = next)} shadows={wanted.shadows} onshadows={(shadows) => chosen.choose({ ...wanted, shadows })} onclose={() => frame.show(null)} />
@@ -367,9 +410,13 @@
 	</Side>
 	{#if status === 'running'}
 		<!-- The view is gone with the engine, and its word before a page is left with it: what was not saved is past keeping. -->
-		<Top {frame} plugins={altering} hidden={pad} bind:foot>
+		<Top {frame} plugins={altering} hidden={pad} played={acting.lent} bind:foot>
 			{#snippet bar()}
-				{#if shown && !ended.is}<shown.View {...shown.props} {walks} touch={touch.current} />{/if}
+				{#if visited}
+					<visited.View {...visited.props} />
+				{:else if shown && !ended.is}
+					<shown.View {...shown.props} {walks} touch={touch.current} />
+				{/if}
 			{/snippet}
 			{#snippet tools()}
 				<IconButton icon="sun" label={t('alone.light')} aria-expanded={frame.opened === 'light'} onclick={() => frame.toggle('light')} />
@@ -382,7 +429,7 @@
 				{/if}
 			{/snippet}
 		</Top>
-		<Help plugins={altering} alone={walks ? 'in' : 'out'} touch={touch.current} open={frame.opened === 'help'} onopen={() => frame.show('help')} onclose={() => frame.show(null)} />
+		<Help plugins={visited ? [] : altering} alone={walks ? 'in' : 'out'} touch={touch.current} open={frame.opened === 'help'} onopen={() => frame.show('help')} onclose={() => frame.show(null)} />
 	{/if}
 	{#if frame.opened === 'settings'}
 		<Settings

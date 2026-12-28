@@ -12,6 +12,7 @@
 import type { Light } from './engine/protocol';
 import { hashOf } from './files';
 import { Refused } from './instance';
+import { linkOf } from './visit';
 
 /** What the address asks for: a space, and the pass it was opened with, null on a page that has none. */
 export interface Asked {
@@ -66,7 +67,13 @@ export interface Over {
 export type Choice = Over | 'file' | 'back';
 
 /** What mundos says of a space as it is kept. */
-type Said = { name: string; manifest: string; cover: boolean; light?: string };
+type Said = { name: string; manifest: string; cover: boolean; light?: string; published?: Published | null };
+
+/** What visitors see of a space, or the reason an administrator took it out. */
+type Published = { name: string; manifest: string; light: string; removed: string };
+
+/** Who sees a space: `ahead` is published, and changed since. */
+export type Place = { is: 'private' | 'published' | 'ahead' } | { is: 'removed'; why: string };
 
 /** What another page saved of a space, and to go on from it. */
 export interface Elsewhere {
@@ -99,6 +106,7 @@ export class Space {
 	pictured = false;
 	/** The manifest it was opened from or last saved as: a save over another is refused. */
 	#manifest = '';
+	#published: Published | null = null;
 	/** What was sent and nobody answered: found there later, it is this page's own save. */
 	readonly #unheard = new Set<string>();
 	#session = anyId();
@@ -121,7 +129,8 @@ export class Space {
 	}
 
 	/** This page goes on from what was kept then. */
-	#take({ name, manifest, cover, light }: Said): void {
+	#take({ name, manifest, cover, light, published }: Said): void {
+		this.#published = published ?? null;
 		[this.name, this.#manifest, this.pictured, this.light] = [name, manifest, cover, light === 'night' ? light : 'day'];
 	}
 
@@ -171,6 +180,41 @@ export class Space {
 	async back(version: string): Promise<void> {
 		await this.#ask(`/${this.id}/versions`, 'POST', JSON.stringify({ version, from: this.#manifest }), 'application/json');
 		this.#take(await this.#kept());
+	}
+
+	/** Who sees it, of what is saved here. */
+	get place(): Place {
+		const shown = this.#published;
+		if (!shown) return { is: 'private' };
+		if (shown.removed) return { is: 'removed', why: shown.removed };
+		const same = shown.name === this.name && shown.manifest === this.#manifest && shown.light === this.light;
+		return { is: same ? 'published' : 'ahead' };
+	}
+
+	/** Publishes it as it is saved here: what another page saved since is refused, `changed`. */
+	async publish(): Promise<void> {
+		const [name, manifest, light] = [this.name, this.#manifest, this.light];
+		await this.#settle('POST', JSON.stringify({ from: manifest }));
+		this.#published = { name, manifest, light, removed: '' };
+	}
+
+	/** Makes it private, at once. */
+	async unpublish(): Promise<void> {
+		await this.#settle('DELETE');
+		this.#published = null;
+	}
+
+	/** Refused as `removed`, an administrator took it out while this page was open, and the reason is read. */
+	async #settle(method: string, body?: string): Promise<void> {
+		await this.#ask(`/${this.id}/publish`, method, body, 'application/json').catch(async (error: Refused) => {
+			if (error.code === 'removed') this.#published = (await this.#kept()).published ?? null;
+			throw error;
+		});
+	}
+
+	/** The link a visitor opens it by. */
+	get link(): string {
+		return linkOf(this.mundos, this.id);
 	}
 
 	/** Where a person's spaces are listed. */

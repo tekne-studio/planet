@@ -21,6 +21,7 @@ const readings: Readings = {
 	online: true,
 	dropped: false,
 	alone: false,
+	visits: false,
 	me: 7,
 	builds: false,
 	spaces: false,

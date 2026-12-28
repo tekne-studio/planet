@@ -17,6 +17,8 @@
 		/** The plugins whose layers stand. */
 		plugins: readonly WebPlugin[];
 		hidden?: boolean;
+		/** Whether the bar gives its place to the keys of a game being played. It is kept, for what it holds, and what is said for a moment, a `.notice`, is said under them. */
+		played?: boolean;
 		bar?: Snippet;
 		/** The page's own tools, after the plugins'. */
 		tools?: Snippet;
@@ -25,7 +27,7 @@
 		foot?: number;
 	}
 
-	let { frame, plugins, hidden = false, bar, tools, corner, foot = $bindable(0) }: Props = $props();
+	let { frame, plugins, hidden = false, played = false, bar, tools, corner, foot = $bindable(0) }: Props = $props();
 
 	let row = $state<HTMLElement>();
 	let tall = $state(0);
@@ -50,7 +52,7 @@
 		{/each}
 		{@render tools?.()}
 	</nav>
-	<div class="middle">{@render bar?.()}</div>
+	<div class="middle" class:played>{@render bar?.()}</div>
 	<nav class="corner" aria-label={t('engine.bar')}>{@render corner()}</nav>
 </div>
 
@@ -86,6 +88,9 @@
 		align-items: center;
 		gap: var(--sp-2);
 		min-width: 0;
+	}
+	.played > :global(:not(.notice)) {
+		visibility: hidden;
 	}
 	@media (max-width: 640px) {
 		.top {

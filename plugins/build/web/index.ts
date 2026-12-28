@@ -7,9 +7,10 @@ const build: WebPlugin = {
 	name: 'build',
 	label: () => t('name'),
 	Layer,
-	tools: [{ icon: 'hammer', label: () => t('title'), key: 'B', offered: ({ builds, alone, touch }) => builds || (alone && touch) }],
+	tools: [{ icon: 'hammer', label: () => t('title'), key: 'B', offered: ({ builds, alone, visits, touch }) => builds || (alone && touch && !visits) }],
 	alters: true,
 	alone: async () => (await import('./Alone.svelte')).default,
+	visit: async () => (await import('./Visit.svelte')).default,
 	hints: [
 		{ keys: 'B', does: () => t('hint.build') },
 		{ keys: '1 2 3 4 5 6', does: () => t('hint.tools') },

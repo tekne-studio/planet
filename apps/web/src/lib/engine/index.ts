@@ -29,6 +29,8 @@ export interface Engine {
 	give_file(name: string, url: string): void;
 	/** Shows what is built alone, with no world: a floor, and an eye that turns about it. The page opens no socket after. */
 	stand_alone(): void;
+	/** From here on what is seen alone is looked at and walked, and neither changed nor copied: another person's. */
+	only_look(): void;
 	/** Walks what is seen alone with this browser's own body, or goes back to turning about it. */
 	walk_alone(on: boolean): void;
 	/** Sends the eye that turns about what is seen alone back to the framing it opened with. */
@@ -112,6 +114,7 @@ interface RawEngine {
 	set_files(base: string): void;
 	give_file(name: string, url: string): void;
 	stand_alone(): void;
+	only_look(): void;
 	walk_alone(on: boolean): void;
 	centre_alone(): void;
 	portrait(copy: () => void): void;
@@ -200,6 +203,7 @@ async function load(): Promise<EngineModule | null> {
 				set_files: gate.quiet((base) => engine.set_files(base)),
 				give_file: gate.quiet((name, url) => engine.give_file(name, url)),
 				stand_alone: gate.quiet(() => engine.stand_alone()),
+				only_look: gate.quiet(() => engine.only_look()),
 				walk_alone: gate.quiet((on) => engine.walk_alone(on)),
 				centre_alone: gate.quiet(() => engine.centre_alone()),
 				portrait: gate.quiet((copy) => engine.portrait(copy)),

@@ -1,7 +1,8 @@
 <script lang="ts">
-	import { Alert, Badge, Bar, Button, Dialog, IconButton, Menu, RenameField } from '$lib/ds';
+	import { Alert, Badge, Bar, Button, Dialog, Field, IconButton, Input, Menu, RenameField } from '$lib/ds';
 	import { n } from '$lib/i18n';
 	import { Refused } from '$lib/instance';
+	import type { Place } from '$lib/space';
 	import type { AloneProps, SpaceBefore } from '$lib/plugins/plugin';
 	import { onDestroy, onMount, untrack } from 'svelte';
 	import Before from './Before.svelte';
@@ -45,6 +46,14 @@
 	let meeting = $state(false);
 	let looking = $state(false);
 	let picker = $state<HTMLInputElement>();
+	/** Who sees the space, and what is being asked about it. */
+	let place = $state.raw<Place>({ is: 'private' });
+	let publishing = $state(false);
+	let first = $state(false);
+	let returning = $state(false);
+	let taking = $state(false);
+	/** The name given on publishing, by a space with none. */
+	let given = $state('');
 	/** The file to open once losing what is not saved is agreed to. */
 	let next = $state.raw<Blob>();
 	let asking = $state(false);
@@ -70,10 +79,14 @@
 
 	function stand(now: Standing) {
 		standing = now;
+		placed();
 		if (now.is === 'held' && now.why !== 'changed') bars(now.why);
 		// a person who asked for a file in the place of a save is given it
 		if (now.is === 'refused' && now.why === 'file') void save();
 	}
+
+	/** Something of the space was kept, or it was read again: who sees it is told. */
+	const placed = () => space && (place = space.place);
 
 	const bars = (code: string) => ([bar, barred] = [code, true]);
 
@@ -96,6 +109,7 @@
 			const { along } = await openFile(seam, from);
 			for (const [name, held] of along) give(name, held);
 			await seeAlone(seam, own);
+			if (own) name = space?.name ?? name;
 			opened++;
 			[begun, fresh] = [true, !own && !space && from === file];
 			if (own) saver.opened(markOf(at));
@@ -130,7 +144,43 @@
 			const code = codeOf(error);
 			[name, unmet] = [before, code === 'back' || code === 'file' ? '' : refusedBy(code)];
 			if (code === 'file') await save();
+		} finally {
+			placed();
 		}
+	}
+
+	/** Publishes the space as it stands here: saved first, and named, which the first time is asked with who will see it. */
+	async function publish() {
+		if (!space || publishing) return;
+		[publishing, unmet] = [true, ''];
+		try {
+			if (!name && given.trim()) await rename(given);
+			if (!name || !(await saver.now(true))) return;
+			await space.publish();
+		} catch (error) {
+			refusedThere(codeOf(error), t('space.unpublished'));
+		} finally {
+			publishing = false;
+			placed();
+		}
+	}
+
+	async function unpublish() {
+		unmet = '';
+		try {
+			await space?.unpublish();
+		} catch (error) {
+			refusedThere(codeOf(error), t('space.stays'));
+		} finally {
+			placed();
+		}
+	}
+
+	/** One taken out by an administrator says so by itself, and one saved elsewhere is opened first. */
+	function refusedThere(code: string, otherwise: string) {
+		if (code === 'expired') bars(code);
+		else if (code === 'changed') void look();
+		else if (code !== 'removed') unmet = otherwise;
 	}
 
 	const codeOf = (error: unknown) => (error instanceof Refused ? error.code : '');
@@ -196,7 +246,7 @@
 	}
 
 	/** Goes back to what the space was, once what it is now is kept. */
-	async function back(was: SpaceBefore) {
+	async function back(was: Pick<SpaceBefore, 'id'>) {
 		if (!space || !(await saver.now(true))) return;
 		unmet = '';
 		try {
@@ -204,8 +254,26 @@
 			if (build) await open(build, true);
 		} catch (error) {
 			unmet = refusedBy(codeOf(error));
+		} finally {
+			placed();
 		}
 	}
+
+	/** Who sees the space, in the words its card has; a save that is not published says so, since saving is not publishing. */
+	const stands = { private: 'space.saved', published: 'space.published', ahead: 'space.ahead', removed: 'space.out' } as const;
+
+	/** What a published space adds to the menu: nothing for a private one. */
+	const ofPublished = $derived(
+		space && (place.is === 'published' || place.is === 'ahead')
+			? [
+					{ label: t('space.see'), href: space.link },
+					...(place.is === 'ahead' ? [{ label: t('space.shown'), disabled: busy !== null, onselect: () => (returning = true) }] : []),
+					{ label: t('space.unpublish'), onselect: () => (taking = true) }
+				]
+			: []
+	);
+	/** Whether there is something to publish: a build kept here, or on its way, that visitors do not see. */
+	const publishable = $derived(begun && (place.is === 'private' || place.is === 'ahead') && (standing.is === 'kept' || standing.is === 'saving'));
 
 	/** Opens a file, once losing what is not saved is agreed to. */
 	async function choose(from: Blob | undefined) {
@@ -294,11 +362,11 @@
 		{:else}
 			<button type="button" class="name" data-name title={t(name ? 'space.rename' : 'space.give')} onclick={() => (naming = true)}>{title}</button>
 		{/if}
-		<span class="state" role="status">
+		<span class="state" class:beside={publishable} role="status">
 			{#if standing.is === 'saving'}
 				{sending ? t('space.sending', { mb: n(Math.max(0.1, Math.round(sending / 1e5) / 10)) }) : t('space.saving')}
 			{:else if standing.is === 'kept'}
-				{#if begun}{t('space.saved')}{/if}
+				{#if begun}{t(stands[place.is])}{/if}
 			{:else}
 				{t(standing.is === 'unheard' ? 'space.unheard' : full ? 'space.full' : why === 'changed' ? 'space.elsewhere' : 'space.not')}
 			{/if}
@@ -309,10 +377,15 @@
 			<Button type="button" onclick={() => saver.now(true)}>{t('space.solve')}</Button>
 		{:else if standing.is === 'unheard' || standing.is === 'refused'}
 			<Button type="button" onclick={() => saver.now(true)}>{t('space.try')}</Button>
+		{:else if publishable}
+			<Button type="button" loading={publishing} onclick={() => (place.is === 'ahead' ? publish() : ([first, given] = [true, '']))}>
+				{t(place.is === 'ahead' ? 'space.publish.again' : 'space.publish')}
+			</Button>
 		{/if}
 		<Menu
 			label={t('space.more')}
 			items={[
+				...ofPublished,
 				{ label: t('space.before'), disabled: busy !== null, onselect: () => (looking = true) },
 				{ label: t('space.file'), disabled: !begun || busy !== null, onselect: save },
 				{ label: t('alone.choose'), disabled: busy !== null, onselect: () => picker?.click() },
@@ -328,6 +401,8 @@
 </Bar>
 {#if failed}<div class="said"><Alert variant="info">{t(failed === 'unread' ? 'alone.unread' : `refused.${failed}`)}</Alert></div>{/if}
 {#if unmet || refusal}<div class="said"><Alert variant="info">{unmet || refusal}</Alert></div>{/if}
+{#if place.is === 'ahead' && standing.is === 'kept'}<p class="said narrow">{t('space.ahead')}</p>{/if}
+{#if place.is === 'removed'}<p class="said" role="status">{t('space.removed', { why: place.why })}</p>{/if}
 {#if !begun && busy !== 'open'}<p class="said">{t(touch ? `${hint}.touch` : hint)}</p>{/if}
 <input bind:this={picker} type="file" accept=".build" hidden onchange={chosen} />
 
@@ -358,6 +433,22 @@
 	</div>
 </Dialog>
 
+<Dialog bind:open={first} title={t('space.publish.title')} confirmLabel={t('space.publish')} onconfirm={publish}>
+	{#if !name}
+		<Field label={t('space.name')} for="publish-name">
+			<Input id="publish-name" bind:value={given} required maxlength={80} autocomplete="off" />
+		</Field>
+	{/if}
+	<p>{t('space.publish.who')}</p>
+	<p>{t('space.publish.yours')}</p>
+</Dialog>
+<Dialog bind:open={returning} title={t('space.shown.title')} confirmLabel={t('space.shown.confirm')} onconfirm={() => back({ id: 'published' })}>
+	<p>{t('space.shown.body')}</p>
+</Dialog>
+<Dialog bind:open={taking} title={t('space.unpublish.title')} confirmLabel={t('space.unpublish.confirm')} onconfirm={unpublish}>
+	<p>{t('space.unpublish.body')}</p>
+</Dialog>
+
 {#if space}<Before bind:open={looking} read={() => space.before()} onpick={back} />{/if}
 
 <style>
@@ -382,6 +473,18 @@
 	}
 	.state {
 		color: var(--text-muted);
+	}
+	.narrow {
+		display: none;
+	}
+	/* On a phone the button says enough of what is saved, and what only its owner sees is under the bar. */
+	@media (max-width: 640px) {
+		.narrow {
+			display: block;
+		}
+		.beside {
+			display: none;
+		}
 	}
 	/* Each way, and under it what becomes of the other. */
 	.ways {

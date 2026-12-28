@@ -148,3 +148,21 @@ test('a new pass is taken for this space alone, and only when it reads as one', 
 	expect(readPass({ type: 'chosen', space: 'abc', pass: 'x' }, 'abc')).toBeNull();
 	expect(readPass(null, 'abc')).toBeNull();
 });
+
+test('who sees a space follows what is saved, published and taken out', async () => {
+	const shown = { name: 'Home', manifest: 'one', light: 'day', removed: '' };
+	const said = { name: 'Home', manifest: 'one', light: 'day' };
+	const why = { ...shown, removed: 'an advert' };
+	const calls = mundos([200, { ...said, published: null }], [204, null], [200, { manifest: 'two' }], [409, { error: 'removed' }], [200, { ...said, manifest: 'two', published: why }], [204, null]);
+	const space = await opened();
+	expect(space.place).toEqual({ is: 'private' });
+	await space.publish();
+	expect(space.place).toEqual({ is: 'published' });
+	await space.save({ head: new Blob(['head']), files: new Map() }, 'day', never);
+	expect(space.place).toEqual({ is: 'ahead' });
+	await expect(space.publish()).rejects.toThrow('removed');
+	expect(space.place).toEqual({ is: 'removed', why: 'an advert' });
+	await space.unpublish();
+	expect(space.place).toEqual({ is: 'private' });
+	expect(calls.filter((call) => call.endsWith('/publish'))).toEqual(['POST /sp1/publish', 'POST /sp1/publish', 'DELETE /sp1/publish']);
+});

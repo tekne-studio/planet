@@ -233,6 +233,7 @@
 			online: () => session === 'online',
 			dropped: () => met && session !== 'online',
 			alone: () => false,
+			visits: () => false,
 			me: () => me,
 			builds: () => building,
 			spaces: () => spacesView.address !== '' && spacesView.token !== null,
@@ -766,7 +767,7 @@
 			<span aria-hidden="true">{t('engine.avatar.loading')}</span>
 		</div>
 	{/if}
-	<Top {frame} plugins={layersOn} hidden={pad}>
+	<Top {frame} plugins={layersOn} hidden={pad} played={acting.lent}>
 		{#snippet bar()}
 			<WorldBar name={children ? undefined : title} at={chosen.game.place ? (frame.stats ?? null) : null} />
 			{#if coming}

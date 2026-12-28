@@ -505,6 +505,12 @@ impl Engine {
             .map_err(|e| JsError::new(&e))
     }
 
+    /// From here on what is seen alone is looked at and walked, and neither
+    /// changed nor copied: another person's.
+    pub fn only_look(&self) {
+        self.state.borrow_mut().client.only_look();
+    }
+
     /// Walks what is built alone with this browser's own body, or goes back
     /// to turning about it.
     pub fn walk_alone(&self, on: bool) {

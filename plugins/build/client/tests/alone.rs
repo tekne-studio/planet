@@ -1120,3 +1120,37 @@ fn the_edge_of_the_floor_stops_a_body_seen_from_outside() {
     }
     assert!(alone.is_seen_from_outside(), "its hand keeps what it had");
 }
+
+#[test]
+fn what_is_another_persons_is_seen_and_walked_and_neither_changed_nor_copied() {
+    let mut alone = client();
+    alone.stand_alone(LAND).unwrap();
+    alone.only_look();
+    see(&mut alone, &wall(6));
+    let (frame, said) = lived(&mut alone, &mut Input::default());
+    assert_eq!(refusals(&said), 0, "{said:?}");
+    assert!(frame.volumes.len() > 1, "the build is seen");
+    alone.walk_alone(true);
+    lived(&mut alone, &mut Input::default());
+    assert!(!alone.is_orbiting(), "and walked");
+
+    let level = |said: &[Value]| {
+        let refused = said.iter().filter(|event| event["type"] == "build.refused");
+        refused.filter(|event| event["reason"] == "level").count()
+    };
+    for asked in [
+        json!({"type": "build.lay", "base": "solid"}),
+        json!({"type": "build.copy"}),
+        json!({"type": "build.cut", "height": 1}),
+        json!({"type": "build.gather"}),
+    ] {
+        command(&mut alone, asked.clone());
+        let (_, said) = lived(&mut alone, &mut Input::default());
+        assert_eq!(level(&said), 1, "{asked}: {said:?}");
+    }
+    let host = &mut alone.host("build");
+    let home = host.alone_over().unwrap();
+    let span = Span::between([0; 3], [1; 3]);
+    let stroke = Gesture::Create { span, paint: 7 };
+    assert!(host.apply(home.seat, &[stroke]).is_err(), "nor by a stroke");
+}

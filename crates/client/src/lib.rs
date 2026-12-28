@@ -1381,6 +1381,13 @@ impl Client {
         Ok(())
     }
 
+    /// From here on what is seen alone is another person's: looked at and
+    /// walked, and changed or copied by nothing asked here, as a world is by
+    /// whoever only signed in to it.
+    pub fn only_look(&mut self) {
+        self.level = Some(Level::SignedIn);
+    }
+
     /// The eye a plugin is handed: a camera, and where the pointer is on what
     /// it sees.
     fn eye(&self, camera: &scene::Camera, pointer: [f32; 2]) -> Eye {

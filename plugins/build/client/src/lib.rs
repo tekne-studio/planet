@@ -1169,6 +1169,9 @@ impl Build {
 
     /// Sets a cut across what is seen alone, or none.
     fn cut(&mut self, height: Option<i32>, host: &mut Host<'_>) -> Result<(), Refusal> {
+        if height.is_some() && !host.may_change() {
+            return Err(Refusal::Level);
+        }
         if height.is_some() && !host.is_alone() {
             return Err(Refusal::World);
         }
@@ -1228,6 +1231,9 @@ impl Build {
 
     /// Gathers all that stands alone, to be saved, and says what it is.
     fn gather(&mut self, host: &mut Host<'_>) -> Result<(), Refusal> {
+        if !host.may_change() {
+            return Err(Refusal::Level);
+        }
         let home = host.alone_over().ok_or(Refusal::World)?;
         let mut copying = Copying::whole(home, self.stood.clone(), host)?;
         let copied = copying.more(host, usize::MAX).ok_or(Refusal::Busy)?;

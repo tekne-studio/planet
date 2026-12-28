@@ -3641,4 +3641,57 @@ mod tests {
         );
         assert_eq!(all(&client), [portal]);
     }
+    #[test]
+    fn seen_alone_a_walk_through_a_portal_goes_on_and_leads_nowhere() {
+        const LAND: &str = "4-77AEYRG";
+        let mut client = client();
+        client.go_to(LAND).unwrap();
+        client.stand_alone(LAND).unwrap();
+        let mut input = Input::default();
+        update(&mut client, &mut input);
+        client.walk_alone(true);
+        client.command_json(r#"{"type":"items.take","item":"cube","ahead":true}"#);
+        update(&mut client, &mut input);
+        let cube = *client.parts().all().next().expect("a cube ahead").2;
+        let mut star = cube;
+        star.pose.at[1] += 60.0;
+        star.shape = Shape::Landmark(client::Name::new("square").unwrap());
+        let mut ring = cube;
+        ring.pose.scale = [8.0, 0.1, 8.0];
+        ring.solid = false;
+        // Farther ahead than the cube, or the body would begin within it.
+        let from = client.host("items").feet().point;
+        let away = [cube.pose.at[0] - from.u, cube.pose.at[1] - from.v];
+        ring.pose.at[0] += 2.0 * away[0];
+        ring.pose.at[1] += 2.0 * away[1];
+        // What a file brings names its parts by their place in it, from one.
+        ring.shape = Shape::Portal(Portal {
+            to: Some(PartId(1)),
+            rim: Portal::RIM,
+        });
+        let [u, v, h] = cube.pose.at.map(|n| n.floor() as i32);
+        let build = client::Brought {
+            chunks: Vec::new(),
+            parts: vec![star, ring],
+        };
+        let round = voxel::Span::between([u - 40, v - 40, h], [u + 40, v + 40, h + 8]);
+        client.host("items").see_alone(build, round, true);
+        client.only_look();
+        client.command_json(r#"{"type":"items.edit","on":false}"#);
+        update(&mut client, &mut input);
+
+        let side = |client: &mut Client| {
+            let host = client.host("items");
+            let feet = host.feet().point;
+            [feet.u - ring.pose.at[0], feet.v - ring.pose.at[1]]
+        };
+        let before = side(&mut client);
+        let crossed = walk_until_crossed(&mut client, 240);
+        assert!(crossed.is_none(), "{crossed:?}");
+        let after = side(&mut client);
+        assert!(
+            before[0] * after[0] + before[1] * after[1] < 0.0,
+            "past the ring: {before:?} to {after:?}"
+        );
+    }
 }

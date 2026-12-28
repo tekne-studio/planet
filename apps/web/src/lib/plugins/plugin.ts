@@ -6,6 +6,8 @@
 import type { Component } from 'svelte';
 import type { IconName } from '$lib/ds';
 import type { Anchor, CabinetTemplate, CartridgeCover, Command, Mode, PeerInfo } from '$lib/engine';
+import type { Place } from '$lib/space';
+import type { Author } from '$lib/visit';
 
 /** The seam, as one plugin reaches it. */
 export interface Seam {
@@ -98,7 +100,7 @@ export interface SpaceBefore {
 /** A space as a view of it knows it. Each throws a `Refused` with mundos's code. */
 export interface AloneSpace {
 	/** Empty until its owner names it. */
-	name: string;
+	readonly name: string;
 	/** Where its owner's spaces are listed. */
 	list: string;
 	/** The light it is seen in now, which a save keeps with it. */
@@ -127,6 +129,14 @@ export interface AloneSpace {
 	before(): Promise<readonly SpaceBefore[]>;
 	/** Makes it that again, and answers its build; what it is now is set aside. */
 	back(id: string): Promise<Blob | null>;
+	/** Who sees it, as it was last saved. */
+	readonly place: Place;
+	/** The link a visitor opens it by. */
+	readonly link: string;
+	/** Publishes it as it was last saved, with a picture of it as it is now. */
+	publish(): Promise<void>;
+	/** Makes it private, at once. */
+	unpublish(): Promise<void>;
 	/** Its build stands here: one with no picture yet is given one, as soon as all of it is seen. */
 	stands(): void;
 }
@@ -148,6 +158,20 @@ export interface AloneProps {
 	space: AloneSpace | null;
 }
 
+/** What a plugin's view of another person's build is mounted with (`routes/alone`): the engine takes no change of it, and copies nothing. */
+export interface VisitProps extends Pick<AloneProps, 'seam' | 'give'> {
+	/** The build, whole. */
+	file: Blob;
+	visit: {
+		readonly name: string;
+		readonly author: Author;
+		/** Where the published spaces are listed. */
+		readonly list: string;
+		/** Whether it stopped being published since it was opened. */
+		gone(): Promise<boolean>;
+	};
+}
+
 /** What a plugin's layer is mounted with, while its plugin is on in this world. */
 export interface LayerProps {
 	seam: Seam;
@@ -157,6 +181,8 @@ export interface LayerProps {
 	dropped: boolean;
 	/** Whether a file is seen alone, with no world round it (`routes/alone`): nobody else is there, and the page keeps the files. */
 	alone: boolean;
+	/** Whether what is seen alone is another person's, to be looked at and never changed. */
+	visits: boolean;
 	/** This client's own session, while online. */
 	me: number | null;
 	/**
@@ -262,6 +288,8 @@ export interface WebPlugin {
 	 * `/alone` shows, beside the layers that change it. Loaded by that page only.
 	 */
 	alone?: () => Promise<Component<AloneProps>>;
+	/** Its view of a build another person published, to look at. */
+	visit?: () => Promise<Component<VisitProps>>;
 	/** The keys it asks for, for the help panel. */
 	hints?: readonly Hint[];
 	/** Reads a key of its own words: the thing and the verbs of what it offers to the prompt. */
