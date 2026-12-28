@@ -4,6 +4,7 @@
 	import type { ActionResult } from '@sveltejs/kit';
 	import Button from './Button.svelte';
 	import IconButton from './IconButton.svelte';
+	import { sideHere } from './Side.svelte';
 	import { t } from '$lib/i18n';
 
 	// Modal over the native <dialog>: focus trapped, Esc closes, page dims.
@@ -27,6 +28,8 @@
 		confirmLabel?: string;
 		/** A page wide and as tall as the view lets it, the whole screen on a phone; its content fills it. */
 		large?: boolean;
+		/** Opened from the row of buttons across the top: under it, on its side (`Side`). */
+		side?: boolean;
 		/** Its content runs to the edges under the title: a page framed, with bars of its own. */
 		flush?: boolean;
 		/** Destructive: the confirm button takes the danger variant. */
@@ -47,7 +50,9 @@
 		children: Snippet;
 	}
 
-	let { open = $bindable(false), title, confirmLabel, danger = false, action, onresult, onconfirm, oneWay = false, unasked = false, large = false, flush = false, children }: Props = $props();
+	let { open = $bindable(false), title, confirmLabel, danger = false, action, onresult, onconfirm, oneWay = false, unasked = false, large = false, side = false, flush = false, children }: Props = $props();
+
+	const at = sideHere();
 
 	let el: HTMLDialogElement | undefined = $state();
 	let form: HTMLFormElement | undefined = $state();
@@ -103,6 +108,8 @@
 	bind:this={el}
 	class:large
 	class:flush
+	class:side
+	class:left={side && at === 'left'}
 	tabindex="-1"
 	onclose={() => {
 		// A browser closes one on a second Esc, whatever the first was answered.
@@ -178,6 +185,18 @@
 		height: min(var(--dialog-large-h), calc(100dvh - 2 * var(--sp-5)));
 		max-height: none;
 	}
+	/* Under the row, as a panel is: the row's own measures. */
+	.side {
+		--top: calc(2 * var(--sp-4) + var(--control-h) + 2 * var(--bw));
+		margin: var(--top) var(--sp-4) auto auto;
+		max-width: calc(100vw - 2 * var(--sp-4));
+	}
+	.side.left {
+		margin: var(--top) auto auto var(--sp-4);
+	}
+	.side.large {
+		height: min(var(--dialog-large-h), calc(100dvh - var(--top) - var(--sp-4)));
+	}
 	.large .box {
 		height: 100%;
 	}
@@ -187,7 +206,8 @@
 		overflow-y: auto;
 	}
 	@media (max-width: 640px) {
-		.large {
+		.large.large {
+			margin: 0;
 			width: 100vw;
 			max-width: none;
 			height: 100dvh;

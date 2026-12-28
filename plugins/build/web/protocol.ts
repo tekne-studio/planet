@@ -152,6 +152,21 @@ export function parseHistory(event: Record<string, unknown>): History | null {
 	return { undo, redo };
 }
 
+/** A cut set across a build seen alone: how high it is and may be, in blocks over the floor, and what would leave. */
+export interface Cuts {
+	height: number;
+	most: number;
+	cells: number;
+	parts: number;
+}
+
+/** Reads a `cuts` event: the cut now set, null for none. */
+export function parseCuts(event: Record<string, unknown>): Cuts | null {
+	const { height, most, cells, parts } = (event.now ?? {}) as Record<string, unknown>;
+	if (typeof height !== 'number' || typeof most !== 'number' || typeof cells !== 'number' || typeof parts !== 'number') return null;
+	return { height, most, cells, parts };
+}
+
 /** Reads a `copied` event. Null for one that does not say what was copied. */
 export function parseCopied(event: Record<string, unknown>): Copied | null {
 	const { cells, parts, astray, cut, files } = event;

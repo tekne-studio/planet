@@ -7,14 +7,15 @@
 	import { Frame, typing } from '$lib/engine/frame.svelte';
 	import Avatars from '$lib/engine/Avatars.svelte';
 	import Help from '$lib/engine/Help.svelte';
+	import LightPanel from '$lib/engine/Light.svelte';
 	import Settings from '$lib/engine/Settings.svelte';
 	import Top from '$lib/engine/Top.svelte';
 	import { loudnessDefaults } from '$lib/engine/settings';
 	import type { Chosen } from '$lib/avatar-view';
 	import { Preferences } from '$lib/engine/preferences.svelte';
 	import { offered, wornAvatar } from '$lib/avatar';
-	import { Alert, IconButton, Veil } from '$lib/ds';
-	import { loadEngine, type Engine } from '$lib/engine';
+	import { Alert, IconButton, Side, Veil } from '$lib/ds';
+	import { loadEngine, type Engine, type Light } from '$lib/engine';
 	import { ended } from '$lib/engine/ended.svelte';
 	import Exchange from '$lib/engine/Exchange.svelte';
 	import Gone from '$lib/engine/Gone.svelte';
@@ -63,6 +64,11 @@
 			if (worn) engine?.command({ type: 'set_avatar', path: worn });
 		});
 	}
+
+	/** The light what is built is seen in, and the one its space is kept in. */
+	let light = $state<Light>('day');
+	let lit = $state<Light>('day');
+	$effect(() => engine?.command({ type: 'set_light', light }));
 
 	/** The avatar worn, one of this version's; and whether it is being chosen. */
 	let worn = $state<string | null>(null);
@@ -205,10 +211,15 @@
 	const aloneSpace = (space: Space): AloneSpace => ({
 		name: space.name,
 		list: space.list,
+		get relit() {
+			return light !== lit;
+		},
 		rename: (name) => space.rename(name),
 		async save(saving) {
+			const seen = light;
 			const picture = await portrait();
-			await space.save(saving, (full) => choose(space, full));
+			await space.save(saving, seen, (full) => choose(space, full));
+			lit = seen;
 			// The space is saved: one with yesterday's picture is no failure to say.
 			if (picture) await space.cover(picture).catch(() => {});
 		},
@@ -221,6 +232,7 @@
 		(async () => {
 			const opened = await spaceAsked();
 			if (opened === 'leaving') return;
+			if (opened) light = lit = opened.space.light;
 			const file = opened ? opened.file : await handedOver();
 			const plugin = plugins.find((plugin) => plugin.alone);
 			const [module, View, shipped] = await Promise.all([loadEngine(), plugin?.alone?.(), games()]);
@@ -275,12 +287,21 @@
 
 <main class:walks>
 	<canvas bind:this={canvas} tabindex="0" aria-label={t('alone.canvas')}></canvas>
-	{#each shown?.layers ?? [] as { name, Layer, props } (name)}<Layer {...props} />{/each}
+	<Side at="left">
+		{#each shown?.layers ?? [] as { name, Layer, props } (name)}<Layer {...props} />{/each}
+		{#if frame.opened === 'light' && chosen.wanted}
+			{@const wanted = $state.snapshot(chosen.wanted)}
+			<LightPanel {light} onlight={(next) => (light = next)} shadows={wanted.shadows} onshadows={(shadows) => chosen.choose({ ...wanted, shadows })} onclose={() => frame.show(null)} />
+		{/if}
+	</Side>
 	{#if status === 'running'}
 		<!-- The view is gone with the engine, and its word before a page is left with it: what was not saved is past keeping. -->
 		<Top {frame} plugins={altering} hidden={pad}>
 			{#snippet bar()}
 				{#if shown && !ended.is}<shown.View {...shown.props} {walks} touch={touch.current} />{/if}
+			{/snippet}
+			{#snippet tools()}
+				<IconButton icon="sun" label={t('alone.light')} aria-expanded={frame.opened === 'light'} onclick={() => frame.toggle('light')} />
 			{/snippet}
 			{#snippet corner()}
 				<IconButton icon="person-standing" label={t('engine.avatars')} aria-expanded={dressing} onclick={chooseAvatar} />

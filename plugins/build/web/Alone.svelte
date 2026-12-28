@@ -25,7 +25,9 @@
 	let changed = $state(false);
 	/** Whether it came from a world and is in no file yet. */
 	let fresh = $state(false);
-	const unsaved = $derived(changed || fresh);
+	/** Seen in another light than it is kept in: that is saved with it. */
+	const relit = $derived(begun && space !== null && space.relit);
+	const unsaved = $derived(changed || fresh || relit);
 	const hint = $derived(space ? 'space.empty' : 'alone.empty');
 	let busy = $state<'open' | 'save' | 'keep' | null>(null);
 	let failed = $state<Refusal | 'unread' | null>(null);

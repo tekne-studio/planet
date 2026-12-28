@@ -1,13 +1,14 @@
 <script lang="ts">
 	import type { Snippet } from 'svelte';
+	import { sideHere } from './Side.svelte';
 
-	// A bordered box that floats over the engine canvas. It stands at the side,
-	// under the row of buttons that opens it and short of the row at the foot;
-	// on a narrow screen along the foot, over half of what is seen at most.
+	// A bordered box that floats over the engine canvas. It stands at a side,
+	// under the button of the row that opened it (`Side`) and short of the row
+	// at the foot; on a narrow screen along the foot, over half of what is seen at most.
 	// Or in the top left corner, or in the middle, as wide as its content up
-	// to a page. A large panel is a middle one of a fixed
-	// size, a page wide and most of the height, whatever it shows: one with
-	// sections keeps still as they change. On a phone it is the whole screen.
+	// to a page. A large panel is of a fixed size, a page wide
+	// and most of the height, whatever it shows: one with sections keeps still
+	// as they change. On a phone it is the whole screen.
 	// Its title row stays while what is under it scrolls, once it does not
 	// fit; the bar's room at the edge is kept, so nothing moves when it
 	// comes. A large panel's content brings its own scroller, which runs to
@@ -18,15 +19,17 @@
 		/** Sits opposite the title, for example a way out. */
 		aside?: Snippet;
 		corner?: 'top-left' | 'side' | 'middle';
-		/** In the middle at a fixed size, the whole screen on a phone. */
+		/** At a fixed size, the whole screen on a phone. */
 		large?: boolean;
 		children: Snippet;
 	}
 
 	let { title, aside, corner = 'top-left', large = false, children }: Props = $props();
+
+	const side = sideHere();
 </script>
 
-<section class="panel panel--{large ? 'middle' : corner}" class:panel--large={large}>
+<section class="panel panel--{corner}" class:panel--left={corner === 'side' && side === 'left'} class:panel--large={large}>
 	<header>
 		<h2>{title}</h2>
 		{#if aside}{@render aside()}{/if}
@@ -76,9 +79,15 @@
 		right: var(--sp-4);
 		max-height: calc(100% - 3 * var(--sp-4) - var(--sp-5) - 2 * var(--control-h) - 4 * var(--bw));
 	}
+	.panel--side.panel--left {
+		right: auto;
+		left: var(--sp-4);
+	}
 	@media (max-width: 640px) {
-		.panel--side {
+		.panel--side,
+		.panel--side.panel--left {
 			top: auto;
+			right: var(--sp-4);
 			bottom: var(--sp-4);
 			left: var(--sp-4);
 			width: auto;
@@ -97,7 +106,7 @@
 	.panel--large {
 		--panel-pad: var(--sp-6);
 		width: min(var(--page-wide), calc(100% - 2 * var(--sp-4)));
-		height: min(var(--panel-large-h), calc(100% - 2 * (var(--sp-5) + var(--sp-4) + var(--control-h) + 2 * var(--bw))));
+		height: var(--panel-large-h);
 		padding: var(--sp-5) 0 0 var(--panel-pad);
 	}
 	.panel--large > .content {
@@ -106,7 +115,7 @@
 		overflow: visible;
 	}
 	@media (max-width: 640px) {
-		.panel--large {
+		.panel--large.panel--large {
 			inset: 0;
 			translate: none;
 			width: 100%;

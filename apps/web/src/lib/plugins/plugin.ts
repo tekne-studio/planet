@@ -94,6 +94,8 @@ export interface AloneSpace {
 	name: string;
 	/** Where its owner's spaces are listed. */
 	list: string;
+	/** Whether it is seen in another light than it is kept in: a save keeps this one. */
+	readonly relit: boolean;
 	/** Names it, and answers the name as it is kept. */
 	rename(name: string): Promise<string>;
 	/**

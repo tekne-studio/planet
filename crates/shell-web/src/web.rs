@@ -1322,8 +1322,8 @@ fn listen(canvas: &HtmlCanvasElement, state: &Rc<RefCell<State>>) -> Vec<Listene
         let (state, canvas) = (state.clone(), canvas.clone());
         move |event: web_sys::Event| {
             let event: PointerEvent = event.unchecked_into();
-            let mut state = state.borrow_mut();
-            let state = &mut *state;
+            let mut borrowed = state.borrow_mut();
+            let state = &mut *borrowed;
             keys::settle(&mut state.input, held(&event));
             if finger(&event)
                 && state
@@ -1343,15 +1343,19 @@ fn listen(canvas: &HtmlCanvasElement, state: &Rc<RefCell<State>>) -> Vec<Listene
             // With a tool in hand, the keys are the tool's while the pointer
             // is over the world: a button of the panel that was clicked last
             // keeps them otherwise, and a key meant for the stroke is lost.
-            if state.client.pointing() {
+            let pointing = state.client.pointing();
+            if pointing {
                 hold_alt(&mut state.input, event.alt_key());
-                if !page_has_keys() {
-                    let _ = canvas.focus();
-                }
             }
             if turning {
                 state.input.look[0] += event.movement_x() as f32;
                 state.input.look[1] += event.movement_y() as f32;
+            }
+            // Outside the borrow: taken from a frame of another page, the
+            // focus is the window's too, which is heard before this returns.
+            drop(borrowed);
+            if pointing && !page_has_keys() {
+                let _ = canvas.focus();
             }
         }
     };

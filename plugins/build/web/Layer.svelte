@@ -7,6 +7,7 @@
 	import {
 		parseBrought,
 		parseCopied,
+		parseCuts,
 		parseHand,
 		parseHistory,
 		parseOver,
@@ -16,6 +17,7 @@
 		type Brought,
 		type Busy,
 		type Copied,
+		type Cuts,
 		type Edge,
 		type Finish,
 		type Refusal,
@@ -42,6 +44,8 @@
 	let history = $state({ undo: false, redo: false });
 	let reach = $state<number | null>(null);
 	let copied = $state<Copied | null>(null);
+	// The cut set across what is seen alone, null while none is.
+	let cuts = $state.raw<Cuts | null>(null);
 	// The files the build read from a file brings, for a world without them.
 	let along: Along = new Map();
 	// The build in hand to be stood, null when there is none.
@@ -62,7 +66,8 @@
 			else if (kind === 'refused') {
 				refused = parseRefused(event);
 				if (busy === 'copy' || busy === 'stand') busy = null;
-			} else if (kind === 'copied') {
+			} else if (kind === 'cuts') cuts = parseCuts(event);
+			else if (kind === 'copied') {
 				copied = parseCopied(event);
 				along = new Map();
 				if (busy === 'copy') busy = null;
@@ -181,6 +186,12 @@
 		}
 	}
 
+	/** Sets a cut, or none. The engine lets go of the copy's reach for it. */
+	function cut(height: number | null) {
+		if (height !== null) reach = null;
+		change('cut', { height });
+	}
+
 	function openVolume() {
 		refused = null;
 		seam.command('outline', { on: false });
@@ -208,6 +219,7 @@
 		{history}
 		{reach}
 		{copied}
+		{cuts}
 		{busy}
 		{failed}
 		{brought}
@@ -233,6 +245,8 @@
 		onstand={stand}
 		ondrop={() => change('drop', {})}
 		onlay={lay}
+		oncut={cut}
+		oncutoff={() => change('cut_off', {})}
 		onstairs={(next) => seam.command('stairs', { ...next })}
 		onclimb={climb}
 		onopenvolume={openVolume}

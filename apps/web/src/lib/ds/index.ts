@@ -38,6 +38,7 @@ export { default as RenameField } from './RenameField.svelte';
 export { default as Ring } from './Ring.svelte';
 export { default as Segmented } from './Segmented.svelte';
 export { default as Select } from './Select.svelte';
+export { default as Side } from './Side.svelte';
 export { default as Slider } from './Slider.svelte';
 export { default as Spinner } from './Spinner.svelte';
 export { default as Stack } from './Stack.svelte';

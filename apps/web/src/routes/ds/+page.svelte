@@ -32,6 +32,7 @@
 		Ring,
 		Segmented,
 		Select,
+		Side,
 		Slider,
 		Stepper,
 		Spinner,
@@ -429,8 +430,9 @@
 		</section>
 		<section>
 			<h2>Stepper</h2>
-			<p>A whole number, one step at a time, typed over for a long way.</p>
+			<p>A whole number, one step at a time, typed over for a long way, or dragged by a bar.</p>
 			<Stepper label="Height, in blocks" value={height} min={-1024} max={1024} lessLabel="Lower" moreLabel="Raise" onchange={(value) => (height = value)} />
+			<Stepper label="With a bar" value={height} min={-20} max={40} bar lessLabel="Lower" moreLabel="Raise" onchange={(value) => (height = value)} />
 			<Stepper label="At its least" value={0} min={0} max={40} lessLabel="Less" moreLabel="More" onchange={() => {}} />
 			<Stepper label="Disabled" value={3} disabled lessLabel="Less" moreLabel="More" onchange={() => {}} />
 		</section>
@@ -659,6 +661,13 @@
 				<Panel title="Middle" corner="middle">
 					<p>As wide as its content.</p>
 				</Panel>
+			</div>
+			<div class="canvas">
+				<Side at="left">
+					<Panel title="Left" corner="side">
+						<p>A panel opens under the side of the row its button is on. A Side round it says the left.</p>
+					</Panel>
+				</Side>
 			</div>
 		</section>
 

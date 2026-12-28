@@ -57,7 +57,7 @@
 	}
 </script>
 
-<Dialog bind:open title={t('engine.avatars')} large flush={framed}>
+<Dialog bind:open title={t('engine.avatars')} large side flush={framed}>
 	{#if framed && address}
 		<Framed {address} title={t('engine.avatars')} hello={() => hello(token, current)} onsay={hear} onsilent={() => (silent = true)} />
 	{:else}

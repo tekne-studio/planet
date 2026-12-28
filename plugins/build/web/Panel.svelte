@@ -1,20 +1,21 @@
 <script lang="ts">
-	import { Alert, Button, Checkbox, IconButton, Palette, Panel, Segmented, Spinner } from '$lib/ds';
-	import { t as core } from '$lib/i18n';
+	import { Alert, Button, Checkbox, Fold, IconButton, Palette, Panel, Segmented, Spinner } from '$lib/ds';
+	import { n, t as core } from '$lib/i18n';
+	import Cut from './Cut.svelte';
 	import Placing from './Placing.svelte';
-	import { bases, edges, finishes, platforms, reaches, stairDepths, stairSteps, stairWidths, tools, ways, type Base, type Brought, type Busy, type Copied, type Edge, type Finish, type Footing, type Refusal, type Stairs, type Tool } from './protocol';
+	import { bases, edges, finishes, platforms, reaches, stairDepths, stairSteps, stairWidths, tools, ways, type Base, type Brought, type Busy, type Copied, type Cuts, type Edge, type Finish, type Footing, type Refusal, type Stairs, type Tool } from './protocol';
 	import { t } from './words';
 
-	// Building: a button in the bottom right corner, and the panel it opens
-	// while a tool is in hand. It shows what its layer says is picked and asks
+	// Building: the panel that is open while a tool is in hand. It shows what its layer says is picked and asks
 	// for another. What is always at hand sits in its head: take back, put
 	// back, close. Under the tools, each with the key that takes it, comes
 	// what the tool in hand works with. The platform tool: the size of the
 	// platform and the bases it is laid on. The stairs tool: the way they go,
-	// their measures, and the two ways they are made. The volume tool: a copy of what
-	// stands around the body, to place again, save to a file or see alone; a
-	// build brought from one's own spaces or from a file; and the volume under the body, to open with nothing in it or
-	// to delete. A build in hand to be placed takes the panel until it stands
+	// their measures, and the two ways they are made. The volume tool, in
+	// folds, one open at a time: a copy of what stands around the body, to
+	// place again; a build brought from one's own spaces or from a file; what
+	// was copied kept, in a world; or, seen alone, a cut from under; and the
+	// volume under the body, to open with nothing in it or to delete. A build in hand to be placed takes the panel until it stands
 	// or is let go. Then the material a stroke or a platform lays: the palette
 	// shows every colour in the finish and with the edge picked, as it will be
 	// laid. The foot says how many cells
@@ -44,6 +45,8 @@
 		reach: number | null;
 		/** What was copied last, null until something is. */
 		copied: Copied | null;
+		/** The cut set across what is seen alone, null while none is. */
+		cuts: Cuts | null;
 		/** The build in hand to be placed, null when there is none. */
 		brought: Brought | null;
 		/** What is under way with the copy or the build. */
@@ -79,6 +82,10 @@
 		onspace?: () => void;
 		/** Take what was copied in hand, to place it. */
 		onbring: () => void;
+		/** Sets a cut this many blocks over the floor of what is seen alone, or none. */
+		oncut: (height: number | null) => void;
+		/** Takes away what stands under it. */
+		oncutoff: () => void;
 		onturn: (quarters: number) => void;
 		onshift: (by: [number, number, number]) => void;
 		onmeet: (footing: Footing) => void;
@@ -109,6 +116,7 @@
 		history,
 		reach,
 		copied,
+		cuts,
 		brought,
 		busy,
 		failed,
@@ -130,6 +138,8 @@
 		onopenfile,
 		onspace,
 		onbring,
+		oncut,
+		oncutoff,
 		onturn,
 		onshift,
 		onmeet,
@@ -176,7 +186,17 @@
 		if (picker) picker.value = '';
 		if (file) onopenfile(file);
 	}
+	/** The folds of a volume, one open at a time. */
+	const FOLDS = 'build-volume';
 </script>
+
+{#snippet holds()}
+	{#if copied}
+		<p role="status">{t('copy.holds', { cells: n(copied.cells), parts: n(copied.parts) })}</p>
+		{#if copied.cut}<Alert variant="info">{t('copy.cut')}</Alert>{/if}
+		{#if copied.astray}<Alert variant="info">{t('copy.astray', { n: copied.astray })}</Alert>{/if}
+	{/if}
+{/snippet}
 
 {#if tool}
 	<Panel title={t('title')} corner="side">
@@ -231,53 +251,54 @@
 					</div>
 				</section>
 			{:else if !brought && tool === 'volume'}
-				<section>
-					<h3>{t('copy.around')}</h3>
-					<Segmented options={reachOptions} value={String(reach ?? '')} label={t('copy.around')} onselect={(value) => onreach(Number(value))} />
-					<Checkbox checked={withItems} onchange={setItems}>{t('copy.items')}</Checkbox>
-					<div class="pair">
-						<Button variant="ghost" type="button" disabled={reach === null || busy === 'save' || busy === 'keep'} loading={busy === 'copy'} onclick={() => oncopy(withItems)}>{t('copy')}</Button>
-						<Button variant="ghost" type="button" disabled={!copied || busy !== null} onclick={onbring}>{t('copy.bring')}</Button>
-					</div>
-					{#if onkeep}
-						<Button variant="ghost" type="button" disabled={!copied || (busy !== null && busy !== 'keep')} loading={busy === 'keep'} onclick={onkeep}>{t('copy.keep')}</Button>
-					{/if}
-					{#if !alone}
-						<Button variant="ghost" type="button" disabled={!copied || busy === 'keep'} loading={busy === 'save'} onclick={onsave}>{t('copy.save')}</Button>
-						<Button variant="ghost" type="button" disabled={!copied || busy !== null} onclick={onalone}>{t('alone.open')}</Button>
-					{/if}
-					{#if copied}
-						<p role="status">{t('copy.holds', { cells: copied.cells, parts: copied.parts })}</p>
-						{#if copied.cut}<Alert variant="info">{t('copy.cut')}</Alert>{/if}
-						{#if copied.astray}<Alert variant="info">{t('copy.astray', { n: copied.astray })}</Alert>{/if}
-					{/if}
-				</section>
-				<section>
-					<h3>{t('bring')}</h3>
-					{#if onspace}
-						<Button variant="ghost" type="button" disabled={busy !== null && busy !== 'space'} loading={busy === 'space'} onclick={onspace}>{t('bring.space')}</Button>
-					{/if}
-					<Button variant="ghost" type="button" disabled={busy !== null && busy !== 'open'} loading={busy === 'open'} onclick={() => picker?.click()}>{t('bring.file')}</Button>
-					<input bind:this={picker} type="file" accept=".build" hidden onchange={chosen} />
-				</section>
-				<section>
-					<h3>{t('volume')}</h3>
-					{#if volume}
-						<Button variant="danger" type="button" onclick={() => onclosevolume(itemsToo)}>{t('close')}</Button>
-						<Checkbox checked={itemsToo} onchange={(on) => (itemsToo = on)}>{t('close.items')}</Checkbox>
+				<section class="folds">
+					<Fold title={t('volume.copy')} group={FOLDS} open>
+						<span class="muted">{t('copy.around')}</span>
+						<Segmented options={reachOptions} value={String(reach ?? '')} label={t('copy.around')} onselect={(value) => onreach(Number(value))} />
+						<Checkbox checked={withItems} onchange={setItems}>{t('copy.items')}</Checkbox>
+						<div class="pair">
+							<Button variant="ghost" type="button" disabled={reach === null || busy === 'save' || busy === 'keep'} loading={busy === 'copy'} onclick={() => oncopy(withItems)}>{t('copy')}</Button>
+							<Button variant="ghost" type="button" disabled={!copied || busy !== null} onclick={onbring}>{t('copy.bring')}</Button>
+						</div>
+						{@render holds()}
+					</Fold>
+					<Fold title={t('bring')} group={FOLDS}>
+						{#if onspace}
+							<Button variant="ghost" type="button" disabled={busy !== null && busy !== 'space'} loading={busy === 'space'} onclick={onspace}>{t('bring.space')}</Button>
+						{/if}
+						<Button variant="ghost" type="button" disabled={busy !== null && busy !== 'open'} loading={busy === 'open'} onclick={() => picker?.click()}>{t('bring.file')}</Button>
+						<input bind:this={picker} type="file" accept=".build" hidden onchange={chosen} />
+					</Fold>
+					{#if alone}
+						<Cut {cuts} group={FOLDS} {oncut} {oncutoff} />
 					{:else}
-						<Button
-							variant="ghost"
-							type="button"
-							onclick={onopenvolume}
-							onpointerenter={() => onoutline(true)}
-							onpointerleave={() => onoutline(false)}
-							onfocus={() => onoutline(true)}
-							onblur={() => onoutline(false)}
-						>
-							{t('open')}
-						</Button>
+						<Fold title={t('volume.keep')} group={FOLDS}>
+							{#if copied}{@render holds()}{:else}<p class="muted">{t('copy.none')}</p>{/if}
+							{#if onkeep}
+								<Button variant="ghost" type="button" disabled={!copied || (busy !== null && busy !== 'keep')} loading={busy === 'keep'} onclick={onkeep}>{t('copy.keep')}</Button>
+							{/if}
+							<Button variant="ghost" type="button" disabled={!copied || busy === 'keep'} loading={busy === 'save'} onclick={onsave}>{t('copy.save')}</Button>
+							<Button variant="ghost" type="button" disabled={!copied || busy !== null} onclick={onalone}>{t('alone.open')}</Button>
+						</Fold>
 					{/if}
+					<Fold title={t(volume ? 'close' : 'volume.open')} group={FOLDS}>
+						{#if volume}
+							<Checkbox checked={itemsToo} onchange={(on) => (itemsToo = on)}>{t('close.items')}</Checkbox>
+							<Button variant="danger" type="button" onclick={() => onclosevolume(itemsToo)}>{t('close')}</Button>
+						{:else}
+							<Button
+								variant="ghost"
+								type="button"
+								onclick={onopenvolume}
+								onpointerenter={() => onoutline(true)}
+								onpointerleave={() => onoutline(false)}
+								onfocus={() => onoutline(true)}
+								onblur={() => onoutline(false)}
+							>
+								{t('open')}
+							</Button>
+						{/if}
+					</Fold>
 				</section>
 			{/if}
 			{#if failed}
@@ -305,8 +326,8 @@
 					{t('stroke.size', { x: stroke[0], y: stroke[1], z: stroke[2] })}
 					<span>{t('stroke.cells', { n: stroke[0] * stroke[1] * stroke[2] })}</span>
 				</p>
-			{:else if !brought}
-				<p class="foot">{t(tool === 'platform' ? 'help.platform' : tool === 'volume' ? (alone ? 'help.volume.alone' : 'help.volume') : tool === 'stairs' ? 'help.stairs' : 'help.stroke')}</p>
+			{:else if !brought && tool !== 'volume'}
+				<p class="foot">{t(tool === 'platform' ? 'help.platform' : tool === 'stairs' ? 'help.stairs' : 'help.stroke')}</p>
 			{/if}
 		</div>
 	</Panel>
@@ -348,6 +369,12 @@
 		gap: var(--sp-3);
 		padding-top: var(--sp-3);
 		border-top: var(--bw) solid var(--border);
+	}
+	.folds {
+		gap: var(--sp-2);
+	}
+	.muted {
+		color: var(--text-muted);
 	}
 	h3 {
 		letter-spacing: var(--ls-caps);

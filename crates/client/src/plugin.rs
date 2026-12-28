@@ -20,7 +20,6 @@ use topology::{QuadSphere, SurfacePoint};
 use voxel::{Gesture, Span};
 use worldgen::Generator;
 
-use crate::Passage;
 use crate::Trunks;
 use crate::alone::Alone;
 use crate::animals::{self, Animals, Near};
@@ -47,6 +46,7 @@ use crate::seam::{Event, Level, PluginOn};
 use crate::session::Session;
 use crate::terrain::Terrain;
 use crate::way::{Way, Ways};
+use crate::{Passage, To};
 
 /// How far from the moon's centre a point of the world is the moon's,
 /// metres: its radius and the band over it where anything stands.
@@ -546,7 +546,7 @@ impl Host<'_> {
         Pose::parse(grid, place)?;
         Passage::lead(
             self.lent.passage,
-            place.to_owned(),
+            To::Place(place.to_owned()),
             Some(portal),
             self.lent.clock_s,
         );
@@ -1239,8 +1239,11 @@ impl Host<'_> {
         self.lent.bringing.begin(home.seat, build, on);
         self.lent.bringing.take_ended();
         self.lent.history.clear();
-        let seen = Alone::of(home, span, self.lent.cells, self.lent.generator);
+        let mut seen = Alone::of(home, span, self.lent.cells, self.lent.generator);
         seen.settle(self.lent.cells, self.lent.generator);
+        if let Some(before) = self.lent.alone.as_ref() {
+            seen.light = before.light;
+        }
         *self.lent.alone = Some(seen);
     }
 

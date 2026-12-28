@@ -1,8 +1,10 @@
 <script lang="ts">
 	// A whole number one step at a time: less, the number, more. The number is
 	// typed over for a long way, and the arrow keys step it from there. For a
-	// count of things, where a slider would be too fine.
+	// count of things, where a slider would be too fine; with `bar`, one stands
+	// under it to drag, for a range best found by eye.
 	import IconButton from './IconButton.svelte';
+	import Range from './Range.svelte';
 
 	interface Props {
 		/** What the number is of, shown before it. */
@@ -13,11 +15,13 @@
 		/** The names of the two buttons. */
 		lessLabel: string;
 		moreLabel: string;
+		/** A bar to drag, from `min` to `max`. */
+		bar?: boolean;
 		disabled?: boolean;
 		onchange: (value: number) => void;
 	}
 
-	let { label, value, min = -Infinity, max = Infinity, lessLabel, moreLabel, disabled = false, onchange }: Props = $props();
+	let { label, value, min = -Infinity, max = Infinity, lessLabel, moreLabel, bar = false, disabled = false, onchange }: Props = $props();
 
 	function set(to: number) {
 		const next = Math.min(max, Math.max(min, Math.round(to)));
@@ -48,13 +52,18 @@
 	<IconButton icon="minus" label={lessLabel} disabled={disabled || value <= min} onclick={() => set(value - 1)} />
 	<input type="text" inputmode="numeric" aria-label={label} {value} {disabled} onchange={(event) => typed(event.currentTarget)} onkeydown={key} />
 	<IconButton icon="plus" label={moreLabel} disabled={disabled || value >= max} onclick={() => set(value + 1)} />
+	{#if bar}<div class="bar"><Range {label} {value} {min} {max} step={1} disabled={disabled || min >= max} oninput={set} /></div>{/if}
 </div>
 
 <style>
 	.stepper {
 		display: flex;
+		flex-wrap: wrap;
 		align-items: center;
 		gap: var(--sp-2);
+	}
+	.bar {
+		flex-basis: 100%;
 	}
 	.label {
 		flex: 1;

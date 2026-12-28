@@ -6,6 +6,7 @@
  * goes back to mundos for one. A space is kept in pieces, each file by the
  * hash of its bytes, so a save sends what mundos does not hold yet.
  */
+import type { Light } from './engine/protocol';
 import { Refused } from './instance';
 
 /** What the address asks for: a space, and the pass it was opened with, null on a page that has none. */
@@ -61,16 +62,18 @@ export class Space {
 		public name: string,
 		manifest: string,
 		/** Whether it has a picture on the list. */
-		readonly pictured: boolean
+		readonly pictured: boolean,
+		/** The light it opens in, as its owner last saved it. */
+		readonly light: Light
 	) {
 		this.#manifest = manifest;
 	}
 
 	/** Opens a space. Throws a `Refused`: `expired` or `invalid` for the pass, `not_found`, `unreachable`. */
 	static async open(mundos: string, id: string, pass: string): Promise<Space> {
-		const none = new Space(mundos, id, pass, '', '', false);
-		const { name, manifest, cover } = await (await none.#ask(`/${id}`)).json();
-		return new Space(mundos, id, pass, name, manifest, cover);
+		const none = new Space(mundos, id, pass, '', '', false, 'day');
+		const { name, manifest, cover, light } = await (await none.#ask(`/${id}`)).json();
+		return new Space(mundos, id, pass, name, manifest, cover, light === 'night' ? light : 'day');
 	}
 
 	/** Where a person's spaces are listed. */
@@ -91,15 +94,15 @@ export class Space {
 	}
 
 	/**
-	 * Saves it: what mundos lacks is sent, and then it is kept. Past the
+	 * Saves it, to open in this light: what mundos lacks is sent, and then it is kept. Past the
 	 * account's limit nothing is sent, and `choose` is asked with what mundos
 	 * said of it. Throws `changed` when it was saved from elsewhere since, and
 	 * what was chosen when that is no space.
 	 */
-	async save({ head, files }: Saving, choose: (full: object) => Promise<Choice>): Promise<void> {
+	async save({ head, files }: Saving, light: Light, choose: (full: object) => Promise<Choice>): Promise<void> {
 		let over = '';
 		for (;;) {
-			const answer = await this.#ask(`/${this.id}/save?from=${this.#manifest}${over}`, 'POST', head);
+			const answer = await this.#ask(`/${this.id}/save?from=${this.#manifest}&light=${light}${over}`, 'POST', head);
 			const kept: { manifest?: string; missing?: string[]; full?: object } = await answer.json();
 			if (kept.manifest) {
 				this.#manifest = kept.manifest;

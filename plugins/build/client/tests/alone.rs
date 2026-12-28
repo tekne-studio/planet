@@ -106,6 +106,28 @@ fn a_build_read_with_no_world_is_drawn_on_a_floor_and_nothing_of_a_planet() {
 }
 
 #[test]
+fn a_night_has_the_sun_under_it_and_the_moon_up_and_stays_for_the_next_build() {
+    let mut alone = client();
+    alone.stand_alone(LAND).unwrap();
+    see(&mut alone, &wall(4));
+    let up = |frame: &scene::Frame| frame.camera.position.normalize().as_vec3();
+    let (day, _) = lived(&mut alone, &mut Input::default());
+    assert!(day.sun_direction.dot(up(&day)) > 0.5, "a morning");
+
+    alone.command_json(r#"{"type":"set_light","light":"night"}"#);
+    let night = |alone: &mut Client| {
+        let (frame, _) = lived(alone, &mut Input::default());
+        let up = up(&frame);
+        let moon = (frame.moon.position - frame.camera.position).normalize();
+        assert!(frame.sun_direction.dot(up) < -0.8, "the sun is under it");
+        assert!(moon.as_vec3().dot(up) > 0.3, "the moon is up");
+    };
+    night(&mut alone);
+    see(&mut alone, &wall(20));
+    night(&mut alone);
+}
+
+#[test]
 fn the_eye_turns_and_nears_and_a_wider_build_is_seen_from_farther() {
     let mut alone = client();
     alone.stand_alone(LAND).unwrap();
@@ -215,6 +237,121 @@ fn a_body_walks_the_floor_is_stopped_by_the_build_and_comes_back_when_it_falls()
     assert!(turned.boxes.is_empty() && turned.skinned.is_empty());
     alone.walk_alone(true);
     assert_eq!(alone.host("build").feet().height_m, start.height_m);
+}
+
+/// A body on the floor of an empty view, walked back past its edge: under it
+/// by the last frame, and where it began.
+fn off_the_floor(alone: &mut Client, input: &mut Input) -> Feet {
+    alone.stand_alone(LAND).unwrap();
+    see(alone, &wall(12));
+    lived(alone, input);
+    alone.walk_alone(true);
+    lived(alone, input);
+    let start = alone.host("build").feet();
+    input.key(Key::Back, true);
+    for _ in 0..3600 {
+        alone.update(1.0 / 60.0, input);
+        if alone.host("build").feet().height_m < start.height_m {
+            break;
+        }
+    }
+    input.key(Key::Back, false);
+    start
+}
+
+#[test]
+fn a_body_that_left_the_floor_falls_a_while_and_goes_home_through_the_passage() {
+    let (mut alone, mut input) = (client(), Input::default());
+    let start = off_the_floor(&mut alone, &mut input);
+    // Something in hand, and begun, as it leaves the floor.
+    command(&mut alone, json!({"type": "build.take", "tool": "create"}));
+    alone.update(1.0 / 60.0, &mut input);
+    let hand = |alone: &mut Client| {
+        let events = alone.drain_events().into_iter();
+        let said: Vec<_> = events
+            .filter(|e| !matches!(e, Event::Stats { .. }))
+            .collect();
+        let kept = |e: &Event| matches!(e, Event::Plugin(e) if e["type"] == "build.unsaved" && e["on"] == true);
+        assert!(!said.iter().any(kept), "nothing built changed");
+        said.into_iter().rev().find_map(|event| match event {
+            Event::PointerChanged { plugin } => Some(plugin.is_some()),
+            _ => None,
+        })
+    };
+    assert_eq!(hand(&mut alone), Some(true), "a tool in hand");
+
+    // It falls, seen by the same eye, and then the picture is drawn in.
+    let (mut fell, mut low) = (0, start.height_m);
+    let warp = loop {
+        let frame = alone.update(1.0 / 60.0, &mut input);
+        let now = alone.host("build").feet().height_m;
+        assert!(now < low, "it falls on: {low} then {now}");
+        (low, fell) = (now, fell + 1);
+        if let Some(warp) = frame.warp {
+            break warp;
+        }
+        assert!(fell < 60 * 4, "it is taken home");
+    };
+    assert!((130..=155).contains(&fell), "it fell {fell} frames");
+    assert!(
+        start.height_m - low > 30.0,
+        "far enough to see it rise away"
+    );
+    assert!(warp.phase < 0.0, "falling in: {warp:?}");
+    assert_eq!(hand(&mut alone), Some(false), "its hand is empty");
+
+    // In, and out where it began, facing the build: a second more.
+    let mut frames = 0;
+    while alone.update(1.0 / 60.0, &mut input).warp.is_some() {
+        frames += 1;
+        assert!(frames < 80, "home is there already: no wait");
+    }
+    let back = alone.host("build").feet();
+    assert_eq!(back.height_m, start.height_m, "on the floor");
+    let off = (back.point.u - start.point.u).hypot(back.point.v - start.point.v);
+    assert!(off < 0.1, "{off} blocks off where it began");
+    hand(&mut alone);
+}
+
+#[test]
+fn one_that_flies_under_the_floor_stays_there_and_falls_once_it_lets_go() {
+    let (mut alone, mut input) = (client(), Input::default());
+    let start = off_the_floor(&mut alone, &mut input);
+    alone.command(client::Command::SetMode {
+        mode: client::Mode::Fly,
+    });
+    for _ in 0..60 * 8 {
+        assert!(alone.update(1.0 / 60.0, &mut input).warp.is_none());
+    }
+    assert!(alone.host("build").feet().height_m < start.height_m);
+    alone.command(client::Command::SetMode {
+        mode: client::Mode::Walk,
+    });
+    let taken = (0..60 * 4).any(|_| alone.update(1.0 / 60.0, &mut input).warp.is_some());
+    assert!(taken, "it falls again, and goes home");
+}
+
+#[test]
+fn whoever_looks_from_outside_leaves_the_fall_behind() {
+    let (mut alone, mut input) = (client(), Input::default());
+    off_the_floor(&mut alone, &mut input);
+    while alone.update(1.0 / 60.0, &mut input).warp.is_none() {}
+    alone.walk_alone(false);
+    let seen = alone.update(1.0 / 60.0, &mut input);
+    assert!(seen.warp.is_none() && alone.is_orbiting());
+    let home = alone.host("build").alone_over().expect("seen alone");
+    let floor = alone.host("build").corner(
+        home.seat,
+        [
+            home.point.u as i32,
+            home.point.v as i32,
+            (home.height_m / topology::BLOCK_M) as i32,
+        ],
+    );
+    assert!(
+        seen.camera.position.length() > floor.length(),
+        "over the floor"
+    );
 }
 
 #[test]

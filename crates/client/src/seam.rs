@@ -87,6 +87,16 @@ impl Level {
     }
 }
 
+/// The light what is built is seen in, alone: the world's own sky, sun, moon
+/// and lamps, at one hour of the day or one of the night.
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Light {
+    #[default]
+    Day,
+    Night,
+}
+
 #[derive(Clone, PartialEq, Debug, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum Command {
@@ -218,6 +228,11 @@ pub enum Command {
     /// every eye at once, to where the clock over the new length puts it.
     SetDay {
         minutes: u32,
+    },
+    /// Sees what is seen alone by day or by night: a view, which changes
+    /// nothing built. Refused in a world, whose hour is everyone's.
+    SetLight {
+        light: Light,
     },
     /// Names the body's pet: trimmed, no control character, at most
     /// [`gaia::fauna::NAME_BYTES`].

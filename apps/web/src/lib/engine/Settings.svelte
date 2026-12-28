@@ -6,8 +6,8 @@
 	import type { DayRefused } from './protocol';
 	import { loudnessDefaults, markerKinds, matching, presetNames, shows, type Game, type Picture, type PresetName } from './settings';
 
-	// Settings: one large panel in the middle of the screen, which the gear in the
-	// top right corner and the O key open, its sections in a list down its
+	// Settings: one large panel, which the gear in the top right corner
+	// and the O key open, under it, its sections in a list down its
 	// side. Graphics is how the picture is made: a preset, or Custom the
 	// moment a knob leaves it, every knob in sight with the way back to its
 	// value in the preset last picked, and the way to the graphics dialog,
@@ -226,7 +226,7 @@
 	const id = 'settings';
 </script>
 
-<Panel title={t('engine.settings')} large>
+<Panel title={t('engine.settings')} corner="side" large>
 	{#snippet aside()}
 		<button class="close" type="button" onclick={onclose}>{t('common.close')}</button>
 	{/snippet}

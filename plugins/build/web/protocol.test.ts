@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test';
-import { parseBrought, parseCopied, parseHand, parseHistory, parseOver, parseRefused, parseStroke } from './protocol';
+import { parseBrought, parseCopied, parseCuts, parseHand, parseHistory, parseOver, parseRefused, parseStroke } from './protocol';
 
 describe('building at the seam', () => {
 	test('reads the hand, with a tool or without', () => {
@@ -23,6 +23,13 @@ describe('building at the seam', () => {
 		expect(parseRefused({ reason: 'weather' })).toBeNull();
 		expect(parseHistory({ type: 'build.history', undo: true, redo: false })).toEqual({ undo: true, redo: false });
 		expect(parseHistory({ undo: 1, redo: 0 })).toBeNull();
+	});
+
+	test('reads the cut set, or that none is', () => {
+		const now = { height: 14, most: 60, cells: 252, parts: 1 };
+		expect(parseCuts({ type: 'build.cuts', now })).toEqual(now);
+		expect(parseCuts({ now: null })).toBeNull();
+		expect(parseCuts({ now: { height: '14' } })).toBeNull();
 	});
 
 	test('reads whether a volume stands under the body', () => {

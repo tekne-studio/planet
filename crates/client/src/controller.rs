@@ -578,6 +578,13 @@ impl Controller {
         }
     }
 
+    /// Whether nothing built holds the body and it flies by no means: it
+    /// falls, or lies on the ground of a world that is not drawn.
+    pub fn falls(&self, generator: &Generator) -> bool {
+        let lies = self.height_m <= self.ground_m(generator) + 1e-3;
+        !self.flying() && (!self.grounded || lies)
+    }
+
     /// Aloft on what it rides: flying on an animal's wings, or springing
     /// off its legs to, from the press that took it off.
     pub fn aloft(&self) -> bool {

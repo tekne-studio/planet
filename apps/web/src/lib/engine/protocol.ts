@@ -148,7 +148,12 @@ export type Command =
 	/** Names the body's pet: trimmed, no control character, at most 32 bytes. */
 	| { type: 'name_pet'; name: string }
 	/** Makes the world's day this many minutes long, one of the lengths `day` lists: the world admin's to choose. The sun jumps, for everyone here at once. */
-	| { type: 'set_day'; minutes: number };
+	| { type: 'set_day'; minutes: number }
+	/** Sees what is seen alone by day or by night: a view, which changes nothing built. Refused in a world. */
+	| { type: 'set_light'; light: Light };
+
+/** The light what is built is seen in, alone: the world's own sky, sun, moon and lamps, at one hour of the day or one of the night. */
+export type Light = 'day' | 'night';
 
 /** Where a pet stands and which way it faces, since when: a sector, a place in it in blocks, a heading in radians, the world's clock in milliseconds. */
 export interface Spot {

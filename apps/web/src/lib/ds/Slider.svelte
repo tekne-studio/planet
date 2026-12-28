@@ -1,4 +1,6 @@
 <script lang="ts">
+	import Range from './Range.svelte';
+
 	// One number in a range, with its label and its value in sight. `oninput`
 	// fires while dragging: what it tunes should answer at once.
 	interface Props {
@@ -34,16 +36,7 @@
 		<span>{label}</span>
 		<output>{format(value)}</output>
 	</span>
-	<input
-		type="range"
-		{min}
-		{max}
-		{step}
-		{value}
-		{disabled}
-		oninput={(e) => oninput?.(e.currentTarget.valueAsNumber)}
-		onchange={(e) => onchange?.(e.currentTarget.valueAsNumber)}
-	/>
+	<Range {label} {value} {min} {max} {step} {disabled} {oninput} {onchange} />
 </label>
 
 <style>
@@ -63,50 +56,5 @@
 	output {
 		color: var(--text-muted);
 		font-variant-numeric: tabular-nums;
-	}
-	input {
-		appearance: none;
-		width: 100%;
-		height: var(--sp-4);
-		margin: 0;
-		background: transparent;
-		cursor: pointer;
-	}
-	input:disabled {
-		cursor: not-allowed;
-	}
-	input::-webkit-slider-runnable-track {
-		height: var(--bw);
-		background: var(--border-strong);
-	}
-	input::-moz-range-track {
-		height: var(--bw);
-		background: var(--border-strong);
-	}
-	input::-webkit-slider-thumb {
-		appearance: none;
-		width: var(--sp-3);
-		height: var(--sp-4);
-		margin-top: calc((var(--bw) - var(--sp-4)) / 2);
-		border: none;
-		border-radius: var(--radius);
-		background: var(--action);
-	}
-	input::-moz-range-thumb {
-		width: var(--sp-3);
-		height: var(--sp-4);
-		border: none;
-		border-radius: var(--radius);
-		background: var(--action);
-	}
-	input:disabled::-webkit-slider-thumb {
-		background: var(--text-muted);
-	}
-	input:disabled::-moz-range-thumb {
-		background: var(--text-muted);
-	}
-	input:focus-visible {
-		outline: var(--bw) solid var(--focus);
-		outline-offset: var(--sp-1);
 	}
 </style>

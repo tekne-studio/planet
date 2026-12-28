@@ -1,6 +1,6 @@
 <script lang="ts">
 	import type { Snippet } from 'svelte';
-	import { Badge, Button, Icon, IconButton, Input, Panel, Spinner } from '$lib/ds';
+	import { Badge, Button, Icon, IconButton, Input, Panel, Side, Spinner } from '$lib/ds';
 	import { download, isAsset, isHeld, upload } from '$lib/files';
 	import { t } from '$lib/i18n';
 	import { Refused, builds, type Link } from '$lib/instance';
@@ -62,9 +62,8 @@
 	// The full viewport engine and what floats over it: what a world and the
 	// founding screen share. Across the top `Top`: the plugins' tools on the
 	// left, the world's bar in the middle, and on the right who is here, the
-	// avatar and the settings. What each opens stands in one place, one at a
-	// time (`Frame`), but for the settings and the help, which take the
-	// middle. The help's button is in the bottom left corner, and with the
+	// avatar and the settings. What each opens stands under its own side
+	// (`Side`), one at a time (`Frame`); the help takes the middle. Its button is in the bottom left corner, and with the
 	// page's own on a touch screen. The page may bring a panel of its own, in
 	// the top left corner, where there are no tools yet. A touch screen
 	// walks, looks, jumps and flies: the stick and the buttons of `Touch`,
@@ -702,11 +701,13 @@
 	<Labels {labels} />
 	<Waiting {waiting} />
 	<Markers {markers} at={markersAt} plugins={mounted} oncommand={(command) => view?.command(command)} />
-	{#each layersOn as plugin (plugin.name)}
-		{#if plugin.Layer}
-			<plugin.Layer {...frame.layerOf(plugin.name)} />
-		{/if}
-	{/each}
+	<Side at="left">
+		{#each layersOn as plugin (plugin.name)}
+			{#if plugin.Layer}
+				<plugin.Layer {...frame.layerOf(plugin.name)} />
+			{/if}
+		{/each}
+	</Side>
 	{#if buttons}
 		<Buttons touch={touch.current}>
 			{#each mounted as plugin (plugin.name)}

@@ -388,8 +388,6 @@ fn wished(input: &mut Input, taken: &input::Taken) -> Wish {
 
 /// Pixels of a pointer's look a drag across the whole view is.
 const DRAG_PX: f32 = 1250.0;
-/// How far under the floor a body that walked off it has fallen, metres.
-const FALLEN_M: f64 = 6.0;
 
 impl Client {
     /// A world that needs only its seed. A recipe that names a field is
@@ -752,7 +750,8 @@ impl Client {
     /// body stays.
     pub fn travel(&mut self, text: &str) -> Result<(), String> {
         place::Pose::parse(self.generator.sphere().blocks(), text)?;
-        Passage::lead(&mut self.passage, text.to_owned(), None, self.clock_s);
+        let place = To::Place(text.to_owned());
+        Passage::lead(&mut self.passage, place, None, self.clock_s);
         Ok(())
     }
 
@@ -868,6 +867,12 @@ impl Client {
                     self.events.push(Event::Rejected { message });
                 }
             }
+            Command::SetLight { light } => match &mut self.alone {
+                Some(alone) => alone.light = light,
+                None => self.events.push(Event::Rejected {
+                    message: "the hour of a world is its clock's".to_owned(),
+                }),
+            },
             Command::NamePet { name } => match (gaia::fauna::named(&name), self.pets.mine()) {
                 (Some(name), Some(_)) => {
                     self.pets.name(name);
@@ -1432,16 +1437,40 @@ impl Client {
         alone.camera(self.aspect)
     }
 
-    /// Steps the body that walks what is built alone. One that fell off the
-    /// floor is back where it began.
+    /// Steps the body that walks what is built alone. One that left the floor
+    /// falls for a while, puts down what it had in hand and goes home through
+    /// the passage a travel goes by.
     fn walk_alone_on(&mut self, dt: f64, taken: &input::Taken, input: &mut Input) {
         self.step_body(dt, wished(input, taken));
         let floor_m = self
             .cells
             .over_floor()
             .map(|z| f64::from(z) * topology::BLOCK_M);
-        if floor_m.is_some_and(|floor_m| self.controller.height_m() < floor_m - FALLEN_M) {
-            self.walk_alone(true);
+        let under = floor_m.is_some_and(|floor_m| self.controller.height_m() < floor_m);
+        let falls = under && self.passage.is_none() && self.controller.falls(&self.generator);
+        let alone = self.alone.as_mut().expect("a view of what is alone");
+        if alone.fell(falls, dt) {
+            let (plugins, lent) = self.lend();
+            plugins.rest(lent);
+            Passage::lead(&mut self.passage, To::Home, None, self.clock_s);
+        }
+    }
+
+    /// Stands the body where it begins to walk what is built alone: on the
+    /// floor, facing the build. Nothing where nothing is seen alone.
+    fn stand_home(&mut self) {
+        let Some(alone) = &self.alone else {
+            return;
+        };
+        let (point, toward) = alone.start();
+        self.controller.teleport(point, &self.generator);
+        self.controller.stand_at(None, &self.generator);
+        if let Some(z) = self.cells.over_floor() {
+            self.controller.lift_onto(f64::from(z) * topology::BLOCK_M);
+        }
+        let up = self.controller.up().to_array();
+        if let Some(bearing) = topology::bearing_deg(up, toward.to_array()) {
+            self.controller.face(bearing);
         }
     }
 
@@ -1467,18 +1496,11 @@ impl Client {
             }
         }
         alone.walk(on);
+        // Whoever goes in or out leaves a passage the body was in.
+        self.passage = None;
         self.controls.take_back();
         if on {
-            let (point, toward) = alone.start();
-            self.controller.teleport(point, &self.generator);
-            self.controller.stand_at(None, &self.generator);
-            if let Some(z) = self.cells.over_floor() {
-                self.controller.lift_onto(f64::from(z) * topology::BLOCK_M);
-            }
-            let up = self.controller.up().to_array();
-            if let Some(bearing) = topology::bearing_deg(up, toward.to_array()) {
-                self.controller.face(bearing);
-            }
+            self.stand_home();
         }
         self.controls.arrive();
         self.tell_mode();
@@ -1513,10 +1535,11 @@ impl Client {
         frame
     }
 
-    /// What is built alone and its floor, in its own light, from the body
+    /// What is built alone and its floor, in the light it is seen in, from the body
     /// that walks it or from an eye out of it.
     fn built_drawn(&mut self, camera: scene::Camera, walks: bool, dt: f64) -> Frame {
-        let alone = self.alone.take().expect("a view of what is alone");
+        let alone = self.alone.as_ref().expect("a view of what is alone");
+        let floor = alone.floor(&self.cells);
         if !walks {
             self.drawn_from = self.cells.body_of(alone.middle());
         }
@@ -1524,10 +1547,9 @@ impl Client {
         let pictures = self.pictures_drawn(&camera, dt.max(0.0));
         let mut frame = self.frame(camera, Vec::new(), pictures, None, played);
         frame.shadow_patches.clear();
-        frame.sun_direction = alone.sun();
-        frame.sun_steps = scene::SunSteps::held(alone.sun());
-        frame.volumes.push(alone.floor(&self.cells));
-        self.alone = Some(alone);
+        // A sun that stands still casts from where it is.
+        frame.sun_steps = scene::SunSteps::held(frame.sun_direction);
+        frame.volumes.push(floor);
         frame
     }
 
@@ -2782,7 +2804,12 @@ impl Client {
         // A body in a passage is the passage's: it stands where it fell in,
         // and never walks out the far side of a ring it crossed. A body whose
         // controls are lent stands as it does there.
-        if self.passage.is_none() && !self.controls_lent() {
+        // One that fell off a floor falls on until it is through.
+        let stands = self
+            .passage
+            .as_ref()
+            .is_some_and(|passage| !passage.falls());
+        if !stands && !self.controls_lent() {
             self.controller.update(
                 dt,
                 wish,
@@ -3310,7 +3337,11 @@ impl Client {
                     return;
                 }
                 match passage.place.clone() {
-                    Some(place) => match self.go_to(&place) {
+                    Some(To::Home) => {
+                        self.stand_home();
+                        passage_stage(&mut self.passage, Stage::Through(now));
+                    }
+                    Some(To::Place(place)) => match self.go_to(&place) {
                         Ok(()) => passage_stage(&mut self.passage, Stage::Through(now)),
                         Err(message) => {
                             self.events.push(Event::Rejected { message });
@@ -3323,8 +3354,10 @@ impl Client {
             }
             // The ground at the place, streamed after the leap: the frame of
             // the leap is never settled there, so one frame at least.
+            // At home it never left.
             Stage::Through(at) => {
-                if (now > at && self.settled) || now - at >= HELD_S {
+                let home = matches!(passage.place, Some(To::Home));
+                if (now > at && (home || self.settled)) || now - at >= HELD_S {
                     passage.stage = Stage::Out(now);
                 }
             }
@@ -3476,9 +3509,12 @@ impl Client {
     }
 
     /// How far round its day the sun is, radians: a function of the clock
-    /// and the day's length.
+    /// and the day's length, or, over what is seen alone, of its light.
     fn day_angle(&self) -> f64 {
-        day::sun_angle(self.clock_s, self.day_minutes)
+        match &self.alone {
+            Some(alone) => alone.day_angle(),
+            None => day::sun_angle(self.clock_s, self.day_minutes),
+        }
     }
 
     /// Where the moon is now: an orbit on rails, a function of the clock. It
@@ -4218,12 +4254,21 @@ const HELD_S: f64 = 8.0;
 /// out of it for [`WARP_OUT_S`].
 pub(crate) struct Passage {
     /// Where it leads, once said.
-    place: Option<String>,
+    place: Option<To>,
     /// The portal it falls into; none for a travel, which falls into the
     /// body.
     portal: Option<PartId>,
     started_s: f64,
     stage: Stage,
+}
+
+/// Where a passage leads.
+#[derive(Clone, Debug)]
+pub(crate) enum To {
+    /// A place, as text says it.
+    Place(String),
+    /// Where a body begins to walk what is built alone.
+    Home,
 }
 
 /// Where a passage is.
@@ -4238,7 +4283,7 @@ enum Stage {
 }
 
 impl Passage {
-    pub(crate) fn new(place: Option<String>, portal: Option<PartId>, started_s: f64) -> Passage {
+    pub(crate) fn new(place: Option<To>, portal: Option<PartId>, started_s: f64) -> Passage {
         Passage {
             place,
             portal,
@@ -4253,7 +4298,7 @@ impl Passage {
     /// the picture is, so it never jumps.
     pub(crate) fn lead(
         passage: &mut Option<Passage>,
-        place: String,
+        place: To,
         portal: Option<PartId>,
         now_s: f64,
     ) {
@@ -4264,6 +4309,12 @@ impl Passage {
                 *passage = Some(Passage::new(Some(place), portal, now_s - deep * WARP_IN_S));
             }
         }
+    }
+
+    /// Whether the body falls yet: off a floor and not home. Any other
+    /// stands where the passage took it.
+    fn falls(&self) -> bool {
+        self.stage == Stage::In && matches!(self.place, Some(To::Home))
     }
 
     /// How deep in the picture is drawn, 0 whole to 1 gone through: rising

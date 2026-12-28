@@ -1,10 +1,10 @@
 //! What is built, seen alone: with no planet round it, on a plain floor, in
-//! the light of a morning that stays, an eye turning about it. The ground is
+//! the light of one hour, by day or by night, an eye turning about it. The ground is
 //! not streamed, no body is drawn and nothing lives: what a frame draws is
 //! the cells and the parts, as the world draws them. This client's own body
 //! may walk it, held up by the floor.
 
-use glam::{DMat3, DQuat, DVec3, Vec3};
+use glam::{DMat3, DQuat, DVec3};
 use scene::{Camera, VolumeDraw};
 use seat::PLOT_BITS;
 use topology::{BLOCK_M, SurfacePoint};
@@ -13,7 +13,7 @@ use worldgen::Generator;
 
 use crate::cells::Cells;
 use crate::controller::LOOK_RAD_PER_PX;
-use crate::day;
+use crate::seam::Light;
 use crate::{Feet, Seat};
 
 /// Vertical field of view, radians.
@@ -35,11 +35,20 @@ const PICTURE: f64 = 16.0 / 9.0;
 const ROOM: f64 = 1.08;
 /// How much of the distance a line of zoom keeps.
 const LINE: f64 = 0.9;
-/// How far the sun has gone from noon, radians: a morning, with shadows.
-const MORNING: f64 = -0.75;
+/// How far the sun has gone from noon, radians, by day: a morning, with
+/// shadows.
+const DAY: f64 = -0.75;
+/// And by night: the midnight before, when the sun is under what is seen and
+/// its glow past no side of the floor, and the moon is up and nearly full.
+const NIGHT: f64 = -core::f64::consts::PI;
 /// How high over the ground what is seen alone stands, in blocks: clear of
 /// every hill its volumes hold, whose ground is not there.
 const ALOFT: i32 = 128;
+/// How long a body that left the floor falls before it is taken home,
+/// seconds: long enough to see what is built rise away, and short of the
+/// ground that is not drawn, [`ALOFT`] under it. Time and not depth, so it
+/// is as long under a tall build as under a low one.
+const FALL_S: f64 = 2.5;
 /// Blocks across the middle of an empty floor the eye takes in.
 const EMPTY_BLOCKS: i32 = 24;
 /// Blocks of floor past what stands on it, of its longer side, and at least.
@@ -58,8 +67,12 @@ pub(crate) struct Alone {
     home: Feet,
     /// Whether the body walks it.
     walks: bool,
+    /// How long that body has been falling under the floor, seconds.
+    fallen_s: f64,
     /// Whether it was just opened, and nothing is yet in a hand.
     fresh: bool,
+    /// The light it is seen in.
+    pub light: Light,
     /// The middle of what is seen, up there, and how far off all of it is
     /// seen from.
     middle: DVec3,
@@ -98,7 +111,9 @@ impl Alone {
             ways: [DVec3::X, DVec3::Y],
             home,
             walks: false,
+            fallen_s: 0.0,
             fresh: true,
+            light: Light::Day,
             middle: DVec3::ZERO,
             basis: DMat3::IDENTITY,
             whole_m: 0.0,
@@ -191,6 +206,14 @@ impl Alone {
 
     pub fn walk(&mut self, on: bool) {
         self.walks = on;
+        self.fallen_s = 0.0;
+    }
+
+    /// Counts a fall under the floor, or its end, and says whether it has
+    /// gone on for as long as one does ([`FALL_S`]).
+    pub fn fell(&mut self, falls: bool, dt: f64) -> bool {
+        self.fallen_s = if falls { self.fallen_s + dt } else { 0.0 };
+        self.fallen_s >= FALL_S
     }
 
     /// Where a body begins to walk it: on the floor, on the side the eye is
@@ -232,10 +255,15 @@ impl Alone {
         }
     }
 
-    /// How far round its day the sun of the view is: it stands still.
-    pub fn sun(&self) -> Vec3 {
+    /// How far round its day the sun of the view is, radians: it stands
+    /// still.
+    pub fn day_angle(&self) -> f64 {
         let up = self.basis.y_axis;
-        day::sun_toward(up.z.atan2(up.x) + MORNING).as_vec3()
+        let from_noon = match self.light {
+            Light::Day => DAY,
+            Light::Night => NIGHT,
+        };
+        up.z.atan2(up.x) + from_noon
     }
 
     /// The floor, to draw.

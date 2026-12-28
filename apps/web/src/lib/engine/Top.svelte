@@ -6,7 +6,8 @@
 	import type { Frame } from './frame.svelte';
 
 	// The row across the top, the same over a world and over a build alone:
-	// on the left the plugins' tools, each opening its panel; in the middle
+	// on the left the tools, the plugins' and then the page's own, each
+	// opening its panel; in the middle
 	// the page's bar, which says where one is, and under it what the page has
 	// to say for a moment; on the right the page's own buttons. On a narrow
 	// screen the bar is a row of its own under the two corners. Out of sight
@@ -17,10 +18,12 @@
 		plugins: readonly WebPlugin[];
 		hidden?: boolean;
 		bar?: Snippet;
+		/** The page's own tools, after the plugins'. */
+		tools?: Snippet;
 		corner: Snippet;
 	}
 
-	let { frame, plugins, hidden = false, bar, corner }: Props = $props();
+	let { frame, plugins, hidden = false, bar, tools, corner }: Props = $props();
 </script>
 
 <div class="top" {hidden}>
@@ -37,6 +40,7 @@
 				{/if}
 			{/each}
 		{/each}
+		{@render tools?.()}
 	</nav>
 	<div class="middle">{@render bar?.()}</div>
 	<nav class="corner" aria-label={t('engine.bar')}>{@render corner()}</nav>
