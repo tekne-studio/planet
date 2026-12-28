@@ -56,7 +56,8 @@ func (s *Store) file(owner string) (*sql.DB, error) {
 	if db, ok := s.files[owner]; ok {
 		return db, nil
 	}
-	// One file and no log beside it, so the folder copies whole (DEPLOY).
+	// One file and no log beside it: a file at rest is whole by itself, and
+	// Copy takes one that is being written.
 	db, err := sql.Open("sqlite", filepath.Join(s.dir, owner+".sqlite")+"?_pragma=busy_timeout(5000)")
 	if err != nil {
 		return nil, fmt.Errorf("store: %w", err)
