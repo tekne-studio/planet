@@ -37,6 +37,8 @@ export const en = {
 	'alone.gone': 'Reload to open the file again. What was not saved to a file is lost; a file you opened is as it was.',
 	'alone.gone.space': 'Reload to open the space again, as it was last saved. What was not saved is lost.',
 	'alone.exchange': 'Where should this space go?',
+	'alone.unseen.title': 'The cover was not saved',
+	'alone.unseen.body': 'What you built is saved. Only its picture on the list did not change.',
 	'alone.exchange.failed.title': 'Your spaces could not be shown',
 	'alone.exchange.failed.body': 'Close this and save again in a moment. What you built is still here.',
 	'alone.missing.title': 'This space is not here',

@@ -16,7 +16,7 @@
 	import type { Chosen } from '$lib/avatar-view';
 	import { Preferences } from '$lib/engine/preferences.svelte';
 	import { offered, wornAvatar } from '$lib/avatar';
-	import { Alert, IconButton, Side, Veil } from '$lib/ds';
+	import { Alert, Button, IconButton, Side, Veil } from '$lib/ds';
 	import { loadEngine, type Engine, type Light } from '$lib/engine';
 	import { ended } from '$lib/engine/ended.svelte';
 	import Exchange from '$lib/engine/Exchange.svelte';
@@ -30,6 +30,7 @@
 	import { Keep } from '$lib/keep';
 	import { keep as keepHere, kept } from '$lib/kept';
 	import { Refused } from '$lib/instance';
+	import { Portraits } from '$lib/portraits';
 	import { linkOf, Visit, visiting, visitOf } from '$lib/visit';
 	import { addressOf, asked, doorOf, mundosOf, PARTING_BYTES, pictureOf, Space, type Choice } from '$lib/space';
 	import { plugins } from '$lib/plugins';
@@ -240,6 +241,11 @@
 	/** A space that stands with no picture on the list: brought from a file, nobody has seen it yet. */
 	let unpictured: Space | null = null;
 
+	/** The pictures of the space open here, on their way to the list. */
+	let portraits: Portraits | undefined;
+	/** The last picture did not go, and the list shows the one before. */
+	let unseen = $state(false);
+
 	/** What is built, whole and from out of it, wherever the person is in it. */
 	const portrait = async () => (canvas ? pictureOf(canvas, (copy) => engine?.portrait(copy)) : null);
 
@@ -247,7 +253,7 @@
 		const space = unpictured;
 		unpictured = null;
 		const seen = space && (await portrait());
-		if (seen) await space.cover(seen).catch(() => {});
+		if (seen) void portraits?.take(seen);
 	}
 
 	/** How often a space that saves itself is given a new picture, milliseconds. */
@@ -255,11 +261,10 @@
 	let picturedAt = -PICTURE_MS;
 
 	/** Leaves a picture of what was just saved on the list, now and then. A hidden page draws none. */
-	function portrayed(space: Space) {
+	function portrayed() {
 		if (document.hidden || performance.now() - picturedAt < PICTURE_MS) return;
 		picturedAt = performance.now();
-		// The space is saved: one with yesterday's picture is no failure to say.
-		void portrait().then((picture) => picture && space.cover(picture).catch(() => {}));
+		void portrait().then((picture) => picture && portraits?.take(picture));
 	}
 
 	/** Whether a file was given here since the last save: it is sent with the next. */
@@ -269,6 +274,7 @@
 
 	/** A space as the view of it is handed it: a save leaves its picture on the list too. */
 	function aloneSpace(space: Space): AloneSpace {
+		portraits = new Portraits((picture) => space.cover(picture), (left) => (unseen = left));
 		return {
 			get name() {
 				return space.name;
@@ -287,7 +293,7 @@
 					owed = true;
 					throw error;
 				}
-				portrayed(space);
+				portrayed();
 			},
 			get parting() {
 				return !owed && weight <= PARTING_BYTES;
@@ -317,6 +323,7 @@
 			async publish() {
 				const picture = await portrait();
 				if (picture) await space.cover(picture);
+				portraits?.drop();
 				await space.publish();
 			},
 			unpublish: () => space.unpublish(),
@@ -431,6 +438,17 @@
 		</Top>
 		<Help plugins={visited ? [] : altering} alone={walks ? 'in' : 'out'} touch={touch.current} open={frame.opened === 'help'} onopen={() => frame.show('help')} onclose={() => frame.show(null)} />
 	{/if}
+	{#if unseen && status === 'running' && !acting.lent && !ended.is}
+		<div class="unseen" style:top="{foot}px">
+			<Alert title={t('alone.unseen.title')}>
+				<p>{t('alone.unseen.body')}</p>
+				<div class="ways">
+					<Button onclick={() => portraits?.again()}>{t('error.retry')}</Button>
+					<Button variant="ghost" onclick={() => portraits?.drop()}>{t('common.close')}</Button>
+				</div>
+			</Alert>
+		</div>
+	{/if}
 	{#if frame.opened === 'settings'}
 		<Settings
 			effects={chosen.wanted}
@@ -493,6 +511,20 @@
 	}
 	canvas:active {
 		cursor: grabbing;
+	}
+	.unseen {
+		position: absolute;
+		left: 50%;
+		translate: -50%;
+		z-index: var(--z-panel);
+		width: max-content;
+		max-width: calc(100vw - 2 * var(--sp-4));
+		margin-top: var(--sp-3);
+	}
+	.ways {
+		display: flex;
+		gap: var(--sp-2);
+		margin-top: var(--sp-3);
 	}
 	.walks canvas {
 		cursor: auto;

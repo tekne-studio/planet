@@ -34,6 +34,8 @@ export const zh: Messages = {
 	'alone.gone': '重新加载后可再次打开文件。未保存到文件的内容已丢失；你打开过的文件保持原样。',
 	'alone.gone.space': '重新加载后可再次打开空间，内容为上次保存的样子。未保存的内容已丢失。',
 	'alone.exchange': '把这个空间放在哪里？',
+	'alone.unseen.title': '封面未保存',
+	'alone.unseen.body': '你建造的内容已保存，只有列表中的图片没有更新。',
 	'alone.exchange.failed.title': '无法显示你的空间',
 	'alone.exchange.failed.body': '请关闭，稍后再保存。你建造的内容仍在这里。',
 	'alone.missing.title': '此空间不在这里',

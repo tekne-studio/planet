@@ -38,6 +38,8 @@ export const pt: Messages = {
 	'alone.gone': 'Recarregue para abrir o arquivo de novo. O que não foi salvo em um arquivo se perdeu; um arquivo que você abriu está como estava.',
 	'alone.gone.space': 'Recarregue para abrir o space de novo, como foi salvo por último. O que não foi salvo se perdeu.',
 	'alone.exchange': 'Onde guardar este space?',
+	'alone.unseen.title': 'A capa não foi salva',
+	'alone.unseen.body': 'O que você construiu está salvo. Só a imagem dele na lista não mudou.',
 	'alone.exchange.failed.title': 'Não deu para mostrar os seus spaces',
 	'alone.exchange.failed.body': 'Feche e salve de novo em instantes. O que você construiu continua aqui.',
 	'alone.missing.title': 'Este space não está aqui',
