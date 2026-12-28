@@ -396,11 +396,24 @@ impl Standing {
         Span::between(low, high)
     }
 
+    /// How far its origin moves for its middle to stay where it was before
+    /// it was turned: a build turns round its own middle, and its origin,
+    /// where the body that copied it stood, may be far from it.
+    fn aside(&self) -> [i32; 3] {
+        let (was, now) = (self.filled, self.size());
+        let middle = |span: Span, axis: usize| (span.min[axis] + span.max[axis]).div_euclid(2);
+        [0, 1, 2].map(|axis| middle(was, axis) - middle(now, axis))
+    }
+
     /// Where it is now: the cell its origin is at, before the ground says
     /// how high.
     fn place(&self, host: &Host<'_>) -> Place {
         let (seat, at) = self.held.unwrap_or_else(|| around_feet(host));
-        (seat, [0, 1, 2].map(|axis| at[axis] + self.by[axis]))
+        let aside = self.aside();
+        (
+            seat,
+            [0, 1, 2].map(|axis| at[axis] + self.by[axis] + aside[axis]),
+        )
     }
 
     /// The box it stands in, to be shown while it is worked out.
@@ -409,7 +422,7 @@ impl Standing {
         (seat, self.size().moved(at))
     }
 
-    /// Turns it a quarter so many times.
+    /// Turns it a quarter so many times, round its own middle.
     pub fn turn(&mut self, quarters: i32) {
         self.quarters = (i32::from(self.quarters) + quarters).rem_euclid(4) as u8;
         self.read_build();

@@ -224,7 +224,7 @@ fn a_build_is_carried_to_another_world_and_taken_back_whole() {
     assert_eq!(named(&landed, "stood").len(), 1);
     assert!(world.client(a).cells().guides_drawn().is_empty());
 
-    // Every cell of it stands turned about the feet, at one height, for
+    // Every cell of it stands turned round its middle, at one height, for
     // both, and none besides.
     let stands = solid(world.client(a), seat);
     assert_eq!(stands, solid(world.client(b), seat));
@@ -235,12 +235,10 @@ fn a_build_is_carried_to_another_world_and_taken_back_whole() {
         .filter(|(_, cell)| !cell.is_air())
         .map(|(at, cell)| (quarter(at), cell))
         .collect();
-    let top = |cells: &[([i32; 3], Cell)]| cells.iter().map(|(at, _)| at[2]).max().unwrap();
-    let moved = [
-        point.u.floor() as i32,
-        point.v.floor() as i32,
-        top(&stands) - top(&build),
-    ];
+    let top = |cells: &[([i32; 3], Cell)], axis: usize| {
+        cells.iter().map(|(at, _)| at[axis]).max().unwrap()
+    };
+    let moved = [0, 1, 2].map(|axis| top(&stands, axis) - top(&build, axis));
     for (at, cell) in &build {
         let at = [0, 1, 2].map(|axis| at[axis] + moved[axis]);
         assert_eq!(world.client(b).cells().cell(seat, at), *cell, "{at:?}");
@@ -463,6 +461,60 @@ fn a_build_lands_where_it_was_held_however_often_it_is_held() {
     world.live(0.5);
     let here = stands_in(&mut world, a, seat);
     assert_eq!(here[0], held[0].map(|n| n + 30));
+}
+
+#[test]
+fn a_build_turns_round_its_own_middle_however_far_that_is_from_where_it_was_copied() {
+    let mut world = World::found();
+    let a = world.enter(Level::Builder, LAND);
+    world.live(0.5);
+    build_there(&mut world, a);
+    walk(&mut world, a, 40.0);
+    ask(&mut world, a, json!({"type": "build.reach", "reach": 64}));
+    ask(&mut world, a, json!({"type": "build.copy"}));
+    world.live(0.5);
+    let head = written(&mut world, a, &[10, 20, 30]);
+    // One world stands at a time.
+    drop(world);
+
+    let (mut world, a, _) = elsewhere();
+    let seat = host(&mut world, a).feet().seat;
+    let mut stood = |quarters: i32, held: bool, footing: &str| {
+        bring(&mut world, a, &head, 60);
+        if held {
+            ask(&mut world, a, json!({"type": "build.hold", "on": true}));
+        }
+        for _ in 0..quarters {
+            ask(&mut world, a, json!({"type": "build.turn", "quarters": 1}));
+        }
+        ask(
+            &mut world,
+            a,
+            json!({"type": "build.meet", "footing": footing}),
+        );
+        world.live(0.5);
+        ask(&mut world, a, json!({"type": "build.stand"}));
+        world.live(0.5);
+        let stands = stands_in(&mut world, a, seat);
+        ask(&mut world, a, json!({"type": "build.undo"}));
+        world.live(1.5);
+        stands
+    };
+    let first = stood(0, true, "as_is");
+    let twice_middle = |stands: [[i32; 2]; 2]| stands.map(|[low, high]| low + high);
+    for quarters in 1..=4 {
+        for held in [false, true] {
+            let now = stood(quarters, held, "as_is");
+            let (now, was) = (twice_middle(now), twice_middle(first));
+            let off = [0, 1].map(|axis| (now[axis] - was[axis]).abs());
+            assert!(
+                off.iter().all(|&off| off <= 2),
+                "{quarters} {held}: {off:?}"
+            );
+        }
+    }
+    assert_eq!(stood(4, true, "as_is"), first);
+    assert_eq!(stood(0, true, "pillars"), first);
 }
 
 /// How far the lowest cell of each column stands over the ground under it,

@@ -281,7 +281,7 @@ pub const BRING: &str = "bring";
 /// walked what was there goes on from where it is, its tool in its hand,
 /// and what both builds hold stands where it stood.
 pub const ALONE: &str = "alone";
-/// `build.turn`: turns the build in hand so many quarters.
+/// `build.turn`: turns the build in hand so many quarters, round its middle.
 pub const TURN: &str = "turn";
 /// `build.shift`: moves the build in hand, in blocks along each way of the
 /// seat.
