@@ -92,7 +92,7 @@ fn build() -> Build {
             (PartId(n), part(shape, [away * 1.3 - 4.0, -away, 0.25]))
         })
         .collect();
-    assert_eq!(build.take_parts(&parts), 0);
+    build.take_parts(&parts);
     build.ground = Some(Ground {
         corner: [-40, -20],
         step: 4,
@@ -185,12 +185,28 @@ fn a_portal_leads_to_the_landmark_that_comes_with_it_or_nowhere() {
         rim: 0,
     });
     let mut alone = Build::new(1);
-    assert_eq!(
-        alone.take_parts(&[(PartId(1), part(door, [0.0; 3]))]),
-        1,
-        "it led to what stays"
-    );
+    alone.take_parts(&[(PartId(1), part(door, [0.0; 3]))]);
+    let Shape::Portal(portal) = alone.parts()[0].shape else {
+        panic!("no portal");
+    };
+    assert_eq!(portal.to, None, "it led to what stays");
     assert!(read(&alone.write(&[]).unwrap()).is_ok());
+}
+
+#[test]
+fn a_build_carried_leaves_its_landmarks_and_its_portals() {
+    let build = build();
+    let carried = build.to_carry();
+    let left = build.parts().len() - carried.parts().len();
+    assert_eq!(left, 3, "a landmark and two portals");
+    assert!(
+        carried
+            .parts()
+            .iter()
+            .all(|part| !part.shape.is_of_the_place())
+    );
+    assert_eq!(carried.files(), build.files());
+    assert_eq!(carried.solid(), build.solid());
 }
 
 #[test]

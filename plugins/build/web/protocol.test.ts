@@ -40,7 +40,7 @@ describe('building at the seam', () => {
 	});
 
 	test('reads what was copied', () => {
-		const copied = { cells: 9, parts: 1, astray: 0, cut: true, files: ['a.png'] };
+		const copied = { cells: 9, parts: 1, cut: true, files: ['a.png'] };
 		expect(parseCopied({ type: 'build.copied', ...copied })).toEqual({ ...copied, inside: [] });
 		expect(parseCopied({ ...copied, files: [3] })).toBeNull();
 		expect(parseCopied({ ...copied, cut: undefined })).toBeNull();

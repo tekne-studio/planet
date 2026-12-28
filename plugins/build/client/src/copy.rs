@@ -7,6 +7,7 @@
 
 use buildfile::{Build, Ground};
 use client::{Feet, Host, PartId, Seat};
+use part::Part;
 use topology::SurfacePoint;
 use voxel::{Cell, Span};
 
@@ -55,9 +56,6 @@ pub fn shown(feet: Feet, reach: u32) -> Span {
 #[derive(Clone, Debug)]
 pub struct Copied {
     pub build: Build,
-    /// Portals that lead to a landmark that stays behind: here they lead
-    /// nowhere.
-    pub astray: usize,
     /// Whether something built goes on past the reach, and is cut there.
     pub cut: bool,
 }
@@ -75,8 +73,8 @@ pub struct Copying {
 }
 
 impl Copying {
-    /// Copies the cells within reach of a body's feet, and the parts if
-    /// asked.
+    /// Copies the cells within reach of a body's feet, and if asked the
+    /// parts, but those that belong to the place.
     pub fn of(
         feet: Feet,
         reach: u32,
@@ -87,10 +85,12 @@ impl Copying {
         if !host.cells().come() || host.cells().wanting(feet.seat, span) {
             return Err(Refusal::Far);
         }
-        Copying::taken(feet.seat, span, under(feet), with_parts, host)
+        let goes = |part: &Part| with_parts && !part.shape.is_of_the_place();
+        Copying::taken(feet.seat, span, under(feet), goes, host)
     }
 
-    /// Copies all that stands where a build is seen alone, counted from
+    /// Copies all that stands where a build is seen alone, the landmarks and
+    /// the portals its file came with among it, counted from
     /// where the one that came stands, or from over the middle of the floor.
     /// Over the ground that one came with, it says that ground again, so a
     /// file opened and saved meets a hill as it did.
@@ -100,7 +100,7 @@ impl Copying {
             max: [i32::MAX / 2; 3],
         };
         let origin = stood.as_ref().map_or(under(home), |stood| stood.at);
-        let mut copying = Copying::taken(home.seat, everywhere, origin, true, host)?;
+        let mut copying = Copying::taken(home.seat, everywhere, origin, |_| true, host)?;
         if let Some(stood) = &stood {
             copying.copied.build.generator = stood.generator;
         }
@@ -108,13 +108,13 @@ impl Copying {
         Ok(copying)
     }
 
-    /// Copies the cells of a box, and the parts whose anchor is in it if
-    /// asked, counted from a cell.
+    /// Copies the cells of a box, and the parts that go whose anchor is in
+    /// it, counted from a cell.
     fn taken(
         seat: Seat,
         span: Span,
         origin: [i32; 3],
-        with_parts: bool,
+        goes: impl Fn(&Part) -> bool,
         host: &Host<'_>,
     ) -> Result<Copying, Refusal> {
         let (cells, parts) = (host.cells(), host.parts());
@@ -131,11 +131,11 @@ impl Copying {
             }
         }
         // A part goes when its anchor is in the box: a part is never cut.
-        let taken: Vec<(PartId, part::Part)> = parts
+        let taken: Vec<(PartId, Part)> = parts
             .all()
             .filter(|(_, on, part)| {
                 let [u, v, _] = part.pose.at;
-                with_parts && *on == seat && span.contains([span_floor(u), span_floor(v), 0])
+                goes(part) && *on == seat && span.contains([span_floor(u), span_floor(v), 0])
             })
             .map(|(id, _, part)| {
                 let mut part = *part;
@@ -148,7 +148,7 @@ impl Copying {
         if taken.len() > buildfile::PARTS {
             return Err(Refusal::Size);
         }
-        let astray = build.take_parts(&taken);
+        build.take_parts(&taken);
         let Some([low, high]) = columns(&build) else {
             return Err(Refusal::Nothing);
         };
@@ -164,7 +164,7 @@ impl Copying {
                 heights: Vec::with_capacity((across(0) * across(1)) as usize),
             },
             rows: across(1),
-            copied: Copied { build, astray, cut },
+            copied: Copied { build, cut },
         })
     }
 

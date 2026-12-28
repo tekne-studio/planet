@@ -500,19 +500,13 @@ fn a_portal_a_file_brings_is_saved_back_leading_to_the_same_landmark() {
     host.place_part(home.seat, stands(0.0, Shape::Portal(portal)))
         .unwrap();
     let (gathered, once) = save(&mut alone);
-    assert_eq!(
-        (&gathered["parts"], &gathered["astray"]),
-        (&3.into(), &0.into())
-    );
+    assert_eq!(gathered["parts"], 3);
 
     let mut again = client();
     again.stand_alone(LAND).unwrap();
     see(&mut again, &once);
     let (gathered, twice) = save(&mut again);
-    assert_eq!(
-        (&gathered["parts"], &gathered["astray"]),
-        (&3.into(), &0.into())
-    );
+    assert_eq!(gathered["parts"], 3);
     let read = opened(&twice);
     assert_eq!(opened(&once).parts(), read.parts());
     let leads = read.parts().iter().find_map(|part| match part.shape {

@@ -164,24 +164,35 @@ impl Build {
 
     /// Takes the parts of a world, each under its name there and posed from
     /// the origin. A portal goes on leading to a landmark that comes with
-    /// it. How many lead to one that does not, and so lead nowhere here.
-    pub fn take_parts(&mut self, parts: &[(PartId, Part)]) -> usize {
+    /// it, and to nowhere when that does not.
+    pub fn take_parts(&mut self, parts: &[(PartId, Part)]) {
         let landmarks: BTreeMap<PartId, PartId> = (parts.iter().zip(1..))
             .filter(|((_, part), _)| matches!(part.shape, Shape::Landmark(_)))
             .map(|(&(id, _), place)| (id, PartId(place)))
             .collect();
-        let mut astray = 0;
         self.parts = (parts.iter())
             .map(|&(_, mut part)| {
                 if let Shape::Portal(portal) = &mut part.shape {
-                    let led = portal.to.is_some();
                     portal.to = portal.to.and_then(|to| landmarks.get(&to).copied());
-                    astray += usize::from(led && portal.to.is_none());
                 }
                 part
             })
             .collect();
-        astray
+    }
+
+    /// Its parts that go wherever it is copied to, in their order: all but
+    /// those that belong to the place it stood at.
+    pub fn carried(&self) -> impl Iterator<Item = &Part> {
+        let parts = self.parts.iter();
+        parts.filter(|part| !part.shape.is_of_the_place())
+    }
+
+    /// The same with those parts alone.
+    pub fn to_carry(&self) -> Build {
+        Build {
+            parts: self.carried().copied().collect(),
+            ..self.clone()
+        }
     }
 
     /// Whether it holds nothing: no cell and no part.

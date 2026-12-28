@@ -4,7 +4,7 @@ import type { Seam } from '$lib/plugins/plugin';
 import { FORMAT, aloneFile, buildFile, nameOf, openFile, send } from './file';
 import type { Copied } from './protocol';
 
-const copied: Copied = { cells: 9, parts: 2, astray: 0, cut: false, files: ['aa.webp', 'bb.png'], inside: [] };
+const copied: Copied = { cells: 9, parts: 2, cut: false, files: ['aa.webp', 'bb.png'], inside: [] };
 const bytes: Record<string, number[]> = { 'asset://aa.webp': [1, 2, 3], 'asset://bb.png': [4, 5] };
 
 /** A seam whose engine answers what it is asked with one event each, the last again, and what it was asked. */
@@ -59,7 +59,7 @@ describe('a build opened from a file', () => {
 	// The hash of the bytes 1, 2, 3.
 	const name = '039058c6f2c0cb492c533b0a4d14ef77cc0f78abccced5287d84a1a2011cfb81.png';
 	const file = (inside: number[]) => new Blob([new Uint8Array(100), new Uint8Array(inside)]);
-	const holds = { cells: 9, parts: 1, astray: 0, cut: false, files: [name], inside: [[100, 3]] };
+	const holds = { cells: 9, parts: 1, cut: false, files: [name], inside: [[100, 3]] };
 
 	/** A seam whose engine asks for the whole head first, then reads it. */
 	function reading(sent: string[] = [], held = false) {

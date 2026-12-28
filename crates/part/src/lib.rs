@@ -197,6 +197,13 @@ impl core::fmt::Debug for Name {
 }
 
 impl Shape {
+    /// Whether it belongs to the place it stands at and not to what is built
+    /// there: a landmark names the place and a portal leads to one, so
+    /// neither goes where a build is copied to.
+    pub fn is_of_the_place(&self) -> bool {
+        matches!(self, Shape::Landmark(_) | Shape::Portal(_))
+    }
+
     /// Whether what is drawn of it fills its box, so its box is what an eye
     /// sees of it: a cube, a picture, a cabinet, hiding what is behind it
     /// unless the paint of a cube is glass. A model, a landmark and a

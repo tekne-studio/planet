@@ -141,7 +141,7 @@ fn what_stands_around_the_body_is_copied_whatever_volume_holds_it() {
     assert_eq!(
         copied,
         vec![json!({
-            "type": "build.copied", "cells": 101, "parts": 4, "astray": 1,
+            "type": "build.copied", "cells": 101, "parts": 1,
             "cut": false, "files": files
         })]
     );
@@ -166,15 +166,12 @@ fn what_stands_around_the_body_is_copied_whatever_volume_holds_it() {
     for x in -50..=50 {
         assert_eq!(build.cell([x, 0, 3]).paint(), Some(70), "{x}");
     }
-    let parts = build.parts();
-    assert_eq!(parts[0].pose.at, [2.25, -3.5, 0.0]);
-    assert_eq!(parts[3].pose.at, [0.0, 7.0, 1.0]);
-    let led = |at: usize| match parts[at].shape {
-        Shape::Portal(portal) => portal.to,
-        _ => panic!("no portal"),
+    // The picture alone: the landmarks and the portals are the place's.
+    let [picture] = build.parts() else {
+        panic!("{:?}", build.parts());
     };
-    // The one star that came is the first part; the other stayed.
-    assert_eq!((led(1), led(2)), (Some(PartId(1)), None));
+    assert_eq!(picture.shape, Shape::Image(media));
+    assert_eq!(picture.pose.at, [0.0, 7.0, 1.0]);
 
     // The ground under it is the world's, counted from the feet.
     let ground = build.ground.expect("a ground");

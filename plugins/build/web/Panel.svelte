@@ -197,7 +197,6 @@
 	{#if copied}
 		<p role="status">{t('copy.holds', { cells: n(copied.cells), parts: n(copied.parts) })}</p>
 		{#if copied.cut}<Alert variant="info">{t('copy.cut')}</Alert>{/if}
-		{#if copied.astray}<Alert variant="info">{t('copy.astray', { n: copied.astray })}</Alert>{/if}
 	{/if}
 {/snippet}
 

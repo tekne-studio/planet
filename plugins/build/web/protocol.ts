@@ -72,12 +72,10 @@ export interface History {
 	redo: boolean;
 }
 
-/** `build.copied`: what was copied, and what of it does not come. */
+/** `build.copied`: what was copied, as it is laid again: its landmarks and its portals stay where they are. */
 export interface Copied {
 	cells: number;
 	parts: number;
-	/** Portals that lead to a landmark that stays behind, and so lead nowhere in the copy. */
-	astray: number;
 	/** Whether something built goes on past the reach, and is cut there. */
 	cut: boolean;
 	/** The files its parts show, `<sha256>.<kind>`, in the order they go in the file. */
@@ -169,12 +167,12 @@ export function parseCuts(event: Record<string, unknown>): Cuts | null {
 
 /** Reads a `copied` event. Null for one that does not say what was copied. */
 export function parseCopied(event: Record<string, unknown>): Copied | null {
-	const { cells, parts, astray, cut, files } = event;
-	if (typeof cells !== 'number' || typeof parts !== 'number' || typeof astray !== 'number' || typeof cut !== 'boolean') return null;
+	const { cells, parts, cut, files } = event;
+	if (typeof cells !== 'number' || typeof parts !== 'number' || typeof cut !== 'boolean') return null;
 	if (!Array.isArray(files) || !files.every((name) => typeof name === 'string')) return null;
 	const inside = event.inside ?? [];
 	if (!Array.isArray(inside) || !inside.every(isRange)) return null;
-	return { cells, parts, astray, cut, files, inside };
+	return { cells, parts, cut, files, inside };
 }
 
 const isRange = (value: unknown): value is [number, number] =>

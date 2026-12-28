@@ -48,8 +48,8 @@
 //! {"type":"build.stroke","size":[12,1,5]}
 //! {"type":"build.refused","reason":"sea"}
 //! {"type":"build.history","undo":true,"redo":false}
-//! {"type":"build.copied","cells":9120,"parts":3,"astray":0,"cut":false,"files":["<sha256>.webp"]}
-//! {"type":"build.gathered","cells":9120,"parts":3,"astray":0,"cut":false,"files":["<sha256>.webp"]}
+//! {"type":"build.copied","cells":9120,"parts":3,"cut":false,"files":["<sha256>.webp"]}
+//! {"type":"build.gathered","cells":9120,"parts":3,"cut":false,"files":["<sha256>.webp"]}
 //! {"type":"build.unsaved","on":true,"at":7}
 //! {"type":"build.written","head":"iUJMRA0K..."}
 //! {"type":"build.needs","bytes":9120}
@@ -246,9 +246,9 @@ pub const OUTLINE: &str = "outline";
 /// blocks each way along the ground, or with `null` shows it no more. The
 /// reach on offer nearest to it is taken, and the copy uses it.
 pub const REACH: &str = "reach";
-/// `build.copy`: copies every cell within reach of the body, and every part
-/// unless asked for the cells alone,
-/// answered with [`COPIED`] once the ground under them is read. It changes
+/// `build.copy`: copies every cell within reach of the body, and unless asked
+/// for the cells alone every part but the landmarks and the portals, which
+/// belong to the place, answered with [`COPIED`] once the ground under them is read. It changes
 /// nothing in the world. A builder's and an admin's, whoever built what
 /// stands there.
 pub const COPY: &str = "copy";
@@ -273,7 +273,8 @@ pub const WRITE: &str = "write";
 /// refused, and then what was copied before stays.
 pub const READ: &str = "read";
 /// `build.bring`: takes what was copied in hand, to stand it: it is shown
-/// see-through around the body, and goes where the body does.
+/// see-through around the body, and goes where the body does. The landmarks
+/// and the portals a file holds are no part of it.
 pub const BRING: &str = "bring";
 /// `build.alone`: shows what was copied, or read from a file, alone on a
 /// floor, in place of what was shown before: in a client that shows what is
@@ -319,10 +320,9 @@ pub const REFUSED: &str = "refused";
 /// `build.history`: whether there is a change to take back and one to put
 /// back, whenever that changes.
 pub const HISTORY: &str = "history";
-/// `build.copied`: what was copied: how many cells and parts, how many
-/// portals lead to a landmark that is not among them, whether something
-/// built goes on past the reach and is cut there, and the files the parts
-/// show, by name; with, for a build read from a file, the first byte and
+/// `build.copied`: what was copied: how many cells and parts it lays,
+/// whether something built goes on past the reach and is cut there, and the
+/// files the parts show, by name; with, for a build read from a file, the first byte and
 /// how many of each in it.
 pub const COPIED: &str = "copied";
 /// `build.gathered`: all that stands alone, said as what was copied is, to
@@ -468,7 +468,6 @@ struct Empty {}
 struct Taken {
     cells: usize,
     parts: usize,
-    astray: usize,
     cut: bool,
     files: Vec<String>,
     /// Where each is in the file it was read from: its first byte, and how
@@ -478,12 +477,11 @@ struct Taken {
 }
 
 impl Taken {
-    fn of(copied: &Copied, inside: Vec<[u64; 2]>) -> Taken {
+    fn of(copied: &Copied, parts: usize, inside: Vec<[u64; 2]>) -> Taken {
         let build = &copied.build;
         Taken {
             cells: build.solid(),
-            parts: build.parts().len(),
-            astray: copied.astray,
+            parts,
             cut: copied.cut,
             files: build.files(),
             inside,
@@ -1091,7 +1089,8 @@ impl Build {
 
     /// Keeps what was copied, and says what it is.
     fn take_copied(&mut self, copied: Copied, inside: Vec<[u64; 2]>, host: &mut Host<'_>) {
-        host.emit(COPIED, &Taken::of(&copied, inside));
+        let parts = copied.build.carried().count();
+        host.emit(COPIED, &Taken::of(&copied, parts, inside));
         self.copied = Some(copied);
     }
 
@@ -1115,7 +1114,6 @@ impl Build {
         let inside = inside.ok_or(Refusal::Damaged)?;
         let copied = Copied {
             build: opened.build,
-            astray: 0,
             cut: false,
         };
         self.copying = None;
@@ -1132,7 +1130,11 @@ impl Build {
             return Err(Refusal::Busy);
         }
         let copied = self.copied.as_ref().ok_or(Refusal::Nothing)?;
-        self.standing = Some(Standing::of(copied.build.clone()));
+        let build = copied.build.to_carry();
+        if build.is_empty() {
+            return Err(Refusal::Nothing);
+        }
+        self.standing = Some(Standing::of(build));
         self.cancel();
         self.reaching = false;
         self.set_cut(None, host);
@@ -1237,7 +1239,8 @@ impl Build {
         let home = host.alone_over().ok_or(Refusal::World)?;
         let mut copying = Copying::whole(home, self.stood.clone(), host)?;
         let copied = copying.more(host, usize::MAX).ok_or(Refusal::Busy)?;
-        host.emit(GATHERED, &Taken::of(&copied, Vec::new()));
+        let parts = copied.build.parts().len();
+        host.emit(GATHERED, &Taken::of(&copied, parts, Vec::new()));
         self.whole = Some((copied, host.history_mark()));
         Ok(())
     }
@@ -1336,12 +1339,12 @@ impl Build {
     /// bytes of the files it shows, which are `lengths` long. What was
     /// gathered is saved then.
     fn write(&mut self, lengths: &[u64], whole: bool, host: &mut Host<'_>) {
-        let (copied, mark) = match (whole, &self.whole, &self.copied) {
-            (true, Some((copied, mark)), _) => (copied, Some(*mark)),
-            (false, _, Some(copied)) => (copied, None),
+        let (written, mark) = match (whole, &self.whole, &self.copied) {
+            (true, Some((all, mark)), _) => (all.build.write(lengths), Some(*mark)),
+            (false, _, Some(copied)) => (copied.build.to_carry().write(lengths), None),
             _ => return refuse(host, Refusal::Nothing),
         };
-        match copied.build.write(lengths) {
+        match written {
             Ok(head) => {
                 if mark.is_some() {
                     self.saved = mark;

@@ -139,12 +139,26 @@ fn carried() -> (String, Opened) {
     ask(&mut world, a, json!({"type": "build.reach", "reach": 32}));
     ask(&mut world, a, json!({"type": "build.copy"}));
     world.live(0.5);
-    let said = heard(&mut world, a, "copied");
-    assert_eq!(said[0]["astray"], 0, "{said:?}");
     let head = written(&mut world, a, &[10, 20, 30]);
     let bytes = build_client::from_base64(&head).unwrap();
     let opened = buildfile::open(&bytes, bytes.len() as u64 + 60).unwrap();
     (head, opened)
+}
+
+/// The same file with a landmark in it and a portal that leads to it, as one
+/// made of a space may hold.
+fn with_a_way(carried: &Opened) -> String {
+    let mut build = carried.build.clone();
+    let mut star = build.parts()[0];
+    star.shape = Shape::Landmark(Name::new("square").unwrap());
+    let mut ring = star;
+    ring.shape = Shape::Portal(Portal {
+        to: Some(PartId(1)),
+        rim: 20,
+    });
+    let picture = build.parts()[0];
+    build.take_parts(&[(PartId(1), star), (PartId(2), picture), (PartId(3), ring)]);
+    build_client::base64(&build.write(&[10, 20, 30]).unwrap())
 }
 
 /// A world of another seed and another generator, and two builders by a
@@ -196,7 +210,8 @@ fn quarter([x, y, z]: [i32; 3]) -> [i32; 3] {
 
 #[test]
 fn a_build_is_carried_to_another_world_and_taken_back_whole() {
-    let (head, carried) = carried();
+    let (_, carried) = carried();
+    let head = with_a_way(&carried);
     let (mut world, a, b) = elsewhere();
     let feet = host(&mut world, a).feet();
     let (seat, point) = (feet.seat, feet.point);
@@ -204,6 +219,7 @@ fn a_build_is_carried_to_another_world_and_taken_back_whole() {
 
     bring(&mut world, a, &head, 60);
     let copied = heard(&mut world, a, "copied");
+    assert_eq!(copied[0]["parts"], 1, "what will be laid is counted");
     let inside = copied[0]["inside"].as_array().unwrap();
     let start = build_client::from_base64(&head).unwrap().len();
     assert_eq!(inside[0], json!([start, 10]));
@@ -245,29 +261,11 @@ fn a_build_is_carried_to_another_world_and_taken_back_whole() {
     }
     assert_eq!(stands.len(), build.len());
 
-    // Its parts, under names of this world, the portal to its own landmark.
-    let parts: Vec<(PartId, Part)> = (host(&mut world, b).parts().all())
-        .map(|(id, _, part)| (id, *part))
+    // Its picture, and neither the landmark nor the portal.
+    let parts: Vec<Shape> = (host(&mut world, b).parts().all())
+        .map(|(.., part)| part.shape)
         .collect();
-    assert_eq!(parts.len(), 3);
-    let star = parts
-        .iter()
-        .find(|(_, part)| matches!(part.shape, Shape::Landmark(_)));
-    let star = host(&mut world, b)
-        .parts()
-        .known_as(star.unwrap().0)
-        .unwrap();
-    let led = parts.iter().find_map(|(_, part)| match part.shape {
-        Shape::Portal(portal) => Some(portal.to),
-        _ => None,
-    });
-    let led = led.unwrap().expect("it leads somewhere");
-    assert_eq!(led, PartId(star));
-    assert!(
-        parts
-            .iter()
-            .any(|(_, part)| part.shape == Shape::Image(PICTURE))
-    );
+    assert_eq!(parts, [Shape::Image(PICTURE)]);
 
     // One undo takes it back whole, for both, and one redo stands it again.
     ask(&mut world, a, json!({"type": "build.undo"}));
@@ -281,7 +279,39 @@ fn a_build_is_carried_to_another_world_and_taken_back_whole() {
     ask(&mut world, a, json!({"type": "build.redo"}));
     world.live(1.5);
     assert_eq!(solid(world.client(b), seat), stands);
-    assert_eq!(host(&mut world, b).parts().all().count(), 3);
+    assert_eq!(host(&mut world, b).parts().all().count(), 1);
+
+    // Written to a file from here, it holds what was laid and no more.
+    let again = written(&mut world, a, &[10, 20, 30]);
+    let bytes = build_client::from_base64(&again).unwrap();
+    let again = buildfile::open(&bytes, bytes.len() as u64 + 60).unwrap();
+    assert_eq!(again.build.parts(), carried.build.parts());
+}
+
+#[test]
+fn a_file_of_a_landmark_alone_is_read_and_lays_nothing() {
+    let mut build = buildfile::Build::new(1);
+    let star = Part {
+        shape: Shape::Landmark(Name::new("square").unwrap()),
+        pose: PartPose::upright([0.0; 3], [2.0; 3]),
+        paint: 3,
+        solid: false,
+        shine: 0.0,
+        reach_m: 0.0,
+        name: None,
+        muted: false,
+        volume: 0.0,
+    };
+    build.take_parts(&[(PartId(1), star)]);
+    let head = build_client::base64(&build.write(&[]).unwrap());
+    let mut world = World::found();
+    let a = world.enter(Level::Builder, LAND);
+    world.live(0.5);
+    world.client(a).drain_events();
+    bring(&mut world, a, &head, 0);
+    let said = said(&mut world, a);
+    assert_eq!(named(&said, "copied")[0]["parts"], 0);
+    assert_eq!(named(&said, "refused")[0]["reason"], "nothing");
 }
 
 #[test]
