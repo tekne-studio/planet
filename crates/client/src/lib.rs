@@ -1446,7 +1446,10 @@ impl Client {
     /// of it the eye is on, or goes back to turning about it, every plugin
     /// putting down what it had in hand. Nothing where nothing is seen alone.
     pub fn walk_alone(&mut self, on: bool) {
-        if self.alone.is_some() && !on {
+        // Entered before it was ever seen from the eye, it is walked from its
+        // first frame, and what was in hand was of the one before all the same.
+        let fresh = self.alone.as_mut().is_some_and(Alone::take_fresh);
+        if fresh || (self.alone.is_some() && !on) {
             let (plugins, lent) = self.lend();
             plugins.rest(lent);
         }

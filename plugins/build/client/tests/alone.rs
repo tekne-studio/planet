@@ -212,6 +212,16 @@ fn a_body_walks_the_floor_is_stopped_by_the_build_and_comes_back_when_it_falls()
     assert_eq!(alone.host("build").feet().height_m, start.height_m);
 }
 
+#[test]
+fn one_entered_before_it_is_first_seen_is_walked_from_the_first_frame() {
+    let mut alone = client();
+    alone.stand_alone(LAND).unwrap();
+    alone.walk_alone(true);
+    assert_eq!(walked(&mut alone), Some(true));
+    lived(&mut alone, &mut Input::default());
+    assert!(!alone.is_orbiting(), "the first frame took the body out");
+}
+
 fn command(client: &mut Client, body: Value) {
     client.command_json(&body.to_string());
 }
