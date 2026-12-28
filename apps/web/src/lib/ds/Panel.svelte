@@ -1,9 +1,11 @@
 <script lang="ts">
 	import type { Snippet } from 'svelte';
 
-	// A bordered box that floats over the engine canvas. It positions itself in
-	// a corner of the nearest positioned ancestor, or in its middle, as wide as
-	// its content up to a page. A large panel is a middle one of a fixed
+	// A bordered box that floats over the engine canvas. It stands at the side,
+	// under the row of buttons that opens it and short of the row at the foot;
+	// on a narrow screen along the foot, over half of what is seen at most.
+	// Or in the top left corner, or in the middle, as wide as its content up
+	// to a page. A large panel is a middle one of a fixed
 	// size, a page wide and most of the height, whatever it shows: one with
 	// sections keeps still as they change. On a phone it is the whole screen.
 	// Its title row stays while what is under it scrolls, once it does not
@@ -15,18 +17,16 @@
 		title: string;
 		/** Sits opposite the title, for example a way out. */
 		aside?: Snippet;
-		corner?: 'top-left' | 'top-right' | 'bottom-left' | 'bottom-right' | 'middle';
-		/** Placed under the row of buttons in its top corner, which opened it. */
-		under?: boolean;
+		corner?: 'top-left' | 'side' | 'middle';
 		/** In the middle at a fixed size, the whole screen on a phone. */
 		large?: boolean;
 		children: Snippet;
 	}
 
-	let { title, aside, corner = 'top-left', under = false, large = false, children }: Props = $props();
+	let { title, aside, corner = 'top-left', large = false, children }: Props = $props();
 </script>
 
-<section class="panel panel--{large ? 'middle' : corner}" class:panel--under={under && !large} class:panel--large={large}>
+<section class="panel panel--{large ? 'middle' : corner}" class:panel--large={large}>
 	<header>
 		<h2>{title}</h2>
 		{#if aside}{@render aside()}{/if}
@@ -67,42 +67,23 @@
 		top: var(--sp-4);
 		left: var(--sp-4);
 	}
-	.panel--top-right {
-		top: var(--sp-4);
-		right: var(--sp-4);
-	}
-	/* A panel stops short of the row of buttons in the corners across from
-	   it, so a tall one never covers a button: it scrolls instead. */
-	.panel--top-left,
-	.panel--top-right {
+	/* It stops short of the button at the foot of its corner. */
+	.panel--top-left {
 		max-height: calc(100% - 2 * var(--sp-4) - var(--sp-5) - var(--control-h) - 2 * var(--bw));
 	}
-	.panel--bottom-left,
-	.panel--bottom-right {
-		max-height: calc(100% - 3 * var(--sp-4) - var(--control-h) - 2 * var(--bw));
-	}
-	/* Under the row of buttons that opened it, and short of the row in the
-	   bottom corners, so a tall one covers neither. */
-	.panel--under {
+	.panel--side {
 		top: calc(2 * var(--sp-4) + var(--control-h) + 2 * var(--bw));
+		right: var(--sp-4);
 		max-height: calc(100% - 3 * var(--sp-4) - var(--sp-5) - 2 * var(--control-h) - 4 * var(--bw));
 	}
-	/* A phone is too narrow for a panel beside the row of buttons across
-	   from it: on a touch screen every top panel stands under the rows. */
-	@media (pointer: coarse) {
-		.panel--top-left,
-		.panel--top-right {
-			top: calc(2 * var(--sp-4) + var(--control-h) + 2 * var(--bw));
-			max-height: calc(100% - 3 * var(--sp-4) - var(--sp-5) - 2 * var(--control-h) - 4 * var(--bw));
+	@media (max-width: 640px) {
+		.panel--side {
+			top: auto;
+			bottom: var(--sp-4);
+			left: var(--sp-4);
+			width: auto;
+			max-height: 56%;
 		}
-	}
-	.panel--bottom-left {
-		bottom: var(--sp-4);
-		left: var(--sp-4);
-	}
-	.panel--bottom-right {
-		bottom: var(--sp-4);
-		right: var(--sp-4);
 	}
 	/* In the middle, short of the rows of buttons above and below it. */
 	.panel--middle {

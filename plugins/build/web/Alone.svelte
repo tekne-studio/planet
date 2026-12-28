@@ -1,5 +1,5 @@
 <script lang="ts">
-	import { Alert, Badge, Button, Dialog, Panel, RenameField } from '$lib/ds';
+	import { Alert, Badge, Bar, Button, Dialog, IconButton, Menu, RenameField } from '$lib/ds';
 	import { Refused } from '$lib/instance';
 	import type { AloneProps } from '$lib/plugins/plugin';
 	import { onMount } from 'svelte';
@@ -11,8 +11,9 @@
 	// handed over by a world, or begun from nothing, and saved to a file of
 	// its own. The file it came from is never written. What changes it is the
 	// plugin's own layer, beside this. A space is a build that has a home: it
-	// opens with its own file, is named here, and is saved there.
-	let { seam, give, walks, walk, touch, handed, back, file, space }: AloneProps = $props();
+	// opens with its own file, is named here, and is saved there. It is the
+	// page's bar, and under it what went wrong and how to begin.
+	let { seam, give, walk, touch, file, space }: AloneProps = $props();
 
 	let name = $derived(space?.name ?? '');
 	let naming = $state(false);
@@ -25,11 +26,7 @@
 	/** Whether it came from a world and is in no file yet. */
 	let fresh = $state(false);
 	const unsaved = $derived(changed || fresh);
-	// What went wrong is said here, whatever is in hand meanwhile.
-	$effect(() => {
-		if (failed || unkept) back();
-	});
-	const help = $derived(walks ? 'alone.walk' : begun ? 'alone.help' : space ? 'space.empty' : 'alone.empty');
+	const hint = $derived(space ? 'space.empty' : 'alone.empty');
 	let busy = $state<'open' | 'save' | 'keep' | null>(null);
 	let failed = $state<Refusal | 'unread' | null>(null);
 	/** Why mundos did not take the space, in words; empty when it did. */
@@ -49,7 +46,8 @@
 			const { along } = await openFile(seam, from);
 			for (const [name, held] of along) give(name, held);
 			await seeAlone(seam);
-			[begun, fresh] = [true, handed];
+			// Opened in a space, a file is not the space until it is saved.
+			[begun, fresh] = [true, handed || (space !== null && from !== file)];
 			space?.stands();
 		} catch (error) {
 			failed = parseRefused({ reason: error instanceof Refused ? error.code : 'damaged' }) ?? 'damaged';
@@ -118,8 +116,9 @@
 
 	/** Opens a file, once losing what is not saved is agreed to. */
 	function choose(from: Blob | undefined) {
-		if (!from || busy || space) return;
-		if (!unsaved) return void open(from);
+		if (!from || busy) return;
+		// What it takes the place of is asked about: work not saved, or a whole space.
+		if (!unsaved && !(space && begun)) return void open(from);
 		[next, asking] = [from, true];
 	}
 
@@ -166,37 +165,43 @@
 	}}
 />
 
-{#if !handed}
-	<Panel {title} corner="top-right">
-		{#snippet aside()}
-			<span role="status">{#if unsaved}<Badge variant="solid">{t('alone.unsaved')}</Badge>{/if}</span>
-		{/snippet}
-		{#if space}
-			{#if naming}
-				<RenameField value={name} label={t('space.name')} placeholder={t('space.unnamed')} maxlength={80} onCommit={rename} onDone={() => (naming = false)} />
-			{:else}
-				<Button variant="ghost" type="button" onclick={() => (naming = true)}>{t(name ? 'space.rename' : 'space.give')}</Button>
-			{/if}
+<Bar label={title}>
+	{#if space}
+		<IconButton icon="chevron-left" label={t('space.list')} href={space.list} />
+		{#if naming}
+			<RenameField value={name} label={t('space.name')} placeholder={t('space.unnamed')} maxlength={80} onCommit={rename} onDone={() => (naming = false)} />
+		{:else}
+			<button type="button" class="name" data-name title={t(name ? 'space.rename' : 'space.give')} onclick={() => (naming = true)}>{title}</button>
 		{/if}
-		<p>{t(touch ? `${help}.touch` : help)}</p>
-		{#if failed}<Alert variant="info">{t(failed === 'unread' ? 'alone.unread' : `refused.${failed}`)}</Alert>{/if}
-		{#if unkept}<Alert variant="info">{unkept}</Alert>{/if}
-		<div class="actions">
-			{#if space}
-				<Button variant={unsaved ? 'primary' : 'ghost'} type="button" disabled={!begun || !unsaved || busy === 'open'} loading={busy === 'keep'} onclick={keep}>{t('space.save')}</Button>
-				<Button variant="ghost" type="button" disabled={!begun || busy === 'keep'} loading={busy === 'save'} onclick={save}>{t('space.file')}</Button>
-				<a href={space.list}>{t('space.list')}</a>
-			{:else}
-			<Button variant="ghost" type="button" disabled={busy === 'save'} loading={busy === 'open'} onclick={() => picker?.click()}>{t('alone.choose')}</Button>
-			<Button variant={unsaved ? 'primary' : 'ghost'} type="button" disabled={!begun || busy === 'open'} loading={busy === 'save'} onclick={save}>{t('alone.save')}</Button>
-			{/if}
-		</div>
-	</Panel>
-{/if}
+	{:else}
+		<span data-name>{title}</span>
+	{/if}
+	<span class="state" role="status">
+		{#if unsaved}<Badge variant="solid">{t('alone.unsaved')}</Badge>{:else if space && begun}{t('space.saved')}{/if}
+	</span>
+	{#if space}
+		<Button type="button" disabled={!begun || !unsaved || busy === 'open'} loading={busy === 'keep'} onclick={keep}>{t('space.save')}</Button>
+		<Menu
+			label={t('space.more')}
+			items={[
+				{ label: t('space.file'), disabled: !begun || busy !== null, onselect: save },
+				{ label: t('alone.choose'), disabled: busy !== null, onselect: () => picker?.click() },
+				{ label: t('space.list'), href: space.list }
+			]}
+		/>
+	{:else}
+		<Button type="button" disabled={!begun || busy === 'open'} loading={busy === 'save'} onclick={save}>{t('space.save')}</Button>
+		<Menu label={t('space.more')} items={[{ label: t('alone.choose'), disabled: busy !== null, onselect: () => picker?.click() }]} />
+	{/if}
+</Bar>
+{#if failed}<div class="said"><Alert variant="info">{t(failed === 'unread' ? 'alone.unread' : `refused.${failed}`)}</Alert></div>{/if}
+{#if unkept}<div class="said"><Alert variant="info">{unkept}</Alert></div>{/if}
+{#if !begun && busy !== 'open'}<p class="said">{t(touch ? `${hint}.touch` : hint)}</p>{/if}
 <input bind:this={picker} type="file" accept=".build" hidden onchange={chosen} />
 
-<Dialog bind:open={asking} title={t('alone.lose')} confirmLabel={t('alone.lose.confirm')} danger onconfirm={() => next && open(next)}>
-	<p>{t('alone.lose.body')}</p>
+<Dialog bind:open={asking} title={t('alone.lose')} confirmLabel={t(unsaved ? 'alone.lose.confirm' : 'alone.replace.confirm')} danger={unsaved} onconfirm={() => next && open(next)}>
+	{#if unsaved}<p>{t('alone.lose.body')}</p>{/if}
+	{#if space}<p>{t('alone.replace.body')}</p>{/if}
 </Dialog>
 
 <Dialog bind:open={barred} title={t('space.unkept')} confirmLabel={t('space.file')} onconfirm={save}>
@@ -207,8 +212,32 @@
 	p {
 		margin: 0;
 	}
-	.actions {
-		display: grid;
-		gap: var(--sp-2);
+	.name {
+		min-height: inherit;
+		padding: 0;
+		border: none;
+		background: none;
+		color: var(--text);
+		font: inherit;
+		cursor: text;
+	}
+	.name:hover {
+		text-decoration: underline;
+	}
+	.name:focus-visible {
+		outline: var(--bw) solid var(--focus);
+		outline-offset: calc(-1 * var(--sp-1));
+	}
+	.state {
+		color: var(--text-muted);
+	}
+	/* What the bar has to say in full, under it. */
+	.said {
+		box-sizing: border-box;
+		max-width: var(--measure);
+		background: var(--bg-overlay);
+	}
+	p.said {
+		padding: var(--sp-2) var(--sp-3);
 	}
 </style>

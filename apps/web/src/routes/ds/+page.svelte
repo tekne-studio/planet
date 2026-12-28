@@ -20,6 +20,8 @@
 		Knob,
 		Knobs,
 		LangSwitch,
+		Bar,
+		Menu,
 		Marker,
 		MarkerCard,
 		Page,
@@ -637,7 +639,7 @@
 
 		<section>
 			<h2>Panel and Stat</h2>
-			<p class="muted">Floats in a corner of the engine canvas, or in its middle. The hatched box stands in for the canvas.</p>
+			<p class="muted">Floats at the side of the engine canvas, in its corner, or in its middle. The hatched box stands in for the canvas.</p>
 			<div class="canvas">
 				<Panel title="New planet">
 					{#snippet aside()}<a href="/ds">planet</a>{/snippet}
@@ -646,8 +648,8 @@
 						<Stat label="Altitude" value="12.5 m" />
 					</dl>
 				</Panel>
-				<Panel title="Bottom right" corner="bottom-right">
-					<p>Any corner. What does not fit scrolls under the title, which stays.</p>
+				<Panel title="Side" corner="side">
+					<p>Along the foot on a narrow screen. What does not fit scrolls under the title, which stays.</p>
 					<div>
 						{#each ['Copy and place', 'Bring', 'Cut from under', 'Delete'] as title (title)}
 							<Fold {title} group="ds-volume"><p>One at a time, whole in view.</p></Fold>
@@ -657,6 +659,29 @@
 				<Panel title="Middle" corner="middle">
 					<p>As wide as its content.</p>
 				</Panel>
+			</div>
+		</section>
+
+		<section>
+			<h2>Bar and Menu</h2>
+			<p class="muted">
+				A Bar says where one is and holds what is done there; a quiet second line carries what is read at a glance. A Menu holds what is done
+				seldom.
+			</p>
+			<div class="row">
+				<Bar label="A space">
+					<IconButton icon="chevron-left" label="Your spaces" href="/ds" />
+					<span data-name>Ema City</span>
+					<Badge variant="solid">Not saved</Badge>
+					<Button type="button">Save</Button>
+					<Menu label="More" items={[{ label: 'Save to a file' }, { label: 'Open a file', disabled: true }, { label: 'Your spaces', href: '/ds' }]} />
+				</Bar>
+				<Bar label="A world">
+					<span data-name>Planet</span>
+					<span>0-S52CTH0</span>
+					<span>11:00</span>
+					{#snippet quiet()}<span>N 0°</span><span>12.5 m</span>{/snippet}
+				</Bar>
 			</div>
 		</section>
 

@@ -11,7 +11,7 @@
 	// picked and how it stands, and why it last refused. A front end only:
 	// it shows those and asks for others, and what a click places and a
 	// drag moves is the plugin's crate's. The menu is open while the plugin
-	// says it is editing, from its button or from a key. The chart, the
+	// says it is editing, from its tool or from a key. The chart, the
 	// landmarks of the world, is anyone's: a line travels there through the
 	// engine's own `travel`, the passage a portal takes; a star on a line makes
 	// it a favourite and a house makes it the home, the world's to keep for
@@ -19,7 +19,7 @@
 	// a touch screen plays a game, the game has the glass: the menu and its
 	// buttons wait for the controls to come back. Start held at a cabinet
 	// fills a ring over the game until it starts over.
-	let { seam, builds: builder, palette, lent, touch, alone }: LayerProps = $props();
+	let { seam, builds: builder, palette, lent, touch, alone, panel }: LayerProps = $props();
 
 	let editing = $state(false);
 	let item = $state<Item | null>(null);
@@ -38,7 +38,7 @@
 	let listing = $state(false);
 	let near = $state<NearOne[]>([]);
 	/** Whether the chart is open, what it says, and what its search holds. */
-	let charting = $state(false);
+	const charting = $derived(panel === 'landmarks');
 	let landmarks = $state<LandmarkOne[]>([]);
 	let typed = $state('');
 	/** The search took the keys and the pointer from the world: closing the chart hands them back. */
@@ -58,7 +58,12 @@
 		if (!charting) return;
 		seam.command('chart');
 		const every = setInterval(() => seam.command('chart'), 2000);
-		return () => clearInterval(every);
+		return () => {
+			clearInterval(every);
+			typed = '';
+			if (released) seam.take();
+			released = false;
+		};
 	});
 
 	// Open, the list is asked for at once and then every second: the body
@@ -94,14 +99,6 @@
 		refused = null;
 		seam.command(kind, body);
 	}
-
-	function chart(on: boolean) {
-		charting = on;
-		if (on) return;
-		typed = '';
-		if (released) seam.take();
-		released = false;
-	}
 </script>
 
 {#if builder}
@@ -134,13 +131,9 @@
 		{charting}
 		{landmarks}
 		{typed}
-		onlist={(on) => {
-			listing = on;
-			if (on && !editing) ask('edit', { on: true });
-		}}
-		onchart={chart}
+		onlist={(on) => (listing = on)}
 		ongo={(place) => {
-			chart(false);
+			seam.show(null);
 			seam.core({ type: 'travel', place });
 		}}
 		onsearch={(next) => (typed = next)}
@@ -152,15 +145,11 @@
 		onhome={(id) => seam.command('home', { id })}
 		onadd={() => item && ask('take', { item, ahead: true })}
 		onclose={() => {
-			chart(false);
 			listing = false;
 			if (editing) ask('edit', { on: false });
+			else seam.show(null);
 		}}
 		onpick={(id) => ask('pick', { id })}
-		onedit={(on) => {
-			if (!on) listing = false;
-			ask('edit', { on });
-		}}
 		ontake={(next) => ask('take', { item: next })}
 		onmode={(next) => ask('mode', { mode: next })}
 		onset={(set) => ask('set', set)}

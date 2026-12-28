@@ -1,16 +1,17 @@
 <script lang="ts">
 	import type { Snippet } from 'svelte';
-	import { Badge, Button, Icon, IconButton, Input, Panel, Spinner, ThemeToggle } from '$lib/ds';
+	import { Badge, Button, Icon, IconButton, Input, Panel, Spinner } from '$lib/ds';
 	import { download, isAsset, isHeld, upload } from '$lib/files';
 	import { t } from '$lib/i18n';
 	import { Refused, builds, type Link } from '$lib/instance';
 	import { forget, keep, keeps, kept } from '$lib/kept';
-	import { plugins, type Seam } from '$lib/plugins';
+	import { plugins } from '$lib/plugins';
 	import { touch, visible } from '$lib/touch.svelte';
 	import type { Recipe } from '$lib/world';
 	import { onMount } from 'svelte';
 	import { replaceState } from '$app/navigation';
-	import { Acting } from './acts.svelte';
+	import { Frame } from './frame.svelte';
+	import { Preferences } from './preferences.svelte';
 	import ActingDrawn from './Acting.svelte';
 	import { ended } from './ended.svelte';
 	import EngineView from './EngineView.svelte';
@@ -22,62 +23,57 @@
 	import Waiting from './Waiting.svelte';
 	import Markers from './Markers.svelte';
 	import Nametags from './Nametags.svelte';
-	import Place from './Place.svelte';
 	import Settings from './Settings.svelte';
+	import Top from './Top.svelte';
 	import Touch from './Touch.svelte';
-	import { covers, weigh } from './judge';
+	import WorldBar from './WorldBar.svelte';
+	import { covers } from './judge';
 	import Buttons from './Buttons.svelte';
-	import { layerProps, type Brought, type Keeping, type LayerProps, type Reads, type Switched } from '$lib/plugins/plugin';
+	import type { Brought, Keeping, Switched } from '$lib/plugins/plugin';
 	import {
 		isPluginEvent,
 		lifeLine,
 		loadEngine,
 		NAME_CHARS,
-		type Anchor,
 		type Label,
 		type Waiting as WaitingGame,
 		type Marker,
 		type MarkerAt,
 		type Effects,
-		type Loudness,
 		type EngineEvent,
 		type Level,
-		type Mode,
 		type PeerInfo,
 		type Pet,
 		type PluginEvent,
 		type PluginOn,
-		type Presets,
 		type SessionStatus
 	} from './index';
-	import { filled, gameChosen, hiddenMarkers, living, loudnessDefaults, matching, presetName, readGame, readLoudness, readoutOn, type Game, type Picture, type PresetName } from './settings';
+	import { hiddenMarkers, living, loudnessDefaults, matching } from './settings';
 	import type { Chosen } from '$lib/avatar-view';
 	import Avatars from './Avatars.svelte';
 	import Spaces from './Spaces.svelte';
 	import type { Facts } from './facts';
 	import { askGraphics, askMachine, classify, gpuKey, weak, type Graphics as Said, type Machine } from './machine';
-	import { choices, drafted, newGpu, opens, picked, pressing, readGpu, type Draft, type Gpu, type Last, type Start, type Why } from './start';
+	import { choices, drafted, newGpu, opens, pressing, readGpu, type Draft, type Gpu, type Last, type Start, type Why } from './start';
 	import { lastStart, Started } from './started.svelte';
 	import { answered, readFlags } from './flags';
 	import { who } from './who';
 
 	// The full viewport engine and what floats over it: what a world and the
-	// founding screen share. In the top right corner a bar of icons, each a
-	// panel: who is here and the settings, which hold the picture, the
-	// sound, the game, the plugins and the language; then the theme. Under it, the line that
-	// says where the body is. One thing is open at a time: a panel, or the
-	// hand of one plugin, which the engine keeps; a panel opening puts the
-	// hand down, and a plugin taking the pointer closes the panel. The help
-	// is one of the panels: its button is in the bottom left corner, and in
-	// the bar on a touch screen. The page may bring a panel of its own, in
-	// the top left corner, where a plugin's menu otherwise sits. A touch
-	// screen walks, looks, jumps and flies: the stick and the buttons of
-	// `Touch`, the help in the bar, and no building offered to any plugin,
-	// whatever the level; and the stage keeps to what the phone's keyboard
-	// leaves in view (`visible`). While the controls are lent, a holder's
-	// `Pad` takes the thumbs' place, the bar and the line wait, and the
-	// part the pad leaves clear goes to the engine, for the game played.
-
+	// founding screen share. Across the top `Top`: the plugins' tools on the
+	// left, the world's bar in the middle, and on the right who is here, the
+	// avatar and the settings. What each opens stands in one place, one at a
+	// time (`Frame`), but for the settings and the help, which take the
+	// middle. The help's button is in the bottom left corner, and with the
+	// page's own on a touch screen. The page may bring a panel of its own, in
+	// the top left corner, where there are no tools yet. A touch screen
+	// walks, looks, jumps and flies: the stick and the buttons of `Touch`,
+	// which wait while a panel lies over them, and no building offered to any
+	// plugin, whatever the level; and the stage keeps to what the phone's
+	// keyboard leaves in view (`visible`). While the controls are lent, a
+	// holder's `Pad` takes the thumbs' place, the row across the top waits,
+	// and the part the pad leaves clear goes to the engine, for the game
+	// played.
 	interface Props {
 		title: string;
 		recipe: Recipe | null;
@@ -187,17 +183,12 @@
 	}
 
 	let view = $state<ReturnType<typeof EngineView>>();
-	let mode = $state<Mode>('walk');
-	/** What the prompt offers, and the controls while they are lent. */
-	const acting = new Acting();
-	let stats = $state<Extract<EngineEvent, { type: 'stats' }>>();
 	/** How long the world's day is, as the engine last said it. */
 	let day = $state<Extract<EngineEvent, { type: 'day' }>>();
 	let session = $state<SessionStatus>('offline');
 	/** This client's own session in the world, while online. */
 	let me = $state<number | null>(null);
 	let peers = $state<PeerInfo[]>([]);
-	let anchors = $state.raw<Anchor[]>([]);
 	let labels = $state.raw<Label[]>([]);
 	/** The games held for this player, where each is on the screen. */
 	let waiting = $state.raw<WaitingGame[]>([]);
@@ -206,9 +197,6 @@
 	let markersAt = $state.raw<MarkerAt[]>([]);
 	/** Whether this session builds here: a level that builds, on a screen that is no touch screen. */
 	const building = $derived(builds(level) && !touch.current);
-
-	/** The paints a cell can take: the world's palette, which a plugin's layer shows. */
-	let palette = $state.raw<string[]>([]);
 
 	// Plugins: the engine says which are on, the ones the world speaks at the
 	// version this build does, and each of them gets a layer over the world
@@ -224,78 +212,40 @@
 	const layersOn = $derived(plugins.filter((plugin) => layered.some((on) => on.name === plugin.name)));
 	/** Whether the world has life: as the page read it before the start, then as the world states it, live. */
 	const lifeOn = $derived(spoken ? living(spoken) : life);
-	/** A touch screen's pad stands in for the world's thumbs while the controls are lent, leaving among its buttons. */
-	const pad = $derived(touch.current && acting.lent);
 	// What a world's admin switches: the life of a world, a system of the
 	// core, then the plugins. The world says which are on, for both alike.
 	const switched: readonly Switched[] = [{ name: lifeLine, label: () => t('engine.life') }, ...plugins];
 
-	type Hear = (kind: string, event: Record<string, unknown>) => void;
-	const hearing = new Map<string, Set<Hear>>();
-	const layers = new Map<string, LayerProps>();
-
-	/** Where every plugin's layer and button read the core's readings. */
-	const reads: Reads = {
-		online: () => session === 'online',
-		dropped: () => met && session !== 'online',
-		alone: () => false,
-		me: () => me,
-		builds: () => building,
-		spaces: () => spacesView.address !== '' && spacesView.token !== null,
-		touch: () => touch.current,
-		palette: () => palette,
-		peers: () => peers,
-		anchors: () => anchors,
-		mode: () => mode,
-		lent: () => acting.lent,
-		speed_mps: () => stats?.speed_mps ?? null,
-		altitude_m: () => stats?.altitude_m ?? null,
-		pace: () => stats?.pace ?? null
-	};
-
-	/** What a plugin's layer and button are mounted with: the same object for as long as the page is. */
-	function layerOf(plugin: string): LayerProps {
-		let props = layers.get(plugin);
-		if (!props) {
-			props = layerProps(seamOf(plugin), reads);
-			layers.set(plugin, props);
-		}
-		return props;
-	}
-
-	/** Whether the buttons over the world show: on every screen, while the controls are the body's own. */
-	const buttons = $derived(!acting.lent);
-
-	const cover = covers((cart) => (link ? download(cart, link.files) : Promise.reject(new Refused('unreachable'))));
-
-	/** The seam under a plugin's name. */
-	function seamOf(plugin: string): Seam {
-		return {
-			command: (kind, body = {}) => view?.command({ ...body, type: `${plugin}.${kind}` }),
-			core: (command) => view?.command(command),
-			listen(hear) {
-				const heard = hearing.get(plugin) ?? new Set<Hear>();
-				hearing.set(plugin, heard.add(hear));
-				return () => heard.delete(hear);
-			},
+	const frame = new Frame(
+		{
+			command: (command) => view?.command(command),
 			release: () => view?.release(),
-			take: () => view?.take(),
+			take: () => view?.take()
+		},
+		{
 			upload: (file) => upload(file, key),
 			read: (asset) => (isAsset(asset) && link ? download(asset, link.files) : Promise.reject(new Refused('unreachable'))),
 			holds: (asset) => (isAsset(asset) && link ? isHeld(asset, link.files) : Promise.reject(new Refused('unreachable'))),
-			weigh,
-			cabinetTemplate: async () => (await loadEngine())?.cabinetTemplate() ?? null,
-			cover,
+			cover: covers((cart) => (link ? download(cart, link.files) : Promise.reject(new Refused('unreachable')))),
 			space: bringSpace,
 			keep: keepSpace
-		};
-	}
+		},
+		{
+			online: () => session === 'online',
+			dropped: () => met && session !== 'online',
+			alone: () => false,
+			me: () => me,
+			builds: () => building,
+			spaces: () => spacesView.address !== '' && spacesView.token !== null,
+			peers: () => peers
+		}
+	);
+	const acting = frame.acting;
+	/** A touch screen's pad stands in for the world's thumbs while the controls are lent, leaving among its buttons. */
+	const pad = $derived(touch.current && acting.lent);
 
-	function heard(event: PluginEvent) {
-		const dot = event.type.indexOf('.');
-		const kind = event.type.slice(dot + 1);
-		for (const hear of hearing.get(event.type.slice(0, dot)) ?? []) hear(kind, event);
-	}
+	/** Whether the buttons over the world show: while the controls are the body's own, and on a touch screen while no panel lies there. */
+	const buttons = $derived(!acting.lent && !(touch.current && frame.open));
 
 	// Switching a plugin is the admin's, and the world answers with its
 	// statement: the box follows what the world says, never the click.
@@ -345,9 +295,10 @@
 	// Replaced and never pushed: the back button is the way out of the world,
 	// not a trail of every step taken in it.
 	$effect(() => {
-		if (!stats || stats.pose === own.pose) return;
-		own.pose = stats.pose;
-		replaceState(`#${stats.pose}`, {});
+		const pose = frame.stats?.pose;
+		if (!pose || pose === own.pose) return;
+		own.pose = pose;
+		replaceState(`#${pose}`, {});
 	});
 
 	// How the picture is made belongs to the machine, not to the account: a
@@ -360,20 +311,14 @@
 	// calls for it (start.ts), and its answer is kept as the panel keeps it.
 	// The browser is asked of the graphics where they bear on the start or a
 	// list shows them, and of the rest of the machine only for a list.
-	/** What is asked of the engine: the kept choice, then the panel. */
-	let wanted = $state<Effects>();
+	const flags = readFlags(location.search);
+	const chosen = new Preferences(flags.readout);
+	onMount(() => chosen.read());
 	/** What the engine says is in force. */
 	let effects = $state<Effects>();
-	/** The light, the medium and the high picture, as the engine defines them. */
-	let presets = $state<Presets>();
-	let base = $state<PresetName>('high');
-	let custom = $state.raw<Effects | null>(null);
-	/** Whether a picture the engine reads is kept, by the panel or the dialog: until one is, what starts is the machine's default. */
-	let pictureKept = $state(false);
 	/** How the engine is asked for a GPU, as this browser keeps it. */
 	let gpu = $state<Gpu>(readGpu(kept('gpu')));
 
-	const flags = readFlags(location.search);
 	/** How the last start in this browser ended, as this page found it, read once. */
 	let last = $state<Last>('none');
 	const reading = lastStart();
@@ -419,20 +364,11 @@
 		last = await reading;
 		const pressed = pressing({ failed, last, safe: flags.safe });
 		const asked = touch.current && !pressed ? null : sayGraphics();
-		presets = (await loading)?.presets();
-		if (!presets) return { ...gpu, paint: readout };
+		const presets = (await loading)?.presets();
+		if (!presets) return { ...gpu, paint: chosen.readout };
 		const graphics = pressed ? said : await asked;
 		const family = graphics && classify(graphics);
-		custom = filled(kept('custom'), presets, null);
-		const named = presetName(kept('preset'));
-		const light = touch.current || (family !== null && weak(family));
-		const keptEffects = filled(kept('effects'), presets, named);
-		pictureKept = keptEffects !== null;
-		const now = picked(presets, { effects: keptEffects, named }, light);
-		base = now.base;
-		wanted = now.effects;
-		// A choice kept before Custom was kept is what Custom returns to.
-		if (!matching(wanted, presets) && !custom) custom = wanted;
+		const effects = chosen.start(presets, touch.current || (family !== null && weak(family)));
 		const why = opens({
 			failed,
 			last,
@@ -443,11 +379,12 @@
 			keeps: keeps()
 		});
 		if (why) await new Promise<void>((done) => openGraphics(why, done));
-		return { ...gpu, effects: wanted, paint: readout };
+		return { ...gpu, effects: chosen.wanted ?? effects, paint: chosen.readout };
 	}
 
 	/** Opens the graphics dialog: before a start, `done` goes on with it; from Settings, it is left alone. */
 	function openGraphics(why: Why | null, done?: () => void) {
+		const { presets, wanted } = chosen;
 		if (!presets || !wanted) return;
 		answer = done ?? null;
 		dialog = { why, now: wanted, draft: drafted(why, wanted, presets, gpu), running: !done };
@@ -464,11 +401,11 @@
 		const asked = dialog;
 		dialog = null;
 		if (asked?.why === 'unsteady') forget('start');
-		if (presets && asked) {
-			const keptAs = asked.why === 'failed' ? 'refused' : pictureKept ? 'kept' : 'none';
-			for (const choice of choices(asked.now, draft, presets, keptAs, lifeOn)) {
-				if ('pick' in choice) pickPicture(choice.pick);
-				else choose(choice.choose);
+		if (chosen.presets && asked) {
+			const keptAs = asked.why === 'failed' ? 'refused' : chosen.pictureKept ? 'kept' : 'none';
+			for (const choice of choices(asked.now, draft, chosen.presets, keptAs, lifeOn)) {
+				if ('pick' in choice) chosen.pick(choice.pick);
+				else chosen.choose(choice.choose);
 			}
 		}
 		const moved = newGpu(gpu, draft.gpu);
@@ -505,8 +442,8 @@
 		machine: described,
 		last,
 		kept: {
-			picture: pictureKept && presets && wanted ? (matching(wanted, presets) ?? 'custom') : null,
-			effects: pictureKept ? (wanted ?? null) : null,
+			picture: chosen.pictureKept && chosen.presets && chosen.wanted ? (matching(chosen.wanted, chosen.presets) ?? 'custom') : null,
+			effects: chosen.pictureKept ? (chosen.wanted ?? null) : null,
 			gpu: newGpu({}, gpu) ? gpu : null,
 			key: said ? gpuKey(said) : null
 		},
@@ -515,104 +452,24 @@
 		start: started
 	});
 
-	/** A knob moved: the picture is Custom, and Custom is this. */
-	function choose(next: Effects) {
-		wanted = next;
-		pictureKept = true;
-		keep('effects', JSON.stringify(next));
-		if (presets && matching(next, presets)) return;
-		custom = next;
-		keep('custom', JSON.stringify(next));
-	}
-
-	function pickPicture(picture: Picture) {
-		if (picture === 'custom') {
-			if (custom) choose(custom);
-			return;
-		}
-		if (!presets) return;
-		base = picture;
-		wanted = presets[picture];
-		pictureKept = true;
-		keep('preset', picture);
-		keep('effects', JSON.stringify(wanted));
-	}
-
-	// How loud each group of what is heard is, kept in this browser as the
-	// picture is. Undefined until read, so the shell hears the kept levels first.
-	let loudness = $state<Loudness>();
-	onMount(() => (loudness = readLoudness(kept('sound'))));
-
-	function chooseLoudness(next: Loudness) {
-		loudness = next;
-		keep('sound', JSON.stringify(next));
-	}
-
-	// What a person chose of the game, kept in this browser as the picture is.
-	let game = $state<Game>(readGame(null));
-	let gameRead = $state(false);
-	onMount(() => {
-		game = readGame(kept('game'));
-		gameRead = true;
-	});
 	// The markers hidden: undefined until the game is read, so the engine
 	// hears the kept choice first.
-	const hidden = $derived(gameRead ? hiddenMarkers(game) : undefined);
+	const hidden = $derived(chosen.gameRead ? hiddenMarkers(chosen.game) : undefined);
 
-	/** What the address says of the readout for this visit, till the person turns it (`readoutOn`). */
-	let readoutSaid = $state<boolean | null>(flags.readout);
-	const readout = $derived(readoutOn(readoutSaid, game));
 	$effect(() => {
-		if (readout) describe();
+		if (chosen.readout) describe();
 	});
 
-	function chooseGame(next: Game) {
-		({ game, said: readoutSaid } = gameChosen(next, readoutSaid, game));
-		keep('game', JSON.stringify(game));
-	}
-
-	/** The panel open, if any: under the bar, or the help in its corner. */
-	type Opened = 'here' | 'settings' | 'help';
-	let opened = $state<Opened | null>(null);
-
-	/** Opens one panel, or none. A panel opening has the engine's hand put down what it holds. */
-	function show(next: Opened | null) {
-		if (opened === next) return;
-		opened = next;
-		if (next) view?.command({ type: 'put_down' });
-	}
-
-	function toggle(panel: Opened) {
-		show(opened === panel ? null : panel);
-	}
-
-	// Escape closes the panel, as it drops a plugin's hand in the engine. A
-	// field that took the key for itself (a name being edited, the chat) says
-	// so with preventDefault, and keeps its panel. O opens and closes the
-	// settings, unless typed into a field or the keys are lent to a plugin;
-	// opening them frees the pointer, for the panel to be used.
 	function onKey(event: KeyboardEvent) {
 		// A dialog has the keys while it is open.
-		if (event.defaultPrevented || dialog || dressing || visiting || ended.is) return;
-		if (event.key === 'Escape' && opened) return show(null);
-		if (event.repeat || event.ctrlKey || event.metaKey || event.altKey || acting.lent || typing(event.target)) return;
-		if (event.code !== 'KeyO') return;
-		toggle('settings');
-		if (opened === 'settings') view?.release();
-	}
-
-	function typing(target: EventTarget | null): boolean {
-		return target instanceof HTMLElement && (target.isContentEditable || ['INPUT', 'TEXTAREA', 'SELECT'].includes(target.tagName));
+		if (dialog || dressing || visiting || ended.is) return;
+		frame.key(event);
 	}
 
 	function receive(event: EngineEvent | PluginEvent) {
-		if (event.type === 'pointer_changed' && event.plugin) opened = null;
-		acting.hear(event);
-		if (event.type === 'controls_changed' && event.plugin) opened = null;
-		if (isPluginEvent(event)) return heard(event);
+		frame.hear(event);
+		if (isPluginEvent(event)) return;
 		if (event.type === 'ready') onready?.(event.generator_version);
-		else if (event.type === 'mode_changed') mode = event.mode;
-		else if (event.type === 'stats') stats = event;
 		else if (event.type === 'day') {
 			day = event;
 			choosing = false;
@@ -627,12 +484,10 @@
 			spoken = event.plugins;
 			if (!met || session === 'online') layered = event.plugins;
 		}
-		else if (event.type === 'anchors') anchors = event.anchors;
 		else if (event.type === 'labels') labels = event.labels;
 		else if (event.type === 'waiting') waiting = event.waiting;
 		else if (event.type === 'markers_changed') markers = event.markers;
 		else if (event.type === 'markers_at') markersAt = event.at;
-		else if (event.type === 'palette') palette = event.colors;
 		else if (event.type === 'effects_changed') effects = event.effects;
 		else if (event.type === 'pet') hearPet(event.pet);
 		else if (event.type === 'whistled') whistled(event.answered, event.coming_s);
@@ -731,7 +586,7 @@
 	/** Opens the page of the person's spaces: to bring one, or to keep a build as one. */
 	function visitSpaces(format: number, keep: Keeping | null): Promise<FromVisit> {
 		if (visiting) return Promise.resolve(null);
-		show(null);
+		frame.show(null);
 		view?.release();
 		return new Promise((done) => (visiting = { format, keep, done }));
 	}
@@ -754,7 +609,7 @@
 	}
 
 	function chooseAvatar() {
-		show(null);
+		frame.show(null);
 		dressing = true;
 		view?.release();
 	}
@@ -779,7 +634,7 @@
 				bind:this={view}
 				{recipe}
 				{fieldPath}
-				{mode}
+				mode={frame.mode}
 				{avatar}
 				{proof}
 				name={myName}
@@ -788,8 +643,8 @@
 				{start}
 				{started}
 				onfailed={retry}
-				effects={wanted}
-				{loudness}
+				effects={chosen.wanted}
+				loudness={chosen.loudness}
 				clear={pad ? acting.clear : null}
 				covered={dressing || visiting !== null}
 				hiddenMarkers={hidden}
@@ -797,15 +652,15 @@
 			/>
 		{/key}
 	{/if}
-	{#if readout}
+	{#if chosen.readout}
 		<Readout {facts} held={() => view?.held()} />
 	{:else if flags.fingers}
 		<Readout {facts} held={() => view?.held()} fingers />
 	{/if}
-	{#if dialog && presets}
+	{#if dialog && chosen.presets}
 		<Graphics
 			why={dialog.why}
-			{presets}
+			presets={chosen.presets}
 			now={dialog.now}
 			draft={dialog.draft}
 			life={lifeOn}
@@ -842,24 +697,24 @@
 		/>
 	{/if}
 	{#if link}
-		<Nametags {anchors} {peers} {me} />
+		<Nametags anchors={frame.anchors} {peers} {me} />
 	{/if}
 	<Labels {labels} />
 	<Waiting {waiting} />
 	<Markers {markers} at={markersAt} plugins={mounted} oncommand={(command) => view?.command(command)} />
 	{#each layersOn as plugin (plugin.name)}
 		{#if plugin.Layer}
-			<plugin.Layer {...layerOf(plugin.name)} />
+			<plugin.Layer {...frame.layerOf(plugin.name)} />
 		{/if}
 	{/each}
 	{#if buttons}
 		<Buttons touch={touch.current}>
 			{#each mounted as plugin (plugin.name)}
 				{#if plugin.Button}
-					<plugin.Button {...layerOf(plugin.name)} />
+					<plugin.Button {...frame.layerOf(plugin.name)} />
 				{/if}
 			{/each}
-			{#if stats?.calls}
+			{#if frame.stats?.calls}
 				<IconButton
 					icon="wind"
 					label={pet?.name ? t('engine.whistle', { name: pet.name }) : t('engine.whistleUnnamed')}
@@ -874,15 +729,15 @@
 		</Panel>
 	{/if}
 	<ActingDrawn {acting} plugins={mounted} touch={touch.current} onkey={(code, down) => view?.key(code, down)} />
-	{#if touch.current && !pad}
-		<Touch flying={mode === 'fly' || (mode.startsWith('ride.') && (stats?.flying ?? false))} onkey={(code, down) => view?.key(code, down)} />
+	{#if touch.current && !pad && !frame.open}
+		<Touch flying={frame.mode === 'fly' || (frame.mode.startsWith('ride.') && (frame.stats?.flying ?? false))} onkey={(code, down) => view?.key(code, down)} />
 	{/if}
 	<Help
 		plugins={mounted}
 		touch={touch.current}
-		open={opened === 'help'}
-		onopen={() => show('help')}
-		onclose={() => show(null)}
+		open={frame.opened === 'help'}
+		onopen={() => frame.show('help')}
+		onclose={() => frame.show(null)}
 	/>
 	{#if naming && pet}
 		<Panel title={t('engine.pet.title')} corner="middle">
@@ -904,49 +759,48 @@
 			</form>
 		</Panel>
 	{/if}
-	{#if coming}
-		<div class="notice" role="status">
-			{pet?.name ? t('engine.pet.coming', { name: pet.name }) : t('engine.pet.comingUnnamed')}
-		</div>
-	{:else if tooFar}
-		<div class="notice" role="status">
-			{pet?.name ? t('engine.pet.tooFar', { name: pet.name }) : t('engine.pet.tooFarUnnamed')}
-		</div>
-	{/if}
 	{#if fetching}
 		<div class="fetching">
 			<Spinner label={t('engine.avatar.loading')} />
 			<span aria-hidden="true">{t('engine.avatar.loading')}</span>
 		</div>
 	{/if}
-	{#if !pad}
-		<nav class="bar" aria-label={t('engine.bar')}>
+	<Top {frame} plugins={layersOn} hidden={pad}>
+		{#snippet bar()}
+			<WorldBar name={children ? undefined : title} at={chosen.game.place ? (frame.stats ?? null) : null} />
+			{#if coming}
+				<div class="notice" role="status">
+					{pet?.name ? t('engine.pet.coming', { name: pet.name }) : t('engine.pet.comingUnnamed')}
+				</div>
+			{:else if tooFar}
+				<div class="notice" role="status">
+					{pet?.name ? t('engine.pet.tooFar', { name: pet.name }) : t('engine.pet.tooFarUnnamed')}
+				</div>
+			{/if}
+		{/snippet}
+		{#snippet corner()}
 			{#if link}
 				<IconButton
 					icon="users"
 					label={t('engine.here')}
 					badge={session === 'online' ? String(peers.length + 1) : undefined}
-					aria-expanded={opened === 'here'}
-					onclick={() => toggle('here')}
+					aria-expanded={frame.opened === 'here'}
+					onclick={() => frame.toggle('here')}
 				/>
 			{/if}
 			<IconButton icon="person-standing" label={t('engine.avatars')} aria-expanded={dressing} onclick={chooseAvatar} />
-			<IconButton icon="settings" label={t('engine.settings')} aria-expanded={opened === 'settings'} onclick={() => toggle('settings')} />
+			<IconButton icon="settings" label={t('engine.settings')} aria-expanded={frame.opened === 'settings'} onclick={() => frame.toggle('settings')} />
 			{#if touch.current}
-				<IconButton icon="circle-help" label={t('engine.help')} aria-expanded={opened === 'help'} onclick={() => toggle('help')} />
+				<IconButton icon="circle-help" label={t('engine.help')} aria-expanded={frame.opened === 'help'} onclick={() => frame.toggle('help')} />
 			{/if}
-			<ThemeToggle />
-		</nav>
-	{/if}
-	{#if stats && game.place && !pad && opened !== 'here' && !(opened === 'help' && touch.current)}
-		<Place place={stats.place} hour_min={stats.hour_min} bearing_deg={stats.bearing_deg} altitude_m={stats.altitude_m} speed_mps={stats.speed_mps} />
-	{/if}
-	{#if opened === 'here' && link}
-		<Panel title={t('engine.here')} corner="top-right" under>
+		{/snippet}
+	</Top>
+	{#if frame.opened === 'here' && link}
+		<Panel title={t('engine.here')} corner="side">
 			{#snippet aside()}
 				<span class="corner">
 					<Badge variant={session === 'online' ? 'solid' : 'outline'}>{t(`engine.session.${session}`)}</Badge>
-					<IconButton icon="x" label={t('common.close')} onclick={() => show(null)} />
+					<IconButton icon="x" label={t('common.close')} onclick={() => frame.show(null)} />
 				</span>
 			{/snippet}
 			{#if onsignin}<Button variant="ghost" onclick={onsignin}>{t('door.signIn')}</Button>{/if}
@@ -982,26 +836,26 @@
 				{/each}
 			</ul>
 		</Panel>
-	{:else if opened === 'settings'}
+	{:else if frame.opened === 'settings'}
 		<Settings
 			{effects}
-			{presets}
-			{base}
-			{custom}
-			onpicture={pickPicture}
-			onchange={choose}
+			presets={chosen.presets}
+			base={chosen.base}
+			custom={chosen.custom}
+			onpicture={(picture) => chosen.pick(picture)}
+			onchange={(next) => chosen.choose(next)}
 			onmachine={() => openGraphics(null)}
-			fps={stats?.fps}
-			loudness={loudness ?? loudnessDefaults}
-			onloudness={chooseLoudness}
-			game={{ ...game, readout }}
-			ongame={chooseGame}
+			fps={frame.stats?.fps}
+			loudness={chosen.loudness ?? loudnessDefaults}
+			onloudness={(next) => chosen.chooseLoudness(next)}
+			game={{ ...chosen.game, readout: chosen.readout }}
+			ongame={(next) => chosen.chooseGame(next)}
 			life={lifeOn}
 			plugins={onswitch && link
 				? {
 						list: switched,
 						on: isOn,
-						props: layerOf,
+						props: (name) => frame.layerOf(name),
 						busy: session !== 'online' || switching !== null,
 						onturn: turn
 					}
@@ -1015,7 +869,7 @@
 						onchoose: chooseDay
 					}
 				: undefined}
-			onclose={() => show(null)}
+			onclose={() => frame.show(null)}
 		/>
 	{/if}
 </div>
@@ -1036,40 +890,14 @@
 		user-select: text;
 		-webkit-user-select: text;
 	}
-	.bar {
-		position: absolute;
-		top: var(--sp-4);
-		right: var(--sp-4);
-		z-index: var(--z-panel);
-		display: flex;
-		align-items: center;
-		gap: var(--sp-2);
-	}
-	.bar {
-		--control-bg: var(--bg-overlay);
-	}
-	/* The bar leaves room for the first button of the top left corner, a
-	   plugin's menu: on the narrowest phone its buttons narrow instead. */
-	@media (pointer: coarse) {
-		.bar {
-			max-width: calc(100% - 3 * var(--sp-4) - var(--control-h));
-		}
-	}
 	.pet {
 		display: flex;
 		gap: var(--sp-2);
 	}
-	/* What a whistle that called nothing says, at the top middle, which
-	   the bar and a plugin's menu leave free: the pet heard nothing, so
-	   the person hears why. */
+	/* What a whistle that called nothing says, under the bar: the pet heard
+	   nothing, so the person hears why. */
 	.notice {
-		position: absolute;
-		top: var(--sp-4);
-		left: 50%;
-		z-index: var(--z-panel);
-		max-width: calc(100% - 2 * var(--sp-4));
 		padding: var(--sp-2) var(--sp-3);
-		transform: translateX(-50%);
 		background: var(--bg-overlay);
 		color: var(--text);
 		pointer-events: none;

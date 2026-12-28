@@ -25,6 +25,7 @@ const readings: Readings = {
 	builds: false,
 	spaces: false,
 	touch: false,
+	panel: null,
 	palette: ['#ffffff'],
 	peers: [],
 	anchors: [],

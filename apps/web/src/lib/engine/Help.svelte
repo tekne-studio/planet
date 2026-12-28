@@ -15,6 +15,8 @@
 	interface Props {
 		/** The plugins on in this world; those with keys add a group each. */
 		plugins?: readonly WebPlugin[];
+		/** What a build alone is seen by, as its lines: turned about from out of it, or walked; null in a world. */
+		alone?: 'out' | 'in' | null;
 		/** A touch screen: the panel alone, under the bar. */
 		touch?: boolean;
 		open?: boolean;
@@ -22,9 +24,18 @@
 		onclose?: () => void;
 	}
 
-	let { plugins = [], touch = false, open = false, onopen, onclose }: Props = $props();
+	let { plugins = [], alone = null, touch = false, open = false, onopen, onclose }: Props = $props();
 
 	type Line = { keys?: string; icon?: IconName; does: string };
+
+	/** Out of a build alone there is no body, only an eye that turns about it. */
+	const turned = $derived<Line[]>([
+		{ keys: t('engine.hint.turn.keys'), does: t('engine.hint.turn') },
+		{ keys: t(touch ? 'engine.hint.zoom.touch' : 'engine.hint.zoom.keys'), does: t('engine.hint.near') },
+		{ keys: t(touch ? 'engine.hint.use.touch' : 'engine.hint.use.keys'), does: t('engine.hint.use') },
+		...(touch ? [{ icon: 'person-standing' as const, does: t('alone.walk') }] : [{ keys: 'V', does: t('alone.walk') }]),
+		...(touch ? [] : [{ keys: t('engine.hint.undo.keys'), does: t('engine.hint.undo') }])
+	]);
 
 	const keys = $derived<Line[]>([
 		{ keys: t('engine.hint.look.keys'), does: t('engine.hint.look') },
@@ -35,7 +46,7 @@
 		{ keys: 'F', does: t('engine.hint.mode') },
 		{ keys: 'E', does: t('engine.hint.act') },
 		{ keys: 'P', does: t('engine.hint.eye') },
-		{ keys: 'Q', does: t('engine.hint.whistle') },
+		alone ? { keys: 'V', does: t('alone.orbit') } : { keys: 'Q', does: t('engine.hint.whistle') },
 		{ keys: t('engine.hint.undo.keys'), does: t('engine.hint.undo') },
 		{ keys: t('engine.hint.zoom.keys'), does: t('engine.hint.zoom') },
 		{ keys: 'Esc', does: t('engine.hint.release') }
@@ -74,11 +85,11 @@
 
 {#if touch}
 	{#if open}
-		<Panel title={t('engine.help')} corner="top-right" under>
+		<Panel title={t('engine.help')} corner="side">
 			{#snippet aside()}
 				<IconButton icon="x" label={t('common.close')} onclick={onclose} />
 			{/snippet}
-			{@render hints(fingers)}
+			{@render hints(alone === 'out' ? turned : fingers)}
 		</Panel>
 	{/if}
 {:else if open}
@@ -87,7 +98,7 @@
 			<button class="close" type="button" onclick={onclose}>{t('common.close')}</button>
 		{/snippet}
 		<div class="groups">
-			{@render hints(keys)}
+			{@render hints(alone === 'out' ? turned : keys)}
 			{#each groups as group (group.name)}
 				<section class="group">
 					<h3>{group.label}</h3>

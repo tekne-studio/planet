@@ -1,0 +1,87 @@
+<script lang="ts">
+	import type { Snippet } from 'svelte';
+	import { IconButton } from '$lib/ds';
+	import { t } from '$lib/i18n';
+	import type { WebPlugin } from '$lib/plugins/plugin';
+	import type { Frame } from './frame.svelte';
+
+	// The row across the top, the same over a world and over a build alone:
+	// on the left the plugins' tools, each opening its panel; in the middle
+	// the page's bar, which says where one is, and under it what the page has
+	// to say for a moment; on the right the page's own buttons. On a narrow
+	// screen the bar is a row of its own under the two corners. Out of sight
+	// while a game has a touch screen, and kept, for what the bar holds.
+	interface Props {
+		frame: Frame;
+		/** The plugins whose layers stand. */
+		plugins: readonly WebPlugin[];
+		hidden?: boolean;
+		bar?: Snippet;
+		corner: Snippet;
+	}
+
+	let { frame, plugins, hidden = false, bar, corner }: Props = $props();
+</script>
+
+<div class="top" {hidden}>
+	<nav class="tools" aria-label={t('engine.tools')}>
+		{#each plugins as plugin (plugin.name)}
+			{#each plugin.tools ?? [] as tool (tool.icon)}
+				{#if tool.offered(frame.layerOf(plugin.name))}
+					<IconButton
+						icon={tool.icon}
+						label={tool.key ? `${tool.label()} · ${tool.key}` : tool.label()}
+						aria-expanded={frame.pressed(plugin.name, tool)}
+						onclick={() => frame.press(plugin.name, tool)}
+					/>
+				{/if}
+			{/each}
+		{/each}
+	</nav>
+	<div class="middle">{@render bar?.()}</div>
+	<nav class="corner" aria-label={t('engine.bar')}>{@render corner()}</nav>
+</div>
+
+<style>
+	.top {
+		--control-bg: var(--bg-overlay);
+		position: absolute;
+		inset: var(--sp-4) var(--sp-4) auto;
+		z-index: var(--z-panel);
+		display: grid;
+		grid-template-columns: 1fr minmax(0, auto) 1fr;
+		align-items: start;
+		gap: var(--sp-3);
+		pointer-events: none;
+	}
+	.top[hidden] {
+		display: none;
+	}
+	.top > :global(* > *) {
+		pointer-events: auto;
+	}
+	.tools,
+	.corner {
+		display: flex;
+		gap: var(--sp-2);
+	}
+	.corner {
+		justify-content: flex-end;
+	}
+	.middle {
+		display: flex;
+		flex-direction: column;
+		align-items: center;
+		gap: var(--sp-2);
+		min-width: 0;
+	}
+	@media (max-width: 640px) {
+		.top {
+			grid-template-columns: 1fr auto;
+		}
+		.middle {
+			grid-area: 2 / 1 / auto / -1;
+			align-items: stretch;
+		}
+	}
+</style>

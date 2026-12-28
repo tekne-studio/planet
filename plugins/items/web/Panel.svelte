@@ -8,14 +8,13 @@
 	import { edges, finishes, modes, type Edge, type Finish, type Item, type LandmarkOne, type Mode, type NearOne, type Picked, type Refusal, type Someone } from './protocol';
 	import { t } from './words';
 
-	// The menu of items: buttons in the top left corner, and the panel they
-	// open. For a builder: the kinds to place, the one in hand pressed;
+	// The panel of items. For a builder: the kinds to place, the one in hand pressed;
 	// under them the controls of that kind, when it has any. Then the item
 	// picked in the world, when one is: what its handles do, where it
 	// stands, how it is turned, how big it is, whether it is solid, and the
 	// ways to duplicate and to remove it. Then the material, the palette as building shows
 	// it, which paints what is placed next and the item picked alike. The
-	// foot says what to do. For anyone: the chart, the landmarks of the
+	// foot says what to do. For anyone, in its place: the chart, the landmarks of the
 	// world, a line a place to travel to, under a search by name. The home
 	// heads it under a house, then the favourites, then the rest; a line's
 	// star and house choose them.
@@ -49,7 +48,6 @@
 		landmarks: LandmarkOne[];
 		typed: string;
 		onlist: (on: boolean) => void;
-		onchart: (on: boolean) => void;
 		/** Travel to a place code. */
 		ongo: (place: string) => void;
 		onsearch: (typed: string) => void;
@@ -62,7 +60,6 @@
 		onadd: () => void;
 		onclose: () => void;
 		onpick: (id: number) => void;
-		onedit: (on: boolean) => void;
 		ontake: (item: Item | null) => void;
 		onmode: (mode: Mode) => void;
 		onset: (set: Partial<Omit<Picked, 'id'>>) => void;
@@ -93,7 +90,6 @@
 		landmarks,
 		typed,
 		onlist,
-		onchart,
 		ongo,
 		onsearch,
 		onrelease,
@@ -102,7 +98,6 @@
 		onadd,
 		onclose,
 		onpick,
-		onedit,
 		ontake,
 		onmode,
 		onset,
@@ -157,21 +152,17 @@
 </script>
 
 {#if editing || charting}
-	<Panel title={editing ? t('title') : t('landmarks')} corner="top-left">
+	<Panel title={editing ? t('title') : t('landmarks')} corner="side">
 		{#snippet aside()}
 			<span class="head">
-				{#if builder}
+				{#if editing}
 					<IconButton icon="list" label={t('near')} aria-expanded={listing} onclick={() => onlist(!listing)} />
-				{/if}
-				{#if !alone}
-					<IconButton icon="star" label={t('landmarks')} aria-expanded={charting} onclick={() => onchart(!charting)} />
 				{/if}
 				<IconButton icon="x" label="{core('common.close')} · Esc" onclick={onclose} />
 			</span>
 		{/snippet}
-		{#if charting}
-			<section class:first={!editing}>
-				{#if editing}<h3>{t('landmarks')}</h3>{/if}
+		{#if !editing}
+			<section class="first">
 				{#if landmarks.length === 0}
 					<p class="muted">{builder ? t('landmarks.empty') : t('landmarks.none')}</p>
 				{:else}
@@ -209,8 +200,7 @@
 					{/if}
 				{/if}
 			</section>
-		{/if}
-		{#if editing}
+		{:else}
 			{#if listing}
 				<section>
 					<h3>{t('near')}</h3>
@@ -232,7 +222,7 @@
 					{/if}
 				</section>
 			{/if}
-			<div class="kinds" class:under={charting} role="group" aria-label={t('kind')}>
+			<div class="kinds" role="group" aria-label={t('kind')}>
 				{#each offered as kind (kind.name)}
 					<button type="button" class="kind" aria-pressed={kind.name === item} onclick={() => ontake(kind.name === item ? null : kind.name)}>
 						<Icon name={kind.icon} />
@@ -369,16 +359,6 @@
 			<p class="foot">{t(item ? 'help.place' : picked ? 'help.edit' : 'help.pick')}</p>
 		{/if}
 	</Panel>
-{:else}
-	<div class="toggle">
-		{#if builder}
-			<IconButton icon="box" label="{t('title')} · I" onclick={() => onedit(true)} />
-			<IconButton icon="list" label={t('near')} onclick={() => onlist(true)} />
-		{/if}
-		{#if !alone}
-			<IconButton icon="star" label={t('landmarks')} onclick={() => onchart(true)} />
-		{/if}
-	</div>
 {/if}
 
 <style>
@@ -390,15 +370,6 @@
 		padding: 0;
 		cursor: text;
 		text-align: left;
-	}
-	.toggle {
-		--control-bg: var(--bg-overlay);
-		position: absolute;
-		top: var(--sp-4);
-		left: var(--sp-4);
-		z-index: var(--z-panel);
-		display: flex;
-		gap: var(--sp-2);
 	}
 	.head {
 		display: flex;
@@ -481,11 +452,6 @@
 		display: grid;
 		grid-template-columns: repeat(4, 1fr);
 		gap: var(--sp-2);
-	}
-	/* The kinds under the chart: a rule between, as between sections. */
-	.kinds.under {
-		padding-top: var(--sp-3);
-		border-top: var(--bw) solid var(--border);
 	}
 	/* The chart alone has no rule over it: it is the panel's first thing. */
 	section.first {

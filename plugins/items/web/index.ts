@@ -3,11 +3,16 @@ import Layer from './Layer.svelte';
 import Settings from './Settings.svelte';
 import { said, t } from './words';
 
-/** Items in the web front end: the menu in the top left corner of things to place, and its one setting, the world's. */
+/** Items in the web front end: the menu of things to place, the chart of landmarks, and its one setting, the world's. */
 const items: WebPlugin = {
 	name: 'items',
 	label: () => t('name'),
 	Layer,
+	tools: [
+		{ icon: 'box', label: () => t('title'), key: 'I', offered: ({ builds }) => builds },
+		// Seen alone, a build has no world to travel.
+		{ icon: 'star', label: () => t('landmarks'), offered: ({ alone }) => !alone, panel: 'landmarks' }
+	],
 	alters: true,
 	Settings,
 	words: said,

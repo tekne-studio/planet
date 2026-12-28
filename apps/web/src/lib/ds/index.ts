@@ -8,6 +8,7 @@
  */
 export { default as Alert } from './Alert.svelte';
 export { default as Badge } from './Badge.svelte';
+export { default as Bar } from './Bar.svelte';
 export { default as Button } from './Button.svelte';
 export { default as Checkbox } from './Checkbox.svelte';
 export { default as CodeInput } from './CodeInput.svelte';
@@ -25,6 +26,7 @@ export { default as Knobs } from './Knobs.svelte';
 export { default as LangSwitch } from './LangSwitch.svelte';
 export { default as Marker } from './Marker.svelte';
 export { default as MarkerCard } from './MarkerCard.svelte';
+export { default as Menu } from './Menu.svelte';
 export { default as Page } from './Page.svelte';
 export { default as PageHeader } from './PageHeader.svelte';
 export type { Crumb } from './PageHeader.svelte';

@@ -1,5 +1,5 @@
 <script lang="ts">
-	import { Button, Checkbox, Knob, Knobs, LangSwitch, Panel, Segmented, Select, Slider, Tabs, panelId } from '$lib/ds';
+	import { Button, Checkbox, Knob, Knobs, LangSwitch, Panel, Segmented, Select, Slider, Tabs, panelId, theme } from '$lib/ds';
 	import { t } from '$lib/i18n';
 	import type { LayerProps, Switched } from '$lib/plugins/plugin';
 	import { toneMaps, type Effects, type Loudness, type Presets, type ToneMap } from './index';
@@ -49,15 +49,16 @@
 		custom: Effects | null;
 		onpicture: (picture: Picture) => void;
 		onchange: (effects: Effects) => void;
-		/** Opens the graphics dialog: this machine, the adapter and the road. */
-		onmachine: () => void;
+		/** Opens the graphics dialog: this machine, the adapter and the road. Absent, there is no way to it. */
+		onmachine?: () => void;
 		/** Frames a second, as the engine last counted them. */
 		fps: number | undefined;
 		loudness: Loudness;
 		/** Heard at once, while a slider is dragged. */
 		onloudness: (loudness: Loudness) => void;
-		game: Game;
-		ongame: (game: Game) => void;
+		/** What floats over a world; absent where there is none, and its section with it. */
+		game?: Game;
+		ongame?: (game: Game) => void;
 		/** The plugins' switches, for one who may switch them; absent, the section is. */
 		plugins?: Switches;
 		/** The world's day, for one who may choose it: its admin. */
@@ -74,10 +75,12 @@
 	const sections = $derived<{ value: Section; label: string }[]>([
 		{ value: 'graphics', label: t('engine.settings.graphics') },
 		{ value: 'sound', label: t('engine.settings.sound') },
-		{ value: 'game', label: t('engine.settings.game') },
+		...(game ? [{ value: 'game' as const, label: t('engine.settings.game') }] : []),
 		...(plugins || day ? [{ value: 'plugins' as const, label: t('engine.plugins') }] : []),
-		{ value: 'language', label: t('common.language') }
+		{ value: 'language', label: t('engine.settings.language') }
 	]);
+
+	const themes = $derived((['light', 'dark'] as const).map((value) => ({ value, label: t(`common.theme.${value}`) })));
 
 	/** A day's length as a person reads it: minutes under an hour, hours from one. */
 	function length(minutes: number): string {
@@ -238,7 +241,7 @@
 					{#if fps !== undefined}
 						<span class="fps">{t('engine.settings.fps', { n: fps.toFixed(0) })}</span>
 					{/if}
-					<Button variant="ghost" onclick={onmachine}>{t('engine.settings.machine')}</Button>
+					{#if onmachine}<Button variant="ghost" onclick={onmachine}>{t('engine.settings.machine')}</Button>{/if}
 				</div>
 				{#if effects}
 					<div class="groups">
@@ -315,25 +318,25 @@
 						{/each}
 					</Knobs>
 				</div>
-			{:else if section === 'game'}
+			{:else if section === 'game' && game}
 				<section class="group">
 					<h3>{t('engine.settings.location')}</h3>
 					<div class="rows">
-						<Checkbox checked={game.place} onchange={(place) => ongame({ ...game, place })}>{t('engine.settings.placeLine')}</Checkbox>
+						<Checkbox checked={game.place} onchange={(place) => ongame?.({ ...game, place })}>{t('engine.settings.placeLine')}</Checkbox>
 					</div>
 				</section>
 				<section class="group">
 					<h3>{t('engine.settings.markers')}</h3>
 					<div class="rows">
 						{#each markerKinds as kind (kind)}
-							<Checkbox checked={game[kind]} onchange={(on) => ongame({ ...game, [kind]: on })}>{t(`engine.settings.markers.${kind}`)}</Checkbox>
+							<Checkbox checked={game[kind]} onchange={(on) => ongame?.({ ...game, [kind]: on })}>{t(`engine.settings.markers.${kind}`)}</Checkbox>
 						{/each}
 					</div>
 				</section>
 				<section class="group">
 					<h3>{t('engine.settings.debug')}</h3>
 					<div class="rows">
-						<Checkbox checked={game.readout} onchange={(readout) => ongame({ ...game, readout })}>{t('engine.settings.readout')}</Checkbox>
+						<Checkbox checked={game.readout} onchange={(readout) => ongame?.({ ...game, readout })}>{t('engine.settings.readout')}</Checkbox>
 					</div>
 				</section>
 			{:else if section === 'plugins' && (plugins || day)}
@@ -369,7 +372,16 @@
 					</section>
 				{/if}
 			{:else if section === 'language'}
-				<LangSwitch layout="list" />
+				<section class="group">
+					<h3>{t('common.language')}</h3>
+					<LangSwitch layout="list" />
+				</section>
+				<section class="group">
+					<h3>{t('common.theme')}</h3>
+					<div class="rows">
+						<Segmented options={themes} value={theme.value} label={t('common.theme')} onselect={(next) => theme.set(next)} />
+					</div>
+				</section>
 			{/if}
 		</div>
 	</div>

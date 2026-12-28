@@ -176,17 +176,10 @@
 		if (picker) picker.value = '';
 		if (file) onopenfile(file);
 	}
-
-	// Building again takes the tool put down last, as B does in the engine:
-	// the platform tool the first time.
-	let last = $state<Tool>('platform');
-	$effect(() => {
-		if (tool) last = tool;
-	});
 </script>
 
 {#if tool}
-	<Panel title={t('title')} corner="bottom-right">
+	<Panel title={t('title')} corner="side">
 		{#snippet aside()}
 			<div class="head">
 				<IconButton icon="undo-2" label="{t('undo')} · {t('hint.undo.keys')}" disabled={dropped || !history.undo} onclick={onundo} />
@@ -317,26 +310,9 @@
 			{/if}
 		</div>
 	</Panel>
-{:else}
-	<div class="toggle">
-		<Button variant="ghost" type="button" onclick={() => onbuild(last)}>{t('title')} <kbd>B</kbd></Button>
-	</div>
 {/if}
 
 <style>
-	.toggle {
-		position: absolute;
-		right: var(--sp-4);
-		bottom: var(--sp-5);
-		z-index: var(--z-panel);
-	}
-	.toggle :global(button) {
-		background: var(--bg-overlay);
-	}
-	.toggle kbd {
-		margin-left: var(--sp-2);
-		opacity: 0.55;
-	}
 	.head {
 		display: flex;
 		gap: var(--sp-1);

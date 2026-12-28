@@ -3,26 +3,33 @@
 	import { replaceState } from '$app/navigation';
 	import { handed } from '$lib/alone';
 	import { games } from '$lib/games';
-	import { covers, weigh } from '$lib/engine/judge';
+	import { covers } from '$lib/engine/judge';
+	import { Frame, typing } from '$lib/engine/frame.svelte';
+	import Avatars from '$lib/engine/Avatars.svelte';
+	import Help from '$lib/engine/Help.svelte';
+	import Settings from '$lib/engine/Settings.svelte';
+	import Top from '$lib/engine/Top.svelte';
+	import { loudnessDefaults } from '$lib/engine/settings';
+	import type { Chosen } from '$lib/avatar-view';
+	import { Preferences } from '$lib/engine/preferences.svelte';
 	import { offered, wornAvatar } from '$lib/avatar';
 	import { Alert, IconButton, Veil } from '$lib/ds';
-	import { isPluginEvent, loadEngine, type Anchor, type Engine, type EngineEvent, type Mode } from '$lib/engine';
-	import { Acting } from '$lib/engine/acts.svelte';
+	import { loadEngine, type Engine } from '$lib/engine';
 	import { ended } from '$lib/engine/ended.svelte';
 	import Exchange from '$lib/engine/Exchange.svelte';
 	import Gone from '$lib/engine/Gone.svelte';
 	import ActingDrawn from '$lib/engine/Acting.svelte';
 	import Buttons from '$lib/engine/Buttons.svelte';
 	import Touch from '$lib/engine/Touch.svelte';
-	import { filled, presetName } from '$lib/engine/settings';
-	import { picked, readGpu } from '$lib/engine/start';
+	import { askGraphics, classify, weak } from '$lib/engine/machine';
+	import { readGpu } from '$lib/engine/start';
 	import { t } from '$lib/i18n';
 	import { Keep } from '$lib/keep';
-	import { kept } from '$lib/kept';
+	import { keep as keepHere, kept } from '$lib/kept';
 	import { Refused } from '$lib/instance';
 	import { addressOf, asked, doorOf, mundosOf, pictureOf, Space, type Choice } from '$lib/space';
 	import { plugins } from '$lib/plugins';
-	import { layerProps, type AloneProps, type AloneSpace, type LayerProps, type Reads, type Seam } from '$lib/plugins/plugin';
+	import type { AloneProps, AloneSpace, LayerProps } from '$lib/plugins/plugin';
 	import { touch } from '$lib/touch.svelte';
 
 	// A file seen alone: the engine of a world with no world, no server and
@@ -32,18 +39,14 @@
 	// which a world's server would keep, and the two ways to see it: an eye
 	// that turns about it, and one's own body.
 
-	type Hear = Parameters<Seam['listen']>[0];
 	type Status = 'loading' | 'missing' | 'failed' | 'gone' | 'unreached' | 'running';
 
 	let canvas: HTMLCanvasElement | undefined = $state();
 	let status = $state<Status>('loading');
 	let engine = $state.raw<Engine>();
-	const acting = new Acting();
 	/** Whether one's own body walks it, as the engine last said. */
 	let walks = $state(false);
 	let dressed = false;
-	/** Whether a plugin has the pointer, and its panel open. As in a world, one panel is open at a time. */
-	let holding = $state(false);
 
 	/** Goes in with one's own body, or back out. The first time in, it is dressed as this browser keeps it. */
 	function walk(on: boolean) {
@@ -56,48 +59,85 @@
 		if (dressed) return;
 		dressed = true;
 		void offered().then((offer) => {
-			const path = wornAvatar('', offer);
-			if (path) engine?.command({ type: 'set_avatar', path });
+			worn = wornAvatar('', offer);
+			if (worn) engine?.command({ type: 'set_avatar', path: worn });
 		});
 	}
 
+	/** The avatar worn, one of this version's; and whether it is being chosen. */
+	let worn = $state<string | null>(null);
+	let dressing = $state(false);
+
+	function chooseAvatar() {
+		frame.show(null);
+		dressing = true;
+		frame.release();
+	}
+
+	/** This browser keeps it for a world's visit too. */
+	function wear({ avatar }: Chosen) {
+		[worn, dressed] = [avatar, true];
+		keepHere('avatar', avatar);
+		engine?.command({ type: 'set_avatar', path: avatar });
+	}
+
 	function onKey(event: KeyboardEvent) {
+		// A dialog has the keys while it is open.
+		if (dressing || meeting || ended.is || status !== 'running') return;
+		frame.key(event);
 		// A game played has its keys, this one among them.
-		if (event.code !== 'KeyV' || event.repeat || event.metaKey || event.ctrlKey || event.altKey || acting.lent || status !== 'running') return;
-		// A field being typed in has it too, and so does whatever a dialog asks.
-		if (event.target instanceof Element && event.target.closest('input, textarea, select, dialog')) return;
+		if (event.code !== 'KeyV' || event.repeat || event.metaKey || event.ctrlKey || event.altKey || acting.lent || typing(event.target)) return;
 		walk(!walks);
 	}
 
 	// A game played goes in what a touch screen's pad leaves clear.
 	$effect(() => engine?.set_clear(touch.current && acting.lent ? acting.clear : null));
-	let shown = $state.raw<{ View: Component<AloneProps>; props: Omit<AloneProps, 'walks' | 'touch' | 'handed'>; layers: { name: string; Layer: Component<LayerProps>; props: LayerProps }[] }>();
-	let palette = $state.raw<string[]>([]);
-	let anchors = $state.raw<Anchor[]>([]);
-	let mode = $state<Mode>('walk');
-	let stats = $state.raw<Extract<EngineEvent, { type: 'stats' }> | null>(null);
-
-	/** The core's readings where nobody else is: no link, no peers, and whoever looks builds, on a screen with keys. */
-	const reads: Reads = {
-		online: () => false,
-		dropped: () => false,
-		alone: () => true,
-		spaces: () => false,
-		me: () => null,
-		builds: () => !touch.current,
-		touch: () => touch.current,
-		palette: () => palette,
-		peers: () => [],
-		anchors: () => anchors,
-		mode: () => mode,
-		lent: () => acting.lent,
-		speed_mps: () => stats?.speed_mps ?? null,
-		altitude_m: () => stats?.altitude_m ?? null,
-		pace: () => stats?.pace ?? null
-	};
+	let shown = $state.raw<{ View: Component<AloneProps>; props: Omit<AloneProps, 'walks' | 'touch'>; layers: { name: string; Layer: Component<LayerProps>; props: LayerProps }[] }>();
 
 	/** The files this page keeps, and tells the engine of. */
 	const keep = new Keep((name, url) => engine?.give_file(name, url));
+
+	/** Nobody else is here: no link, no peers, and whoever looks builds, on a screen with keys. */
+	const frame = new Frame(
+		{
+			command: (command) => engine?.command(command),
+			release() {
+				if (document.pointerLockElement === canvas) document.exitPointerLock();
+			},
+			take: () => canvas?.focus()
+		},
+		{
+			read: (asset) => keep.read(asset),
+			upload: (file) => keep.upload(file),
+			holds: async (asset) => keep.holds(asset),
+			cover: covers((asset) => keep.read(asset)),
+			// No world names a page to bring one from: `spaces` says so.
+			space: async () => null,
+			keep: () => Promise.reject(new Refused('unreachable'))
+		},
+		{
+			online: () => false,
+			dropped: () => false,
+			alone: () => true,
+			spaces: () => false,
+			me: () => null,
+			builds: () => !touch.current,
+			peers: () => []
+		}
+	);
+	const acting = frame.acting;
+	/** What this browser keeps of how the picture is made. */
+	const chosen = new Preferences();
+	onMount(() => chosen.read());
+	$effect(() => {
+		if (engine && chosen.wanted) engine.command({ type: 'set_effects', effects: $state.snapshot(chosen.wanted) });
+	});
+	$effect(() => {
+		if (engine && chosen.loudness) engine.set_loudness(chosen.loudness);
+	});
+	/** A touch screen's pad stands in for the thumbs and the row across the top while a game is played. */
+	const pad = $derived(touch.current && acting.lent);
+	const altering = plugins.filter((plugin) => plugin.alters);
 
 	/** The file handed over in the address. One that is gone by now is none. */
 	async function handedOver(): Promise<Blob | null> {
@@ -177,7 +217,6 @@
 
 	onMount(() => {
 		let gone = false;
-		const hearing = new Map<string, Set<Hear>>();
 
 		(async () => {
 			const opened = await spaceAsked();
@@ -190,59 +229,28 @@
 				status = 'missing';
 				return;
 			}
-			// The picture this browser kept from a world, else the light one.
-			const presets = module.presets();
-			const named = presetName(kept('preset'));
-			const { effects } = picked(presets, { effects: filled(kept('effects'), presets, named), named }, true);
+			// The picture this browser kept from a world, else what this machine starts a world with.
+			const gpu = readGpu(kept('gpu'));
+			const effects = chosen.start(module.presets(), touch.current || weak(classify(await askGraphics(gpu))));
+			if (gone) return;
 			const made = await module.create(
 				canvas,
 				(event) => {
-					acting.hear(event);
-					if (event.type === 'pointer_changed') holding = event.plugin !== null;
-					if (event.type === 'alone_walked') {
+					frame.hear(event);
+					if (event.type === 'settled') void picture();
+					else if (event.type === 'alone_walked') {
 						walks = event.on;
 						if (walks) dress();
-					} else if (event.type === 'mode_changed') mode = event.mode;
-					else if (event.type === 'settled') void picture();
-					else if (event.type === 'palette') palette = event.colors;
-					else if (event.type === 'stats') stats = event;
-					else if (event.type === 'anchors') anchors = event.anchors;
-					if (!isPluginEvent(event)) return;
-					const dot = event.type.indexOf('.');
-					for (const hear of [...(hearing.get(event.type.slice(0, dot)) ?? [])]) hear(event.type.slice(dot + 1), event);
+					}
 				},
-				{ ...readGpu(kept('gpu')), effects }
+				{ ...gpu, effects }
 			);
 			if (gone) return made.free();
 			engine = made;
 			made.stand_alone();
 			for (const { cart, url } of shipped) keep.ships(cart, url);
-			const read = (asset: string) => keep.read(asset);
-			const cover = covers(read);
-			const seamOf = (name: string): Seam => ({
-				command: (kind, body = {}) => made.command({ ...body, type: `${name}.${kind}` }),
-				listen(hear) {
-					const heard = hearing.get(name) ?? new Set();
-					hearing.set(name, heard.add(hear));
-					return () => heard.delete(hear);
-				},
-				core: (command) => made.command(command),
-				release() {
-					if (document.pointerLockElement === canvas) document.exitPointerLock();
-				},
-				take: () => canvas?.focus(),
-				read,
-				upload: (file) => keep.upload(file),
-				holds: async (asset) => keep.holds(asset),
-				weigh,
-				cabinetTemplate: async () => module.cabinetTemplate(),
-				cover,
-				// No world names a page to bring one from: `spaces` says so.
-				space: async () => null,
-				keep: () => Promise.reject(new Refused('unreachable'))
-			});
-			const layers = plugins.flatMap(({ name, Layer, alters }) => (Layer && alters ? [{ name, Layer, props: layerProps(seamOf(name), reads) }] : []));
-			shown = { View, props: { seam: seamOf(plugin.name), give: (name, held) => keep.give(name, held), walk, back: () => made.command({ type: 'put_down' }), file, space: opened && aloneSpace(opened.space) }, layers };
+			const layers = plugins.flatMap(({ name, Layer, alters }) => (Layer && alters ? [{ name, Layer, props: frame.layerOf(name) }] : []));
+			shown = { View, props: { seam: frame.layerOf(plugin.name).seam, give: (name, held) => keep.give(name, held), walk, file, space: opened && aloneSpace(opened.space) }, layers };
 			status = 'running';
 			// Its keys work with no click before them.
 			canvas.focus();
@@ -267,18 +275,47 @@
 
 <main class:walks>
 	<canvas bind:this={canvas} tabindex="0" aria-label={t('alone.canvas')}></canvas>
-	<!-- Kept while a game or a picture has the screen, and out of its way. -->
-	<div hidden={acting.lent}>
-		<!-- Gone with the engine, and its word before a page is left with it: what was not saved is past keeping. -->
-		{#if shown && !ended.is}<shown.View {...shown.props} {walks} touch={touch.current} handed={holding} />{/if}
-	</div>
 	{#each shown?.layers ?? [] as { name, Layer, props } (name)}<Layer {...props} />{/each}
-	{#if status === 'running' && !acting.lent}
+	{#if status === 'running'}
+		<!-- The view is gone with the engine, and its word before a page is left with it: what was not saved is past keeping. -->
+		<Top {frame} plugins={altering} hidden={pad}>
+			{#snippet bar()}
+				{#if shown && !ended.is}<shown.View {...shown.props} {walks} touch={touch.current} />{/if}
+			{/snippet}
+			{#snippet corner()}
+				<IconButton icon="person-standing" label={t('engine.avatars')} aria-expanded={dressing} onclick={chooseAvatar} />
+				<IconButton icon="settings" label={t('engine.settings')} aria-expanded={frame.opened === 'settings'} onclick={() => frame.toggle('settings')} />
+				{#if touch.current}
+					<IconButton icon="circle-help" label={t('engine.help')} aria-expanded={frame.opened === 'help'} onclick={() => frame.toggle('help')} />
+				{/if}
+			{/snippet}
+		</Top>
+		<Help plugins={altering} alone={walks ? 'in' : 'out'} touch={touch.current} open={frame.opened === 'help'} onopen={() => frame.show('help')} onclose={() => frame.show(null)} />
+	{/if}
+	{#if frame.opened === 'settings'}
+		<Settings
+			effects={chosen.wanted}
+			presets={chosen.presets}
+			base={chosen.base}
+			custom={chosen.custom}
+			onpicture={(picture) => chosen.pick(picture)}
+			onchange={(next) => chosen.choose(next)}
+			fps={frame.stats?.fps}
+			loudness={chosen.loudness ?? loudnessDefaults}
+			onloudness={(next) => chosen.chooseLoudness(next)}
+			life={false}
+			onclose={() => frame.show(null)}
+		/>
+	{/if}
+	{#if dressing}
+		<Avatars view="" token={null} current={worn ?? ''} onchoose={wear} onclose={() => (dressing = false)} onexpired={() => (dressing = false)} />
+	{/if}
+	{#if status === 'running' && !acting.lent && !(touch.current && frame.open)}
 		<Buttons touch={touch.current}>
 			<IconButton icon={walks ? 'rotate-3d' : 'person-standing'} label="{t(walks ? 'alone.orbit' : 'alone.walk')} · V" onclick={() => walk(!walks)} />
 		</Buttons>
-		{#if walks && touch.current}
-			<Touch flying={mode === 'fly'} onkey={(code, down) => engine?.key(code, down)} />
+		{#if walks && touch.current && !frame.open}
+			<Touch flying={frame.mode === 'fly'} onkey={(code, down) => engine?.key(code, down)} />
 		{/if}
 	{/if}
 	{#if meeting}<Exchange space={meeting.space} full={meeting.full} onchoose={meeting.answer} />{/if}

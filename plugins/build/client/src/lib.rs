@@ -204,6 +204,8 @@ impl From<client::Refusal> for Refusal {
 /// nothing: a stroke starts in a volume, on what is built or on its ground,
 /// and a platform or `build.open` opens one.
 pub const TAKE: &str = "take";
+/// `build.toggle`: what the B key does: build with the tool put down last, or stop.
+pub const TOGGLE: &str = "toggle";
 /// `build.paint`: the colour the next stroke lays, an index into the world's
 /// palette.
 pub const PAINT: &str = "paint";
@@ -1423,6 +1425,7 @@ impl Plugin for Build {
                     self.take(tool, host);
                 }
             }
+            TOGGLE => self.key(key::BUILD, host),
             PAINT => {
                 if let Some(Paint { paint }) = read(body, host) {
                     self.set_paint(paint);

@@ -4,6 +4,7 @@
  * plugin's own name.
  */
 import type { Component } from 'svelte';
+import type { IconName } from '$lib/ds';
 import type { Anchor, CabinetTemplate, CartridgeCover, Command, Mode, PeerInfo } from '$lib/engine';
 
 /** The seam, as one plugin reaches it. */
@@ -21,6 +22,8 @@ export interface Seam {
 	release(): void;
 	/** Hands the world back. */
 	take(): void;
+	/** Opens a panel of this plugin's in the page's one place for them, by the name a tool of it gives, or closes what is open. */
+	show(panel: string | null): void;
 	/**
 	 * Sends a file to the world under the page's key, and resolves to the
 	 * asset's name, `asset://<sha256>.<ext>` (`$lib/files`). Throws a
@@ -114,10 +117,6 @@ export interface AloneProps {
 	walk(on: boolean): void;
 	/** Whether the screen is touched, where there are no keys and nothing is built. */
 	touch: boolean;
-	/** Whether a plugin has something in hand, and its panel open: one is open at a time, so this view's waits. */
-	handed: boolean;
-	/** Puts down what is in hand, so this view is seen: it has something to say. */
-	back(): void;
 	/** The file the page was opened with, null when a person is to choose one. */
 	file: Blob | null;
 	/** The space it is, kept by its owner: the file is its own, and what changes is saved there. Null for a file seen alone. */
@@ -144,6 +143,8 @@ export interface LayerProps {
 	spaces: boolean;
 	/** A touch screen: fingers and no keys, a small screen held in the hand. */
 	touch: boolean;
+	/** This plugin's panel that is open (`Seam.show`), by its name; null while none is. */
+	panel: string | null;
 	/** The paints a cell can take, as `#rrggbb`, in order: the world's palette. */
 	palette: string[];
 	peers: PeerInfo[];
@@ -191,6 +192,22 @@ export interface Hint {
 	does: () => string;
 }
 
+/**
+ * A button of a plugin's in the top left corner, which opens its panel. The
+ * page draws it, keeps it pressed while that panel is open, and keeps one
+ * panel open at a time.
+ */
+export interface Tool {
+	icon: IconName;
+	label: () => string;
+	/** The key that does the same. */
+	key?: string;
+	/** Whether this person is offered it here. */
+	offered: (readings: Readings) => boolean;
+	/** The panel it opens, by its name (`LayerProps.panel`). Without one the button is the plugin's hand: it sends the plugin's `toggle`, and is pressed while the plugin has the pointer. */
+	panel?: string;
+}
+
 /** A plugin as the web front end holds it. Its words are its own (`words` in `$lib/i18n`). */
 export interface WebPlugin {
 	/** The name the world's statement says. The engine says which are on, at the version it speaks. */
@@ -199,6 +216,8 @@ export interface WebPlugin {
 	label: () => string;
 	/** What it draws over the world. A plugin with nothing to show has none. */
 	Layer?: Component<LayerProps>;
+	/** Its buttons in the top left corner, in order. */
+	tools?: readonly Tool[];
 	/** Whether that layer changes what stands: the page at `/alone` draws it too, over the file seen there. */
 	alters?: boolean;
 	/**

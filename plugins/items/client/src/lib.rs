@@ -169,6 +169,8 @@ impl From<client::PartRefusal> for Refusal {
 
 /// `items.edit`: open the menu, the pointer picking parts, or close it.
 pub const EDIT: &str = "edit";
+/// `items.toggle`: what the I key does: open the menu, or close it.
+pub const TOGGLE: &str = "toggle";
 /// `items.take`: take an item in hand, or `null` to put it down. With
 /// `asset`, the file of the model taken in hand, `asset://<sha256>.vox` or
 /// `.glb`, of the item's kind. A
@@ -1382,6 +1384,7 @@ impl Plugin for Items {
                 .ok()
         }
         match kind {
+            TOGGLE => self.key(key::ITEMS, host),
             EDIT => {
                 if let Some(Edit { on }) = read(body, host) {
                     self.edit(on, host);

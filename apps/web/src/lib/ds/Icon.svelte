@@ -4,6 +4,9 @@
 	// so the set stays the handful the product uses and no library rides along.
 	export type IconName =
 		| 'globe'
+		| 'chevron-left'
+		| 'ellipsis'
+		| 'hammer'
 		| 'users'
 		| 'person-standing'
 		| 'send'
@@ -62,6 +65,9 @@
 	let { name, label }: Props = $props();
 
 	const paths: Record<IconName, string> = {
+		'chevron-left': 'm15 18-6-6 6-6',
+		ellipsis: 'M5 11a1 1 0 1 0 0 2 1 1 0 0 0 0-2ZM12 11a1 1 0 1 0 0 2 1 1 0 0 0 0-2ZM19 11a1 1 0 1 0 0 2 1 1 0 0 0 0-2Z',
+		hammer: 'm15 12-8.37 8.37a1 1 0 1 1-3-3L12 9M18 15l4-4M21.5 11.5l-1.9-1.9a2 2 0 0 1-.6-1.4V7l-2.26-2.26a6 6 0 0 0-4.2-1.76L9 2.96l.92.82A6.2 6.2 0 0 1 12 8.4V10l2 2h1.2a2 2 0 0 1 1.4.6l1.9 1.9',
 		globe: 'M12 2a10 10 0 1 0 0 20 10 10 0 0 0 0-20Zm0 0a14.5 14.5 0 0 0 0 20 14.5 14.5 0 0 0 0-20ZM2 12h20',
 		// Lucide's person-standing, the head spelled as two arcs.
 		'person-standing': 'M12 4a1 1 0 1 0 0 2 1 1 0 0 0 0-2Zm-3 16 3-6 3 6M6 8l6 2 6-2M12 10v4',

@@ -5,7 +5,7 @@
 	// The buttons over the world at the bottom right, the core's and each
 	// plugin's `Button`, laid out as one group here, so a plugin's button
 	// brings no place of its own. The first sits nearest the corner. On a
-	// keyboard they stand over the foot of the world; on a touch screen in a
+	// keyboard they stand in a row at the foot of the world; on a touch screen in a
 	// column over the thumbs' buttons, and on a screen held sideways in a
 	// row beside their top row, so none climbs to the bar. Never over the
 	// card or the stick, the left thumb's.
@@ -26,19 +26,16 @@
 		--control-bg: var(--bg-overlay);
 		position: absolute;
 		right: var(--sp-4);
-		bottom: calc(2 * var(--sp-5) + var(--control-h));
+		bottom: var(--sp-5);
 		z-index: var(--z-panel);
 		display: flex;
-		flex-direction: column-reverse;
-		align-items: flex-end;
+		flex-direction: row-reverse;
 		gap: var(--sp-2);
-	}
-	/* A panel in their corner has it, and they stand beside it. */
-	:global(.panel--bottom-right) ~ .buttons {
-		right: calc(var(--panel-w) + 2 * var(--sp-4));
 	}
 	.buttons.touch {
 		bottom: var(--thumb-home);
+		flex-direction: column-reverse;
+		align-items: flex-end;
 	}
 	@media (orientation: landscape) and (max-height: 540px) {
 		.buttons.touch {
