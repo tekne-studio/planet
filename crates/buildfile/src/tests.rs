@@ -296,3 +296,65 @@ fn a_manifest_that_answers_for_nonsense_is_refused() {
         assert_eq!(forged(change), Err(refusal), "{what}");
     }
 }
+
+/// A file whose manifest is these bytes, under a head that answers for them.
+fn saying(manifest: &[u8]) -> Result<Opened, Refusal> {
+    let mut out = MAGIC.to_vec();
+    out.extend(FORMAT.to_le_bytes());
+    out.extend((manifest.len() as u32).to_le_bytes());
+    out.extend(Sha256::digest(manifest));
+    out.extend(manifest);
+    read(&out)
+}
+
+/// An entry with nothing in it is two bytes, and a struct once it is read: a
+/// small file could ask for millions of them. Each list is counted as it
+/// comes, so what follows one too many, here no message at all, is not read.
+#[test]
+fn a_list_longer_than_a_build_has_is_refused_before_it_is_read() {
+    for (tag, most) in [(2, Cell::PAINTS), (3, CHUNKS), (4, PARTS), (6, FILES)] {
+        let empty = [tag << 3 | 2, 0];
+        let mut said = empty.repeat(most + 1);
+        said.extend([0xff; 12]);
+        assert_eq!(saying(&said), Err(Refusal::Size), "of {tag}");
+        assert_ne!(saying(&empty.repeat(most)), Err(Refusal::Size), "of {tag}");
+    }
+    // What this engine has no name for is stepped over, of any kind.
+    let mut more = Build::new(1).write(&[]).unwrap()[HEAD..].to_vec();
+    more.extend([9 << 3, 0x80, 1, 10 << 3 | 1]);
+    more.extend([0; 8]);
+    more.extend([11 << 3 | 2, 3, 1, 2, 3, 12 << 3 | 5, 0, 0, 0, 0]);
+    assert!(saying(&more).is_ok());
+    for cut in [&[0x80][..], &[9 << 3 | 2, 5, 1], &[9 << 3 | 1, 0]] {
+        assert_eq!(saying(cut), Err(Refusal::Damaged));
+    }
+}
+
+/// As many parts as a build has, each showing as many files of its own as a
+/// part does.
+#[test]
+fn a_build_as_full_as_one_may_be_is_read() {
+    let own = |n: usize| ContentId(Sha256::digest(n.to_le_bytes()).into());
+    let parts: Vec<(PartId, Part)> = (0..PARTS)
+        .map(|n| {
+            let skin = Media {
+                thumb: own(4 * n),
+                low: own(4 * n + 1),
+                full: own(4 * n + 2),
+                ..media(0, ImageKind::Png)
+            };
+            let cabinet = Cabinet {
+                cart: Some(own(4 * n + 3)),
+                skin: Some(skin),
+            };
+            let at = [n as f64, 0.0, 0.0];
+            (PartId(n as u64), part(Shape::Cabinet(cabinet), at))
+        })
+        .collect();
+    let mut build = Build::new(1);
+    build.take_parts(&parts);
+    assert_eq!(build.files().len(), FILES);
+    let head = build.write(&[1; FILES]).unwrap();
+    let whole = (head.len() + FILES) as u64;
+    assert_eq!(open(&head, whole).unwrap().files.len(), FILES);
+}

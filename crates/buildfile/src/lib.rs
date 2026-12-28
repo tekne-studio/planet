@@ -16,7 +16,7 @@
 
 mod manifest;
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::ops::Range;
 
 use part::{Part, PartId, PictureLevel, Shape};
@@ -34,12 +34,16 @@ const MAGIC: [u8; 8] = *b"\x89BLD\r\n\x1a\n";
 /// both little endian, and its SHA-256.
 pub const HEAD: usize = 8 + 4 + 4 + 32;
 
-/// The longest manifest read.
-const MANIFEST_BYTES: usize = 32 << 20;
+/// The longest manifest read: the heaviest build made by hand says itself in
+/// 45 KB, and the largest volume there is, full, in 6.5 MB.
+const MANIFEST_BYTES: usize = 16 << 20;
 /// The most chunks a build holds: a byte a cell, 64 MB of them unpacked.
 pub const CHUNKS: usize = 1 << 14;
 /// The most parts a build holds.
 pub const PARTS: usize = 1 << 12;
+/// The most files a build holds. A part shows four at most: a cabinet, its
+/// game and its picture in three sizes.
+const FILES: usize = 4 * PARTS;
 /// The furthest a chunk is from the origin, in chunks, each way across and
 /// up: past every volume within reach of it.
 const REACH: [i32; 3] = [64, 64, 128];
@@ -188,14 +192,12 @@ impl Build {
     /// The names of the files its parts show, `<sha256>.<kind>`, each once,
     /// in the order the parts first show them.
     pub fn files(&self) -> Vec<String> {
-        let mut names: Vec<String> = Vec::new();
-        for name in self.parts.iter().flat_map(|part| shown(&part.shape)) {
-            let name = name.trim_start_matches("asset://").to_owned();
-            if !names.contains(&name) {
-                names.push(name);
-            }
-        }
-        names
+        let mut seen = BTreeSet::new();
+        (self.parts.iter())
+            .flat_map(|part| shown(&part.shape))
+            .map(|name| name.trim_start_matches("asset://").to_owned())
+            .filter(|name| seen.insert(name.clone()))
+            .collect()
     }
 
     /// The head and the manifest of its file, given how long each file it

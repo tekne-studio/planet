@@ -9,7 +9,7 @@ use protocol::build as wire;
 use seat::{Seat, part_from_wire, part_wire};
 use voxel::{Cell, Edge, Finish, Paint, pack, unpack};
 
-use crate::{Build, CELLS, CHUNKS, Ground, PARTS, REACH, Refusal};
+use crate::{Build, CELLS, CHUNKS, FILES, Ground, PARTS, REACH, Refusal};
 
 /// The most heights of the ground a build says.
 const HEIGHTS: usize = 1 << 18;
@@ -69,12 +69,47 @@ pub fn write(build: &Build, files: impl Iterator<Item = (String, u64)>) -> Vec<u
     .encode_to_vec()
 }
 
+/// The number a message says next, its bytes taken from `rest`.
+fn varint(rest: &mut &[u8]) -> Option<u64> {
+    let mut value = 0;
+    for shift in (0..64).step_by(7) {
+        let (&byte, after) = rest.split_first()?;
+        *rest = after;
+        value |= u64::from(byte & 0x7f) << shift;
+        if byte < 0x80 {
+            return Some(value);
+        }
+    }
+    None
+}
+
+/// Refuses a manifest whose lists are longer than a build's, by its fields
+/// alone. Decoding makes room for each entry, and one with nothing in it is
+/// two bytes: read first, a small file would ask for a hundred times its size.
+fn count(mut rest: &[u8]) -> Result<(), Refusal> {
+    let mut left = [(2, Cell::PAINTS), (3, CHUNKS), (4, PARTS), (6, FILES)];
+    while !rest.is_empty() {
+        let key = varint(&mut rest).ok_or(Refusal::Damaged)?;
+        if let Some((_, left)) = left.iter_mut().find(|(tag, _)| *tag == key >> 3) {
+            *left = left.checked_sub(1).ok_or(Refusal::Size)?;
+        }
+        let long = match key & 7 {
+            0 => varint(&mut rest).map(|_| 0),
+            1 => Some(8),
+            2 => varint(&mut rest),
+            5 => Some(4),
+            _ => None,
+        };
+        let long = long.and_then(|n| usize::try_from(n).ok());
+        rest = long.and_then(|n| rest.get(n..)).ok_or(Refusal::Damaged)?;
+    }
+    Ok(())
+}
+
 /// The build a manifest says, and its files, each with how long it is.
 pub fn read(manifest: &[u8]) -> Result<(Build, Vec<(String, u64)>), Refusal> {
+    count(manifest)?;
     let said = wire::Build::decode(manifest).map_err(|_| Refusal::Damaged)?;
-    if said.chunks.len() > CHUNKS || said.parts.len() > PARTS {
-        return Err(Refusal::Size);
-    }
     let paints = (said.paints.iter())
         .map(paint_from_wire)
         .collect::<Result<Vec<u8>, Refusal>>()?;
