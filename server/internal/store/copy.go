@@ -23,13 +23,20 @@ const (
 	patience = "60000"
 )
 
-// IsFile says whether a file of a world folder is an owner's, which only
-// Copy copies whole.
-func IsFile(name string) bool { return strings.HasSuffix(name, extension) }
+// IsFile says whether a file, by its path in a world folder, is an owner's,
+// which only Copy copies whole. Another file that ends as one does is not:
+// what a Mac's tar leaves beside each (`._cells.sqlite`) is no database.
+func IsFile(name string) bool {
+	owner, found := strings.CutSuffix(name, extension)
+	return found && owned.MatchString(owner)
+}
 
 // IsJournal says whether it is the journal of an owner's file: a part of
 // it, which Copy sees to.
-func IsJournal(name string) bool { return strings.HasSuffix(name, extension+journal) }
+func IsJournal(name string) bool {
+	file, found := strings.CutSuffix(name, journal)
+	return found && IsFile(file)
+}
 
 // Copy makes a new file of what an owner's holds at one moment, while a
 // world may be writing to it. The source is only read, so it may sit on a

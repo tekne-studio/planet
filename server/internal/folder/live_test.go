@@ -196,6 +196,33 @@ func TestAWorldThatDiedWritingIsCopiedWhole(t *testing.T) {
 	}
 }
 
+func TestAFileThatOnlyEndsAsAnOwnersGoesAsItIs(t *testing.T) {
+	from := aWorld(t)
+	for _, name := range []string{"._build.sqlite", "._build.sqlite-journal"} {
+		if err := os.WriteFile(filepath.Join(from, name), []byte("no database"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// An owner's file made and not yet written to.
+	if err := os.WriteFile(filepath.Join(from, "chat.sqlite"), nil, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	to := filepath.Join(t.TempDir(), "next")
+	if err := Copy(from, to); err != nil {
+		t.Fatal(err)
+	}
+	whole(t, to)
+	held := bytesOf(t, to)
+	if string(held["._build.sqlite"]) != "no database" || string(held["._build.sqlite-journal"]) != "no database" {
+		t.Fatalf("a file no owner keeps goes byte by byte: %q", held["._build.sqlite"])
+	}
+	next := store.Open(to)
+	defer next.Close()
+	if rows, err := next.Scan("chat", nil); err != nil || len(rows) != 0 {
+		t.Fatalf("an owner that kept nothing keeps nothing in the copy: %v %v", rows, err)
+	}
+}
+
 // bytesOf is every file of a folder.
 func bytesOf(t *testing.T, dir string) map[string][]byte {
 	t.Helper()
