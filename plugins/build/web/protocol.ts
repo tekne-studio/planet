@@ -48,8 +48,8 @@ export const stairSteps = [4, 8, 16, 32] as const;
 export const reaches = [32, 64, 128, 256] as const;
 
 /** How a build brought meets the ground: on it, as low as it goes with no more ground showing in it than there was, or at the height of the feet. */
-export type Footing = 'ground' | 'floating';
-export const footings = ['ground', 'floating'] as const satisfies readonly Footing[];
+export type Footing = 'as_is' | 'pillars';
+export const footings = ['as_is', 'pillars'] as const satisfies readonly Footing[];
 
 /** Why what was asked for was not done: where the body stands, who it is, what is there, or what a file holds. */
 const refusals = ['sea', 'seam', 'high', 'low', 'level', 'empty', 'nothing', 'steps', 'far', 'size', 'busy', 'format', 'newer', 'damaged', 'world'] as const;
@@ -96,6 +96,8 @@ export interface Brought {
 	/** How far it was moved from the body, in cells: along the sector's two ways, and up. */
 	by: [number, number, number];
 	footing: Footing;
+	/** Whether a column of it stood on the ground, to be taken down to it. */
+	pillars: boolean;
 	/** Whether it stays where it is as the body goes. */
 	held: boolean;
 	/** Whether its place is worked out, and it would stand there. */
@@ -172,11 +174,11 @@ export function parseNeeds(event: Record<string, unknown>): number | null {
 export function parseBrought(event: Record<string, unknown>): Brought | null {
 	const now = event.now as Record<string, unknown> | null | undefined;
 	if (!now) return null;
-	const { quarters, by, held, ready } = now;
+	const { quarters, by, pillars, held, ready } = now;
 	const footing = footings.find((footing) => footing === now.footing);
-	if (typeof quarters !== 'number' || typeof held !== 'boolean' || typeof ready !== 'boolean' || !footing) return null;
+	if (typeof quarters !== 'number' || typeof pillars !== 'boolean' || typeof held !== 'boolean' || typeof ready !== 'boolean' || !footing) return null;
 	if (!Array.isArray(by) || by.length !== 3 || !by.every((n) => typeof n === 'number')) return null;
-	return { quarters, by: [by[0], by[1], by[2]], footing, held, ready, refusal: parseRefused({ reason: now.refusal }) };
+	return { quarters, by: [by[0], by[1], by[2]], footing, pillars, held, ready, refusal: parseRefused({ reason: now.refusal }) };
 }
 
 /** Reads a `written` event: the first bytes of the file of what was copied. Null for one that holds none. */

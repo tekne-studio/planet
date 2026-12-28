@@ -52,7 +52,7 @@
 		failed: 'unread' | 'unsent' | null;
 		/** Whether the link to the world dropped: nothing is asked of it until it is back. */
 		dropped: boolean;
-		/** Whether what is built is seen alone already: a copy is not opened so again. */
+		/** Whether what is built is seen alone already: a copy is not opened so again, and the page saves all of it. */
 		alone: boolean;
 		onbuild: (tool: Tool | null) => void;
 		onpaint: (paint: number) => void;
@@ -249,8 +249,8 @@
 					{#if onkeep}
 						<Button variant="ghost" type="button" disabled={!copied || (busy !== null && busy !== 'keep')} loading={busy === 'keep'} onclick={onkeep}>{t('copy.keep')}</Button>
 					{/if}
-					<Button variant="ghost" type="button" disabled={!copied || busy === 'keep'} loading={busy === 'save'} onclick={onsave}>{t('copy.save')}</Button>
 					{#if !alone}
+						<Button variant="ghost" type="button" disabled={!copied || busy === 'keep'} loading={busy === 'save'} onclick={onsave}>{t('copy.save')}</Button>
 						<Button variant="ghost" type="button" disabled={!copied || busy !== null} onclick={onalone}>{t('alone.open')}</Button>
 					{/if}
 					{#if copied}
@@ -313,7 +313,7 @@
 					<span>{t('stroke.cells', { n: stroke[0] * stroke[1] * stroke[2] })}</span>
 				</p>
 			{:else if !brought}
-				<p class="foot">{t(tool === 'platform' ? 'help.platform' : tool === 'volume' ? 'help.volume' : tool === 'stairs' ? 'help.stairs' : 'help.stroke')}</p>
+				<p class="foot">{t(tool === 'platform' ? 'help.platform' : tool === 'volume' ? (alone ? 'help.volume.alone' : 'help.volume') : tool === 'stairs' ? 'help.stairs' : 'help.stroke')}</p>
 			{/if}
 		</div>
 	</Panel>

@@ -33,7 +33,7 @@
 //! {"type":"build.alone"}
 //! {"type":"build.turn","quarters":1}
 //! {"type":"build.shift","by":[4,0,0]}
-//! {"type":"build.meet","footing":"floating"}
+//! {"type":"build.meet","footing":"pillars"}
 //! {"type":"build.hold","on":true}
 //! {"type":"build.stand"}
 //! {"type":"build.drop"}
@@ -53,11 +53,12 @@
 //! {"type":"build.unsaved","on":true}
 //! {"type":"build.written","head":"iUJMRA0K..."}
 //! {"type":"build.needs","bytes":9120}
-//! {"type":"build.brought","now":{"quarters":0,"by":[0,0,0],"footing":"ground","held":false,"ready":true,"refusal":null}}
+//! {"type":"build.brought","now":{"quarters":0,"by":[0,0,0],"footing":"as_is","pillars":true,"held":false,"ready":true,"refusal":null}}
 //! {"type":"build.stood"}
 //! ```
 
 mod copy;
+mod cut;
 mod stairs;
 mod stand;
 mod stroke;
@@ -74,6 +75,7 @@ pub use voxel::{Edge, Finish};
 
 use copy::{Copied, Copying, REACHES};
 pub use copy::{base64, from_base64};
+use cut::{Cuts, Cutting};
 use stairs::{Flight, Stairs};
 pub use stand::Footing;
 use stand::{Standing, Stands, Stood};
@@ -251,6 +253,14 @@ pub const COPY: &str = "copy";
 /// `build.gather`: gathers all that is seen alone, to be saved. Answered
 /// with [`GATHERED`], and refused in a world.
 pub const GATHER: &str = "gather";
+/// `build.cut`: sets a cut across what is seen alone, this many blocks over
+/// its floor, and shows what stands under it, which would leave; with
+/// `null`, no cut. With the volume tool in hand, and refused in a world.
+/// Answered with [`CUTS`].
+pub const CUT: &str = "cut";
+/// `build.cut_off`: takes away what stands under the cut set, blocks and
+/// items, as one change. What is left comes down to the floor.
+pub const CUT_OFF: &str = "cut_off";
 /// `build.write`: writes what was copied to a file, or what was gathered when
 /// it says the `whole`, given how long each file it shows is, in the order
 /// [`COPIED`] or [`GATHERED`] named them. Answered with [`WRITTEN`].
@@ -314,6 +324,10 @@ pub const COPIED: &str = "copied";
 /// `build.gathered`: all that stands alone, said as what was copied is, to
 /// be written.
 pub const GATHERED: &str = "gathered";
+/// `build.cuts`: the cut set: how high it is, how high it may be, and how
+/// many blocks and items stand under it, as `now`, `null` with none. Whenever that
+/// changes.
+pub const CUTS: &str = "cuts";
 /// `build.unsaved`: whether anything seen alone was changed since it was
 /// opened or last written, whenever that changes.
 pub const UNSAVED: &str = "unsaved";
@@ -329,6 +343,11 @@ pub const BROUGHT: &str = "brought";
 /// `build.stood`: the build in hand stands, and is in hand no more, or the
 /// one to be seen alone does.
 pub const STOOD: &str = "stood";
+
+#[derive(Deserialize)]
+struct CutAt {
+    height: Option<i32>,
+}
 
 #[derive(Deserialize)]
 struct Take {
@@ -489,6 +508,11 @@ struct Hand {
 #[derive(Serialize)]
 struct Over {
     volume: bool,
+}
+
+#[derive(Serialize)]
+struct CutSet {
+    now: Option<Cuts>,
 }
 
 #[derive(Serialize)]
@@ -676,6 +700,9 @@ pub struct Build {
     reaching: bool,
     /// Whether the volume that would open is shown.
     outlining: bool,
+    /// The cut set across what is seen alone, and what was last said of it.
+    cutting: Option<Cutting>,
+    cuts: Option<Cuts>,
     /// The copy asked for whose ground is still being read.
     copying: Option<Copying>,
     /// What was copied last.
@@ -731,6 +758,8 @@ impl Default for Build {
             reach: REACHES[1],
             reaching: false,
             outlining: false,
+            cutting: None,
+            cuts: None,
             copying: None,
             copied: None,
             standing: None,
@@ -812,6 +841,7 @@ impl Build {
         if tool != Some(Tool::Volume) {
             self.reaching = false;
             self.outlining = false;
+            self.set_cut(None, host);
         }
         self.say_hand(host);
     }
@@ -931,6 +961,9 @@ impl Build {
     fn guide(&mut self, host: &mut Host<'_>, rows: usize) {
         if self.tool.is_none() || self.standing.is_some() {
             return;
+        }
+        if self.cutting.is_some() {
+            return self.show_cut(host);
         }
         let feet = host.feet();
         let seat = feet.seat;
@@ -1087,6 +1120,7 @@ impl Build {
         self.standing = Some(Standing::of(copied.build.clone()));
         self.cancel();
         self.reaching = false;
+        self.set_cut(None, host);
         host.preview(None);
         host.point(false);
         Ok(())
@@ -1105,6 +1139,65 @@ impl Build {
         host.emit(STOOD, &Empty {});
         self.saved = Some(host.history_mark());
         Ok(())
+    }
+
+    /// Sets a cut across what is seen alone, or none.
+    fn cut(&mut self, height: Option<i32>, host: &mut Host<'_>) -> Result<(), Refusal> {
+        if height.is_some() && !host.is_alone() {
+            return Err(Refusal::World);
+        }
+        if height.is_none() || self.tool == Some(Tool::Volume) {
+            self.set_cut(height, host);
+        }
+        Ok(())
+    }
+
+    fn set_cut(&mut self, height: Option<i32>, host: &mut Host<'_>) {
+        match (&mut self.cutting, height) {
+            (Some(cutting), Some(height)) => cutting.set(height),
+            (None, Some(height)) => {
+                self.reaching = false;
+                self.cutting = Cutting::at(height, host);
+            }
+            (_, None) => {
+                if self.cutting.take().is_some() {
+                    host.preview(None);
+                    host.guide(&[]);
+                }
+            }
+        }
+        self.say_cuts(host);
+    }
+
+    /// Takes away what stands under the cut set, which is then none.
+    fn cut_off(&mut self, host: &mut Host<'_>) -> Result<(), Refusal> {
+        let under = self.cutting.as_ref().and_then(Cutting::under);
+        let under = under.ok_or(Refusal::Nothing)?;
+        self.set_cut(None, host);
+        Ok(host.cut(under)?)
+    }
+
+    /// Counts what stands again once it changed, and shows what would leave.
+    fn show_cut(&mut self, host: &mut Host<'_>) {
+        let Some(cutting) = &mut self.cutting else {
+            return;
+        };
+        if cutting.stale(host) {
+            self.cutting = Cutting::at(cutting.height(), host);
+            self.say_cuts(host);
+        }
+        if let Some(cutting) = &self.cutting {
+            cutting.show(host);
+        }
+    }
+
+    /// Says what the cut set would take, when that changed.
+    fn say_cuts(&mut self, host: &mut Host<'_>) {
+        let cuts = self.cutting.as_ref().map(Cutting::cuts);
+        if cuts != self.cuts {
+            self.cuts = cuts;
+            host.emit(CUTS, &CutSet { now: cuts });
+        }
     }
 
     /// Gathers all that stands alone, to be saved, and says what it is.
@@ -1393,6 +1486,9 @@ impl Plugin for Build {
             }
             REACH => {
                 if let Some(Reach { reach }) = read(body, host) {
+                    if reach.is_some() {
+                        self.set_cut(None, host);
+                    }
                     self.set_reach(reach);
                 }
             }
@@ -1405,6 +1501,18 @@ impl Plugin for Build {
                 if let Some(CopyOf { parts }) = read(body, host)
                     && let Err(reason) = self.copy(parts, host)
                 {
+                    refuse(host, reason);
+                }
+            }
+            CUT => {
+                if let Some(CutAt { height }) = read(body, host)
+                    && let Err(reason) = self.cut(height, host)
+                {
+                    refuse(host, reason);
+                }
+            }
+            CUT_OFF => {
+                if let Err(reason) = self.cut_off(host) {
                     refuse(host, reason);
                 }
             }
@@ -1469,6 +1577,7 @@ impl Plugin for Build {
                 host.emit(HISTORY, &History { undo, redo });
                 if host.is_alone() {
                     host.emit(UNSAVED, &Unsaved { on: self.unsaved });
+                    host.emit(CUTS, &CutSet { now: self.cuts });
                 }
             }
             _ => host.reject(format!("`{kind}` is no command of build")),
@@ -1527,7 +1636,7 @@ impl Plugin for Build {
         }
         let dt_s = (turn.now_s - self.now_s).clamp(0.0, 0.1);
         self.now_s = turn.now_s;
-        if self.standing.is_none() {
+        if self.standing.is_none() && self.cutting.is_none() {
             self.handle(turn, host);
         }
         self.say_stroke(host);

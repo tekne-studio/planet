@@ -31,6 +31,7 @@
 		Segmented,
 		Select,
 		Slider,
+		Stepper,
 		Spinner,
 		Stack,
 		Stat,
@@ -48,6 +49,7 @@
 	let shadows = $state(true);
 	let settled = $state(0.5);
 	let settledAt = $state(0.5);
+	let height = $state(-3);
 	let cover = $state(0.5);
 	let reach = $state(256);
 	let sectionTab = $state<'graphics' | 'game'>('graphics');
@@ -423,6 +425,13 @@
 			<VectorInput label="Rotation" axes={['x', 'y', 'z']} values={[0, 0, 45]} step={1} decimals={0} min={-180} max={180} onchange={() => {}} onreset={() => {}} resetLabel="Reset" />
 			<VectorInput label="Size, locked" axes={['x', 'y', 'z']} values={[2, 2, 4]} step={0.5} onchange={() => {}} lockLabel="Keep the proportion" locked />
 		</section>
+		<section>
+			<h2>Stepper</h2>
+			<p>A whole number, one step at a time, typed over for a long way.</p>
+			<Stepper label="Height, in blocks" value={height} min={-1024} max={1024} lessLabel="Lower" moreLabel="Raise" onchange={(value) => (height = value)} />
+			<Stepper label="At its least" value={0} min={0} max={40} lessLabel="Less" moreLabel="More" onchange={() => {}} />
+			<Stepper label="Disabled" value={3} disabled lessLabel="Less" moreLabel="More" onchange={() => {}} />
+		</section>
 
 		<section>
 			<h2>Alert</h2>
@@ -585,6 +594,7 @@
 
 		<section>
 			<h2>Fold and Pairs</h2>
+			<p class="muted">Folds of one <code>group</code> open one at a time, and one opened past the edge comes into view.</p>
 			<Fold title="About this machine">
 				<Pairs
 					pairs={[
@@ -637,7 +647,12 @@
 					</dl>
 				</Panel>
 				<Panel title="Bottom right" corner="bottom-right">
-					<p>Any corner.</p>
+					<p>Any corner. What does not fit scrolls under the title, which stays.</p>
+					<div>
+						{#each ['Copy and place', 'Bring', 'Cut from under', 'Delete'] as title (title)}
+							<Fold {title} group="ds-volume"><p>One at a time, whole in view.</p></Fold>
+						{/each}
+					</div>
 				</Panel>
 				<Panel title="Middle" corner="middle">
 					<p>As wide as its content.</p>

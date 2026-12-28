@@ -124,7 +124,7 @@
 	}
 </script>
 
-<div class="vector" role="group" aria-label={label}>
+<div class="vector" role="group" aria-label={label} style:--axes={axes.length}>
 	<span class="label">
 		{label}
 		<span class="tools">
@@ -167,7 +167,7 @@
 	   field has room for a sector's worth of blocks with its decimals. */
 	.vector {
 		display: grid;
-		grid-template-columns: repeat(3, 1fr);
+		grid-template-columns: repeat(var(--axes), 1fr);
 		align-items: center;
 		gap: var(--sp-2);
 		color: var(--text-muted);

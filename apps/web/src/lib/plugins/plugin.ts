@@ -114,6 +114,10 @@ export interface AloneProps {
 	walk(on: boolean): void;
 	/** Whether the screen is touched, where there are no keys and nothing is built. */
 	touch: boolean;
+	/** Whether a plugin has something in hand, and its panel open: one is open at a time, so this view's waits. */
+	handed: boolean;
+	/** Puts down what is in hand, so this view is seen: it has something to say. */
+	back(): void;
 	/** The file the page was opened with, null when a person is to choose one. */
 	file: Blob | null;
 	/** The space it is, kept by its owner: the file is its own, and what changes is saved there. Null for a file seen alone. */

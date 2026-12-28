@@ -225,7 +225,7 @@ fn a_build_is_carried_to_another_world_and_taken_back_whole() {
     assert!(world.client(a).cells().guides_drawn().is_empty());
 
     // Every cell of it stands turned about the feet, at one height, for
-    // both; what stands besides goes down from it to the ground.
+    // both, and none besides.
     let stands = solid(world.client(a), seat);
     assert_eq!(stands, solid(world.client(b), seat));
     let build: Vec<([i32; 3], Cell)> = carried
@@ -245,16 +245,7 @@ fn a_build_is_carried_to_another_world_and_taken_back_whole() {
         let at = [0, 1, 2].map(|axis| at[axis] + moved[axis]);
         assert_eq!(world.client(b).cells().cell(seat, at), *cell, "{at:?}");
     }
-    let lowest = |column: [i32; 2]| {
-        let of = build.iter().filter(|(at, _)| [at[0], at[1]] == column);
-        of.map(|(at, _)| at[2]).min()
-    };
-    for (at, _) in &stands {
-        let from = [0, 1, 2].map(|axis| at[axis] - moved[axis]);
-        let is_build = build.iter().any(|(cell, _)| *cell == from);
-        let low = lowest([from[0], from[1]]);
-        assert!(is_build || low.is_some_and(|low| from[2] < low), "{from:?}");
-    }
+    assert_eq!(stands.len(), build.len());
 
     // Its parts, under names of this world, the portal to its own landmark.
     let parts: Vec<(PartId, Part)> = (host(&mut world, b).parts().all())
@@ -371,16 +362,11 @@ fn a_build_the_world_refuses_on_the_way_leaves_nothing() {
 }
 
 #[test]
-fn a_build_held_still_stays_as_the_body_walks_and_floats_where_it_is_told() {
+fn a_build_held_still_stays_as_the_body_walks_and_rises_where_it_is_told() {
     let (head, _) = carried();
     let (mut world, a, _) = elsewhere();
     bring(&mut world, a, &head, 60);
     ask(&mut world, a, json!({"type": "build.hold", "on": true}));
-    ask(
-        &mut world,
-        a,
-        json!({"type": "build.meet", "footing": "floating"}),
-    );
     ask(
         &mut world,
         a,
@@ -407,6 +393,80 @@ fn a_build_held_still_stays_as_the_body_walks_and_floats_where_it_is_told() {
         (low..=high).contains(&u),
         "where it was held: {low} {u} {high}"
     );
+}
+
+/// How far the lowest cell of each column stands over the ground under it,
+/// in blocks: less than none is in it.
+fn over_the_ground(world: &mut World, at: usize, seat: Seat) -> Vec<f64> {
+    let mut lowest = std::collections::BTreeMap::new();
+    for ([x, y, z], _) in solid(world.client(at), seat) {
+        let held = lowest.entry([x, y]).or_insert(z);
+        *held = z.min(*held);
+    }
+    let host = host(world, at);
+    let over = lowest.into_iter().map(|([x, y], z)| {
+        let middle = [x, y].map(|n| f64::from(n) + 0.5);
+        f64::from(z) - host.ground(seat, SurfacePoint::new(seat.sector(), middle[0], middle[1]))
+    });
+    over.collect()
+}
+
+#[test]
+fn a_build_rests_on_the_ground_as_it_is_or_takes_its_feet_down_to_it() {
+    let (head, carried) = carried();
+    let (mut world, a, _) = elsewhere();
+    let seat = host(&mut world, a).feet().seat;
+    let mut stood = |ask_first: Option<Value>| {
+        bring(&mut world, a, &head, 60);
+        if let Some(first) = ask_first {
+            ask(&mut world, a, first);
+        }
+        world.live(0.5);
+        ask(&mut world, a, json!({"type": "build.stand"}));
+        world.live(0.5);
+        let over = over_the_ground(&mut world, a, seat);
+        let cells = solid(world.client(a), seat).len();
+        ask(&mut world, a, json!({"type": "build.undo"}));
+        world.live(1.5);
+        let lowest = over.iter().copied().fold(f64::MAX, f64::min);
+        let highest = over.into_iter().fold(f64::MIN, f64::max);
+        (cells, lowest, highest)
+    };
+    let (cells, lowest, highest) = stood(None);
+    assert_eq!(cells, carried.build.solid(), "nothing is added");
+    // Between the places the ground is read it may rise by a part of a block.
+    assert!((-0.5..1.5).contains(&lowest), "it touches: {lowest}");
+    assert!(highest > 1.0, "on a slope: {highest}");
+
+    // By hand it goes into the ground, by as many blocks as asked.
+    let (cells, deeper, _) = stood(Some(json!({"type": "build.shift", "by": [0, 0, -3]})));
+    assert_eq!(cells, carried.build.solid());
+    assert!((deeper - (lowest - 3.0)).abs() < 1e-6, "{lowest} {deeper}");
+
+    let (cells, _, highest) = stood(Some(json!({"type": "build.meet", "footing": "pillars"})));
+    assert!(cells > carried.build.solid(), "its feet reach down");
+    assert!(highest <= 0.0, "every one of them: {highest}");
+}
+
+#[test]
+fn a_build_with_nothing_that_stood_on_the_ground_has_no_pillars_to_take_down() {
+    let (head, carried) = carried();
+    let (mut world, a, _) = elsewhere();
+    let offered = |world: &mut World| {
+        let brought = heard(world, a, "brought");
+        brought.last().unwrap()["now"]["pillars"].clone()
+    };
+    bring(&mut world, a, &head, 60);
+    world.live(0.5);
+    assert_eq!(offered(&mut world), true);
+    // The same, with all of it lifted clear of the ground it knows.
+    let mut lifted = carried.build.clone();
+    let ground = lifted.ground.as_mut().expect("read with it");
+    ground.heights.iter_mut().for_each(|height| *height -= 40.0);
+    let head = build_client::base64(&lifted.write(&[10, 20, 30]).unwrap());
+    bring(&mut world, a, &head, 60);
+    world.live(0.5);
+    assert_eq!(offered(&mut world), false);
 }
 
 /// Lays a slab so wide that it takes more than one op.

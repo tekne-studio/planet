@@ -449,9 +449,16 @@ enum Change {
         chunks: Vec<LaidChunk>,
         opened: Vec<([i32; 2], Stand)>,
     },
+    /// What stood under a height was cut away: the cells of each chunk it
+    /// reached before and after, and how high the floor lay then, and lies.
+    Cut {
+        seat: Seat,
+        chunks: Vec<LaidChunk>,
+        floor: [i32; 2],
+    },
 }
 
-/// A chunk a build was laid in, by its lowest corner.
+/// A chunk that a build was laid in or a cut reached, by its lowest corner.
 struct LaidChunk {
     at: [i32; 3],
     before: Vec<Cell>,
@@ -960,6 +967,56 @@ impl Cells {
         None
     }
 
+    /// Takes away every cell of a seat under a height, as one change, and
+    /// raises the floor of what is seen alone to the lowest of what is left:
+    /// of the cells, and of `others`, the lowest of what else stands there.
+    pub(crate) fn cut(
+        &mut self,
+        generator: &Generator,
+        seat: Seat,
+        under: i32,
+        others: Option<i32>,
+    ) {
+        let Some((_, slab)) = self.floor else {
+            return;
+        };
+        let mut chunks = Vec::new();
+        if let Some(site) = self.site(seat) {
+            let volumes = &self.sites[site].volumes;
+            let stored: Vec<[i32; 3]> = volumes
+                .plots()
+                .flat_map(|plot| volumes.stored(plot))
+                .filter(|chunk| chunk[2] < under)
+                .collect();
+            for at in stored {
+                let span = Volumes::chunk_span(at);
+                let before = self.sites[site].volumes.cells(span);
+                let kept = |([.., z], &cell): ([i32; 3], &Cell)| match z < under {
+                    true => Cell::default(),
+                    false => cell,
+                };
+                let after: Vec<Cell> = span.cells().zip(&before).map(kept).collect();
+                if after != before {
+                    self.put(site, span, &after);
+                    chunks.push(LaidChunk { at, before, after });
+                }
+            }
+        }
+        let lowest = self.filled(seat).map(|span| span.min[2]);
+        let lowest = lowest.into_iter().chain(others).min();
+        let floor = [slab.min[2], lowest.map_or(slab.min[2], |z| z - 1)];
+        self.set_floor(generator, floor[1]);
+        self.done.push(Change::Cut {
+            seat,
+            chunks,
+            floor,
+        });
+        if self.done.len() > HISTORY {
+            self.done.remove(0);
+        }
+        self.undone.clear();
+    }
+
     /// Takes away the volume over a plot, cells, picture and all.
     fn remove(&mut self, seat: Seat, plot: [i32; 2]) {
         self.leaving.remove(&(seat, plot, 1));
@@ -1150,6 +1207,14 @@ impl Cells {
                         self.remove(*seat, *plot);
                     }
                 }
+                Change::Cut {
+                    seat,
+                    chunks,
+                    floor,
+                } => {
+                    self.put_laid(*seat, chunks, |cut| &cut.before);
+                    self.set_floor(generator, floor[0]);
+                }
             }
             self.undone.push(change);
         }
@@ -1195,6 +1260,14 @@ impl Cells {
                         self.stand(generator, *seat, plot, stand);
                     }
                     self.put_laid(*seat, chunks, |laid| &laid.after);
+                }
+                Change::Cut {
+                    seat,
+                    chunks,
+                    floor,
+                } => {
+                    self.put_laid(*seat, chunks, |cut| &cut.after);
+                    self.set_floor(generator, floor[1]);
                 }
             }
             self.done.push(change);
@@ -1787,6 +1860,20 @@ impl Cells {
         self.floor = Some((seat, slab));
         let floor = slab_mesh(seat.sector(), seat.sphere(generator), slab);
         self.changes.push(VolumeChange::Add(FLOOR, floor));
+    }
+
+    /// Lays that floor at another height, its slab one block thick.
+    fn set_floor(&mut self, generator: &Generator, z: i32) {
+        if let Some((seat, slab)) = self.floor
+            && slab.min[2] != z
+        {
+            self.lay_floor(seat, generator, slab.moved([0, 0, z - slab.min[2]]));
+        }
+    }
+
+    /// The cell just over that floor, in height. `None` in a world.
+    pub(crate) fn over_floor(&self) -> Option<i32> {
+        self.floor.map(|(_, slab)| slab.max[2] + 1)
     }
 
     /// That floor, to draw.

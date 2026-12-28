@@ -1,10 +1,11 @@
 <script lang="ts">
-	import { Alert, Button, Checkbox, Segmented, VectorInput } from '$lib/ds';
+	import { Alert, Button, Checkbox, Segmented, Stepper, VectorInput } from '$lib/ds';
 	import { footings, type Brought, type Footing } from './protocol';
 	import { t } from './words';
 
 	// A build in hand: it is seen where it would stand, and this turns it,
-	// moves it, picks how it meets the ground, and places it or lets it go.
+	// moves it, picks how it meets the ground where there is a choice, and
+	// places it or lets it go.
 	interface Props {
 		brought: Brought;
 		/** Whether it is on its way to the world. */
@@ -22,9 +23,12 @@
 
 	const footingOptions = $derived(footings.map((value) => ({ value, label: t(`bring.${value}`) })));
 
-	function moved(to: number[]) {
-		const [u, v, h] = brought.by;
-		onshift([Math.round(to[0]) - u, Math.round(to[1]) - v, Math.round(to[2]) - h]);
+	/** How far it is moved at most, in blocks. */
+	const FAR = 1024;
+
+	function moved([toU, toV]: number[]) {
+		const [u, v] = brought.by;
+		onshift([Math.round(toU) - u, Math.round(toV) - v, 0]);
 	}
 </script>
 
@@ -32,20 +36,23 @@
 	<Button variant="ghost" type="button" disabled={standing} onclick={() => onturn(1)}>{t('bring.turn')}</Button>
 	<VectorInput
 		label={t('bring.by')}
-		axes={['X', 'Y', t('bring.up')]}
-		values={brought.by}
+		axes={['X', 'Y']}
+		values={brought.by.slice(0, 2)}
 		step={1}
 		decimals={0}
-		min={-1024}
-		max={1024}
+		min={-FAR}
+		max={FAR}
 		onchange={moved}
-		onreset={() => moved([0, 0, 0])}
+		onreset={() => moved([0, 0])}
 		resetLabel={t('bring.by.reset')}
 	/>
-	<div class="row">
-		<span>{t('bring.footing')}</span>
-		<Segmented options={footingOptions} value={brought.footing} label={t('bring.footing')} onselect={onmeet} />
-	</div>
+	<Stepper label={t('bring.height')} value={brought.by[2]} min={-FAR} max={FAR} lessLabel={t('bring.lower')} moreLabel={t('bring.raise')} onchange={(to) => onshift([0, 0, to - brought.by[2]])} />
+	{#if brought.pillars}
+		<div class="row">
+			<span>{t('bring.footing')}</span>
+			<Segmented options={footingOptions} value={brought.footing} label={t('bring.footing')} onselect={onmeet} />
+		</div>
+	{/if}
 	<Checkbox checked={brought.held} disabled={standing} onchange={onhold}>{t('bring.held')}</Checkbox>
 	{#if brought.refusal}
 		<Alert variant="info">{t(`refused.${brought.refusal}`)}</Alert>

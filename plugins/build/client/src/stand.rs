@@ -20,13 +20,14 @@ use crate::{Refusal, level};
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Default, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Footing {
+    /// As it is, with nothing added: as low as it can be with none of it in
+    /// the ground.
+    #[default]
+    AsIs,
     /// Its columns that stood on the ground stand on it here: it is as low
     /// as it can be with no more ground showing in it than there was, and
     /// those columns go down to meet the ground where it falls away.
-    #[default]
-    Ground,
-    /// It stands at the height of the feet, whatever is under it.
-    Floating,
+    Pillars,
 }
 
 /// A place in a seat: its cell.
@@ -41,6 +42,9 @@ const PLOTS_A_TURN: usize = 4;
 const SMALL_CHUNKS: usize = 24;
 const SMALL_GROUND: usize = 200;
 const STILL_S: f64 = 0.25;
+/// Blocks from one place to the next where the ground is read under a build
+/// that stands as it is.
+const REST_STEP: i32 = 4;
 /// Blocks of a column that go into the ground under where it meets it: the
 /// ground is read every few columns, and none of it may show under a wall.
 const BURIED: i32 = 1;
@@ -53,10 +57,11 @@ struct Foot {
     cell: Cell,
 }
 
-/// Where the ground was under a build, turned as it is.
+/// A place the ground here is read at, turned as the build is.
 struct Read {
-    /// A corner of a column, from the origin, and how high the ground stood
-    /// at it.
+    /// A corner of a column, from the origin, and the height that is not to
+    /// be under the ground there: where the ground stood, or the lowest of
+    /// what is built around it.
     at: [i32; 2],
     height: f64,
 }
@@ -92,6 +97,8 @@ enum Stage {
 #[derive(Clone)]
 pub struct Stood {
     pub at: [i32; 3],
+    /// The height of the lowest of it, over the floor.
+    pub floor: i32,
     ground: Option<Ground>,
     pub generator: u32,
 }
@@ -122,6 +129,8 @@ pub struct Standing {
     /// How far a hand moved it from where it is held, in blocks.
     by: [i32; 3],
     footing: Footing,
+    /// Whether it stands at the height it is held at, whatever is under it.
+    fixed: bool,
     /// Where it is held still; around the body while it is not.
     held: Option<Place>,
     /// Where it was last worked out for.
@@ -129,6 +138,9 @@ pub struct Standing {
     /// The ground it stood on, and its columns that did, turned.
     ground: Vec<Read>,
     step: i32,
+    /// The lowest of it all over what it covers, turned: what rests on the
+    /// ground when it stands as it is.
+    rest: Vec<Read>,
     /// The box its cells and its parts fill, from the origin, not turned.
     filled: Span,
     feet: Vec<Foot>,
@@ -143,6 +155,8 @@ pub struct Stands {
     pub quarters: u8,
     pub by: [i32; 3],
     pub footing: Footing,
+    /// Whether a column of it stood on the ground, to be taken down to it.
+    pub pillars: bool,
     /// Whether it is held where it is, and no longer follows the body.
     pub held: bool,
     /// Whether it is worked out, and would land.
@@ -185,10 +199,12 @@ impl Standing {
             quarters: 0,
             by: [0; 3],
             footing: Footing::default(),
+            fixed: false,
             held: None,
             at: None,
             ground: Vec::new(),
             step: 1,
+            rest: Vec::new(),
             filled: Span::cell([0; 3]),
             feet: Vec::new(),
             stage: Stage::Moving { for_s: 0.0 },
@@ -215,13 +231,14 @@ impl Standing {
             over[1] - middle(1),
             over[2] - size.min[2],
         ];
-        standing.footing = Footing::Floating;
+        standing.fixed = true;
         standing.held = Some((seat, at));
         standing.turn_over(host, f64::INFINITY, usize::MAX);
         match standing.stage {
             Stage::Done(done) => {
                 let stood = Stood {
                     at,
+                    floor: over[2],
                     ground,
                     generator,
                 };
@@ -243,6 +260,7 @@ impl Standing {
                 }
             }
         }
+        let rest = self.lowest_around(&lowest);
         let parts = self.build.parts().iter();
         let parts = parts.map(|part| part.pose.at[2].floor() as i32);
         let floor = lowest.values().map(|(z, _)| *z).min();
@@ -277,6 +295,7 @@ impl Standing {
             })
             .collect();
         let quarters = self.quarters;
+        self.rest = rest;
         self.ground = match ground {
             Some(ground) => (ground.heights.iter().enumerate())
                 .map(|(at, &height)| {
@@ -317,6 +336,42 @@ impl Standing {
                 }
             })
             .collect();
+    }
+
+    /// The lowest thing built around each place the ground is read at when it
+    /// stands as it is, of its columns and of the boxes of its parts.
+    fn lowest_around(&self, columns: &BTreeMap<[i32; 2], (i32, Cell)>) -> Vec<Read> {
+        let mut lowest: BTreeMap<[i32; 2], i32> = BTreeMap::new();
+        let mut around = |min: [i32; 2], max: [i32; 2], z: i32| {
+            let low = min.map(|n| n.div_euclid(REST_STEP));
+            let high = max.map(|n| n.div_euclid(REST_STEP) + 1);
+            for x in low[0]..=high[0] {
+                for y in low[1]..=high[1] {
+                    let held = lowest.entry([x, y]).or_insert(z);
+                    *held = z.min(*held);
+                }
+            }
+        };
+        for (&column, &(z, _)) in columns {
+            around(column, column, z);
+        }
+        for span in self.build.parts().iter().map(part_box) {
+            let [x, y, z] = span.min;
+            around([x, y], [span.max[0], span.max[1]], z);
+        }
+        let read = |(at, z): ([i32; 2], i32)| Read {
+            at: turned_point(at.map(|n| n * REST_STEP), self.quarters),
+            height: f64::from(z),
+        };
+        lowest.into_iter().map(read).collect()
+    }
+
+    /// Where the ground is read for how it meets it now.
+    fn reads(&self) -> &[Read] {
+        match self.footing {
+            Footing::AsIs => &self.rest,
+            Footing::Pillars => &self.ground,
+        }
     }
 
     /// The box it fills, from the origin, turned as it is.
@@ -409,6 +464,7 @@ impl Standing {
             quarters: self.quarters,
             by: self.by,
             footing: self.footing,
+            pillars: !self.feet.is_empty(),
             held: self.held.is_some(),
             ready: done.is_some_and(Result::is_ok),
             refusal: done.and_then(|done| done.as_ref().err().copied()),
@@ -420,23 +476,20 @@ impl Standing {
     /// [`Standing::shown`] says it, or its box again.
     pub fn turn_over(&mut self, host: &Host<'_>, dt_s: f64, columns: usize) -> bool {
         let now = self.place(host);
-        // On the ground, how high the feet are says nothing.
-        let apart = |(seat, at): Place, (also, to): Place| {
-            let high = self.footing == Footing::Floating && at[2] != to[2];
-            seat != also || at[..2] != to[..2] || high
-        };
+        // The ground says how high it stands, and the feet do not.
+        let apart = |(seat, at): Place, (also, to): Place| seat != also || at[..2] != to[..2];
         let moved = self.at.is_none_or(|at| apart(at, now));
         if moved {
             self.at = Some(now);
             self.stage = Stage::Moving { for_s: 0.0 };
         }
-        let small = self.build.chunks().len() <= SMALL_CHUNKS && self.ground.len() <= SMALL_GROUND;
+        let small = self.build.chunks().len() <= SMALL_CHUNKS && self.reads().len() <= SMALL_GROUND;
         if let Stage::Moving { for_s } = &mut self.stage {
             *for_s += dt_s;
             if !small && *for_s < STILL_S {
                 return moved;
             }
-            self.stage = Stage::Ground(Vec::with_capacity(self.ground.len()));
+            self.stage = Stage::Ground(Vec::with_capacity(self.reads().len()));
         }
         if matches!(self.stage, Stage::Done(_)) {
             return moved;
@@ -466,19 +519,19 @@ impl Standing {
         self.stage = match stage {
             Stage::Ground(mut read) => {
                 let from = read.len();
-                let more = self.ground[from..].iter().take(columns);
+                let more = self.reads()[from..].iter().take(columns);
                 read.extend(more.map(|there| {
                     let [u, v] = [0, 1].map(|axis| f64::from(at[axis] + there.at[axis]));
                     host.ground(seat, SurfacePoint::new(seat.sector(), u, v))
                 }));
-                match read.len() == self.ground.len() {
+                match read.len() == self.reads().len() {
                     false => Stage::Ground(read),
                     true => {
-                        let rise = self.ground.iter().zip(&read);
+                        let rise = self.reads().iter().zip(&read);
                         let rise = rise.map(|(there, here)| here - there.height);
                         let ground = rise.reduce(f64::max).map(|rise| rise.ceil() as i32);
-                        let high = match (self.footing, ground) {
-                            (Footing::Ground, Some(ground)) => ground + self.by[2],
+                        let high = match ground {
+                            Some(ground) if !self.fixed => ground + self.by[2],
                             _ => at[2],
                         };
                         Stage::Cells {
@@ -566,7 +619,7 @@ impl Standing {
                         left,
                     },
                     true => {
-                        if self.footing == Footing::Ground {
+                        if self.footing == Footing::Pillars {
                             self.reach_ground(at, high, &ground, &rooms, &mut cells);
                         }
                         Stage::Done(self.done(host, seat, [at[0], at[1], high], cells, &rooms))

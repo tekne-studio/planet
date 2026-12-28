@@ -54,7 +54,7 @@
 		text-transform: uppercase;
 		cursor: pointer;
 	}
-	button:not(:disabled):hover {
+	button:not(:disabled, [aria-pressed='true']):hover {
 		color: var(--text);
 	}
 	button[aria-pressed='true'] {

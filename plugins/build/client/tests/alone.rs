@@ -573,3 +573,91 @@ fn a_build_stands_once_the_files_its_parts_show_came() {
     alone.asset_loaded(model.expect("asked for").id, Err("unread".into()));
     assert!(settles(&mut alone).0, "no file is awaited");
 }
+
+/// How high the lowest cell a floor holds up is, and what stands over it:
+/// how many cells, and parts.
+fn standing_there(alone: &mut Client) -> (i32, usize, usize) {
+    let host = alone.host("build");
+    let seat = host.alone_over().unwrap().seat;
+    let everywhere = Span {
+        min: [i32::MIN / 2; 3],
+        max: [i32::MAX / 2; 3],
+    };
+    let chunks = host.cells().stored(seat, everywhere);
+    let cells = chunks.map(|(_, cells)| cells.iter().filter(|cell| !cell.is_air()).count());
+    let (cells, parts) = (cells.sum(), host.parts().all().count());
+    (host.floor().unwrap(), cells, parts)
+}
+
+#[test]
+fn a_cut_takes_what_stands_under_it_brings_the_rest_to_the_floor_and_is_one_change() {
+    let mut alone = client();
+    alone.stand_alone(LAND).unwrap();
+    see(&mut alone, &wall(6));
+    let mut input = Input::default();
+    lived(&mut alone, &mut input);
+    // One item stands low and one high: a part leaves by where it stands.
+    let mut host = alone.host("build");
+    let home = host.alone_over().unwrap();
+    for up in [0.0, 2.0] {
+        let mut part = standing(home, 0.0, Shape::Cube);
+        part.pose.at[2] += up;
+        host.place_part(home.seat, part).unwrap();
+    }
+    let whole = standing_there(&mut alone);
+    assert_eq!(whole, (whole.0, 24, 2));
+    let unsaved = |said: &[Value]| last(said, "build.unsaved").map(|event| event["on"].clone());
+
+    let (_, before) = save(&mut alone);
+    command(&mut alone, json!({"type": "build.take", "tool": "volume"}));
+    command(&mut alone, json!({"type": "build.cut", "height": 0}));
+    let (frame, said) = lived(&mut alone, &mut input);
+    let cuts = last(&said, "build.cuts").unwrap()["now"].clone();
+    assert_eq!([&cuts["height"], &cuts["cells"], &cuts["parts"]], [0, 0, 0]);
+    assert_eq!(cuts["most"], 3, "something is always left");
+    assert!(frame.ghost.is_none(), "nothing would leave");
+    command(&mut alone, json!({"type": "build.cut_off"}));
+    let (_, said) = lived(&mut alone, &mut input);
+    assert_eq!(refusals(&said), 1);
+
+    command(&mut alone, json!({"type": "build.cut", "height": 0}));
+    command(&mut alone, json!({"type": "build.cut", "height": 2}));
+    let (frame, said) = lived(&mut alone, &mut input);
+    let cuts = last(&said, "build.cuts").unwrap()["now"].clone();
+    assert_eq!([&cuts["cells"], &cuts["parts"]], [12, 1]);
+    assert!(frame.ghost.is_some(), "what would leave is shown");
+    assert_eq!(standing_there(&mut alone), whole, "and nothing left yet");
+
+    command(&mut alone, json!({"type": "build.cut_off"}));
+    let (frame, said) = lived(&mut alone, &mut input);
+    assert!(last(&said, "build.cuts").unwrap()["now"].is_null() && frame.ghost.is_none());
+    assert_eq!(standing_there(&mut alone), (whole.0 + 2, 12, 1));
+    assert_eq!(unsaved(&said), Some(json!(true)));
+    let (_, cut) = save(&mut alone);
+    let kept = opened(&cut);
+    assert_eq!(kept.parts().len(), 1);
+
+    // One undo brings all of it back, and one redo takes it again.
+    command(&mut alone, json!({"type": "build.undo"}));
+    lived(&mut alone, &mut input);
+    assert_eq!(standing_there(&mut alone), whole);
+    let (_, again) = save(&mut alone);
+    assert_eq!(opened(&again), opened(&before));
+    command(&mut alone, json!({"type": "build.redo"}));
+    lived(&mut alone, &mut input);
+    assert_eq!(standing_there(&mut alone), (whole.0 + 2, 12, 1));
+    assert!(alone.host("build").feet().height_m >= f64::from(whole.0 + 2) * topology::BLOCK_M);
+}
+
+#[test]
+fn a_world_takes_no_cut() {
+    let mut client = client();
+    client.go_to(LAND).expect("a place to stand");
+    client.rehearse(Level::Builder);
+    client.update(1.0 / 60.0, &mut Input::default());
+    command(&mut client, json!({"type": "build.take", "tool": "volume"}));
+    command(&mut client, json!({"type": "build.cut", "height": 2}));
+    let (_, said) = lived(&mut client, &mut Input::default());
+    let refused = last(&said, "build.refused").expect("a refusal");
+    assert_eq!(refused["reason"], "world");
+}

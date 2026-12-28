@@ -6,9 +6,11 @@
 	// its content up to a page. A large panel is a middle one of a fixed
 	// size, a page wide and most of the height, whatever it shows: one with
 	// sections keeps still as they change. On a phone it is the whole screen.
-	// A panel scrolls on itself, its bar at its edge; a large panel's content
-	// brings its own scroller, which runs to the panel's right and bottom
-	// edges, so the bar hugs the edge, and pads its content by `--panel-pad`.
+	// Its title row stays while what is under it scrolls, once it does not
+	// fit; the bar's room at the edge is kept, so nothing moves when it
+	// comes. A large panel's content brings its own scroller, which runs to
+	// the panel's right and bottom edges, so the bar hugs the edge, and pads
+	// its content by `--panel-pad`.
 	interface Props {
 		title: string;
 		/** Sits opposite the title, for example a way out. */
@@ -29,7 +31,9 @@
 		<h2>{title}</h2>
 		{#if aside}{@render aside()}{/if}
 	</header>
-	{@render children()}
+	<div class="content">
+		{@render children()}
+	</div>
 </section>
 
 <style>
@@ -41,12 +45,23 @@
 		gap: var(--sp-4);
 		width: min(var(--panel-w), calc(100% - 2 * var(--sp-4)));
 		max-height: calc(100% - 2 * var(--sp-4));
-		overflow-y: auto;
-		padding: var(--sp-4);
+		overflow: hidden;
+		padding: var(--sp-4) var(--sp-4) 0;
 		border: var(--bw) solid var(--border-strong);
 		background: var(--bg-overlay);
 		color: var(--text);
 		backdrop-filter: blur(var(--sp-2));
+	}
+	.content {
+		display: flex;
+		flex-direction: column;
+		gap: var(--sp-4);
+		flex: 1;
+		min-height: 0;
+		margin-right: calc(-1 * var(--sp-4));
+		padding: 0 calc(var(--sp-4) - var(--scroll-w)) var(--sp-4) 0;
+		overflow-y: auto;
+		scrollbar-gutter: stable;
 	}
 	.panel--top-left {
 		top: var(--sp-4);
@@ -103,8 +118,11 @@
 		width: min(var(--page-wide), calc(100% - 2 * var(--sp-4)));
 		height: min(var(--panel-large-h), calc(100% - 2 * (var(--sp-5) + var(--sp-4) + var(--control-h) + 2 * var(--bw))));
 		padding: var(--sp-5) 0 0 var(--panel-pad);
-		/* Its sections scroll inside it, under a title that stays. */
-		overflow: hidden;
+	}
+	.panel--large > .content {
+		margin: 0;
+		padding: 0;
+		overflow: visible;
 	}
 	@media (max-width: 640px) {
 		.panel--large {

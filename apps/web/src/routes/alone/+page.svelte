@@ -42,6 +42,8 @@
 	/** Whether one's own body walks it, as the engine last said. */
 	let walks = $state(false);
 	let dressed = false;
+	/** Whether a plugin has the pointer, and its panel open. As in a world, one panel is open at a time. */
+	let holding = $state(false);
 
 	/** Goes in with one's own body, or back out. The first time in, it is dressed as this browser keeps it. */
 	function walk(on: boolean) {
@@ -69,7 +71,7 @@
 
 	// A game played goes in what a touch screen's pad leaves clear.
 	$effect(() => engine?.set_clear(touch.current && acting.lent ? acting.clear : null));
-	let shown = $state.raw<{ View: Component<AloneProps>; props: Omit<AloneProps, 'walks' | 'touch'>; layers: { name: string; Layer: Component<LayerProps>; props: LayerProps }[] }>();
+	let shown = $state.raw<{ View: Component<AloneProps>; props: Omit<AloneProps, 'walks' | 'touch' | 'handed'>; layers: { name: string; Layer: Component<LayerProps>; props: LayerProps }[] }>();
 	let palette = $state.raw<string[]>([]);
 	let anchors = $state.raw<Anchor[]>([]);
 	let mode = $state<Mode>('walk');
@@ -196,6 +198,7 @@
 				canvas,
 				(event) => {
 					acting.hear(event);
+					if (event.type === 'pointer_changed') holding = event.plugin !== null;
 					if (event.type === 'alone_walked') {
 						walks = event.on;
 						if (walks) dress();
@@ -239,7 +242,7 @@
 				keep: () => Promise.reject(new Refused('unreachable'))
 			});
 			const layers = plugins.flatMap(({ name, Layer, alters }) => (Layer && alters ? [{ name, Layer, props: layerProps(seamOf(name), reads) }] : []));
-			shown = { View, props: { seam: seamOf(plugin.name), give: (name, held) => keep.give(name, held), walk, file, space: opened && aloneSpace(opened.space) }, layers };
+			shown = { View, props: { seam: seamOf(plugin.name), give: (name, held) => keep.give(name, held), walk, back: () => made.command({ type: 'put_down' }), file, space: opened && aloneSpace(opened.space) }, layers };
 			status = 'running';
 			// Its keys work with no click before them.
 			canvas.focus();
@@ -267,7 +270,7 @@
 	<!-- Kept while a game or a picture has the screen, and out of its way. -->
 	<div hidden={acting.lent}>
 		<!-- Gone with the engine, and its word before a page is left with it: what was not saved is past keeping. -->
-		{#if shown && !ended.is}<shown.View {...shown.props} {walks} touch={touch.current} />{/if}
+		{#if shown && !ended.is}<shown.View {...shown.props} {walks} touch={touch.current} handed={holding} />{/if}
 	</div>
 	{#each shown?.layers ?? [] as { name, Layer, props } (name)}<Layer {...props} />{/each}
 	{#if status === 'running' && !acting.lent}

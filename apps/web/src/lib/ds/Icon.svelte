@@ -16,6 +16,7 @@
 		| 'redo-2'
 		| 'x'
 		| 'plus'
+		| 'minus'
 		| 'trash-2'
 		| 'settings'
 		| 'puzzle'
@@ -75,6 +76,7 @@
 		'redo-2': 'm15 14 5-5-5-5M20 9H9.5A5.5 5.5 0 0 0 4 14.5 5.5 5.5 0 0 0 9.5 20H13',
 		x: 'M18 6 6 18M6 6l12 12',
 		plus: 'M5 12h14M12 5v14',
+		minus: 'M5 12h14',
 		'trash-2': 'M10 11v6M14 11v6M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6M3 6h18M8 6V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2',
 		// Lucide draws a circle in these; spelled as two arcs here.
 		settings:

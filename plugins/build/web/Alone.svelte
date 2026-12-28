@@ -12,7 +12,7 @@
 	// its own. The file it came from is never written. What changes it is the
 	// plugin's own layer, beside this. A space is a build that has a home: it
 	// opens with its own file, is named here, and is saved there.
-	let { seam, give, walks, walk, touch, file, space }: AloneProps = $props();
+	let { seam, give, walks, walk, touch, handed, back, file, space }: AloneProps = $props();
 
 	let name = $derived(space?.name ?? '');
 	let naming = $state(false);
@@ -25,6 +25,10 @@
 	/** Whether it came from a world and is in no file yet. */
 	let fresh = $state(false);
 	const unsaved = $derived(changed || fresh);
+	// What went wrong is said here, whatever is in hand meanwhile.
+	$effect(() => {
+		if (failed || unkept) back();
+	});
 	const help = $derived(walks ? 'alone.walk' : begun ? 'alone.help' : space ? 'space.empty' : 'alone.empty');
 	let busy = $state<'open' | 'save' | 'keep' | null>(null);
 	let failed = $state<Refusal | 'unread' | null>(null);
@@ -162,32 +166,34 @@
 	}}
 />
 
-<Panel {title} corner="top-right">
-	{#snippet aside()}
-		<span role="status">{#if unsaved}<Badge variant="solid">{t('alone.unsaved')}</Badge>{/if}</span>
-	{/snippet}
-	{#if space}
-		{#if naming}
-			<RenameField value={name} label={t('space.name')} placeholder={t('space.unnamed')} maxlength={80} onCommit={rename} onDone={() => (naming = false)} />
-		{:else}
-			<Button variant="ghost" type="button" onclick={() => (naming = true)}>{t(name ? 'space.rename' : 'space.give')}</Button>
-		{/if}
-	{/if}
-	<p>{t(touch ? `${help}.touch` : help)}</p>
-	{#if failed}<Alert variant="info">{t(failed === 'unread' ? 'alone.unread' : `refused.${failed}`)}</Alert>{/if}
-	{#if unkept}<Alert variant="info">{unkept}</Alert>{/if}
-	<div class="actions">
+{#if !handed}
+	<Panel {title} corner="top-right">
+		{#snippet aside()}
+			<span role="status">{#if unsaved}<Badge variant="solid">{t('alone.unsaved')}</Badge>{/if}</span>
+		{/snippet}
 		{#if space}
-			<Button variant={unsaved ? 'primary' : 'ghost'} type="button" disabled={!begun || !unsaved || busy === 'open'} loading={busy === 'keep'} onclick={keep}>{t('space.save')}</Button>
-			<Button variant="ghost" type="button" disabled={!begun || busy === 'keep'} loading={busy === 'save'} onclick={save}>{t('space.file')}</Button>
-			<a href={space.list}>{t('space.list')}</a>
-		{:else}
-		<Button variant="ghost" type="button" disabled={busy === 'save'} loading={busy === 'open'} onclick={() => picker?.click()}>{t('alone.choose')}</Button>
-		<Button variant={unsaved ? 'primary' : 'ghost'} type="button" disabled={!begun || busy === 'open'} loading={busy === 'save'} onclick={save}>{t('alone.save')}</Button>
+			{#if naming}
+				<RenameField value={name} label={t('space.name')} placeholder={t('space.unnamed')} maxlength={80} onCommit={rename} onDone={() => (naming = false)} />
+			{:else}
+				<Button variant="ghost" type="button" onclick={() => (naming = true)}>{t(name ? 'space.rename' : 'space.give')}</Button>
+			{/if}
 		{/if}
-	</div>
-	<input bind:this={picker} type="file" accept=".build" hidden onchange={chosen} />
-</Panel>
+		<p>{t(touch ? `${help}.touch` : help)}</p>
+		{#if failed}<Alert variant="info">{t(failed === 'unread' ? 'alone.unread' : `refused.${failed}`)}</Alert>{/if}
+		{#if unkept}<Alert variant="info">{unkept}</Alert>{/if}
+		<div class="actions">
+			{#if space}
+				<Button variant={unsaved ? 'primary' : 'ghost'} type="button" disabled={!begun || !unsaved || busy === 'open'} loading={busy === 'keep'} onclick={keep}>{t('space.save')}</Button>
+				<Button variant="ghost" type="button" disabled={!begun || busy === 'keep'} loading={busy === 'save'} onclick={save}>{t('space.file')}</Button>
+				<a href={space.list}>{t('space.list')}</a>
+			{:else}
+			<Button variant="ghost" type="button" disabled={busy === 'save'} loading={busy === 'open'} onclick={() => picker?.click()}>{t('alone.choose')}</Button>
+			<Button variant={unsaved ? 'primary' : 'ghost'} type="button" disabled={!begun || busy === 'open'} loading={busy === 'save'} onclick={save}>{t('alone.save')}</Button>
+			{/if}
+		</div>
+	</Panel>
+{/if}
+<input bind:this={picker} type="file" accept=".build" hidden onchange={chosen} />
 
 <Dialog bind:open={asking} title={t('alone.lose')} confirmLabel={t('alone.lose.confirm')} danger onconfirm={() => next && open(next)}>
 	<p>{t('alone.lose.body')}</p>

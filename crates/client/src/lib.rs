@@ -1359,7 +1359,7 @@ impl Client {
             height_m: self.controller.height_m(),
         });
         let alone = Alone::of(home, empty, &self.cells, &self.generator);
-        self.cells.open_all(&self.generator, seat, &alone.plots());
+        alone.settle(&mut self.cells, &self.generator);
         self.alone = Some(alone);
         Ok(())
     }
@@ -1436,8 +1436,11 @@ impl Client {
     /// floor is back where it began.
     fn walk_alone_on(&mut self, dt: f64, taken: &input::Taken, input: &mut Input) {
         self.step_body(dt, wished(input, taken));
-        let alone = self.alone.as_ref().expect("a view of what is alone");
-        if self.controller.height_m() < alone.floor_m() - FALLEN_M {
+        let floor_m = self
+            .cells
+            .over_floor()
+            .map(|z| f64::from(z) * topology::BLOCK_M);
+        if floor_m.is_some_and(|floor_m| self.controller.height_m() < floor_m - FALLEN_M) {
             self.walk_alone(true);
         }
     }
@@ -1469,7 +1472,9 @@ impl Client {
             let (point, toward) = alone.start();
             self.controller.teleport(point, &self.generator);
             self.controller.stand_at(None, &self.generator);
-            self.controller.lift_onto(alone.floor_m());
+            if let Some(z) = self.cells.over_floor() {
+                self.controller.lift_onto(f64::from(z) * topology::BLOCK_M);
+            }
             let up = self.controller.up().to_array();
             if let Some(bearing) = topology::bearing_deg(up, toward.to_array()) {
                 self.controller.face(bearing);
@@ -1511,7 +1516,7 @@ impl Client {
     /// What is built alone and its floor, in its own light, from the body
     /// that walks it or from an eye out of it.
     fn built_drawn(&mut self, camera: scene::Camera, walks: bool, dt: f64) -> Frame {
-        let mut alone = self.alone.take().expect("a view of what is alone");
+        let alone = self.alone.take().expect("a view of what is alone");
         if !walks {
             self.drawn_from = self.cells.body_of(alone.middle());
         }
@@ -1521,8 +1526,7 @@ impl Client {
         frame.shadow_patches.clear();
         frame.sun_direction = alone.sun();
         frame.sun_steps = scene::SunSteps::held(alone.sun());
-        let floor = alone.draw(&mut self.cells, &self.generator);
-        frame.volumes.push(floor);
+        frame.volumes.push(alone.floor(&self.cells));
         self.alone = Some(alone);
         frame
     }

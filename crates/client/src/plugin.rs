@@ -417,6 +417,16 @@ impl<'a> Lent<'a> {
                 Owner::Parts => self.parts.restore(self.generator, false),
             }
         }
+        self.keep_over_floor();
+    }
+
+    /// A body under the floor of what is seen alone, which rose, stands on
+    /// it.
+    fn keep_over_floor(&mut self) {
+        if let Some(floor) = self.cells.over_floor() {
+            self.controller
+                .lift_onto(f64::from(floor) * topology::BLOCK_M);
+        }
     }
 
     fn again(&mut self) -> Lent<'_> {
@@ -579,10 +589,17 @@ impl Host<'_> {
     /// the ground in full detail, as a body stands on it. Where a build is
     /// seen alone the ground is its floor.
     pub fn ground(&self, seat: Seat, point: SurfacePoint) -> f64 {
-        if let Some(alone) = &*self.lent.alone {
-            return alone.floor_m() / topology::BLOCK_M;
+        if let Some(floor) = self.floor() {
+            return f64::from(floor);
         }
         cells::ground(self.lent.generator, seat, point)
+    }
+
+    /// The height of the lowest cell over the floor of a build seen alone.
+    /// `None` in a world, which has ground.
+    pub fn floor(&self) -> Option<i32> {
+        let alone = self.is_alone();
+        alone.then(|| self.lent.cells.over_floor()).flatten()
     }
 
     /// This client's own body in the world: where it is, from the planet's
@@ -1223,9 +1240,7 @@ impl Host<'_> {
         self.lent.bringing.take_ended();
         self.lent.history.clear();
         let seen = Alone::of(home, span, self.lent.cells, self.lent.generator);
-        self.lent
-            .cells
-            .open_all(self.lent.generator, home.seat, &seen.plots());
+        seen.settle(self.lent.cells, self.lent.generator);
         *self.lent.alone = Some(seen);
     }
 
@@ -1264,6 +1279,37 @@ impl Host<'_> {
         };
         self.lent.bringing.clear(seat, point, &parts, on);
         Ok(true)
+    }
+
+    /// Takes away all of a build seen alone that stands under a height, its
+    /// cells and the parts whose anchor is under it, as one change. The
+    /// floor rises to what is left, and with it a body that stood lower.
+    /// Nothing in a client that shows a world.
+    pub fn cut(&mut self, under: i32) -> Result<(), Refusal> {
+        self.permitted()?;
+        let Some(Feet { seat, .. }) = self.alone_over() else {
+            return Ok(());
+        };
+        let mut owners = Vec::new();
+        let parts = self.lent.parts.all().filter(|&(_, on, _)| on == seat);
+        let (gone, left): (Vec<_>, Vec<_>) =
+            parts.partition(|(.., part)| part.pose.at[2] < f64::from(under));
+        let lowest = left
+            .iter()
+            .map(|(.., part)| crate::part_box(part).min[2])
+            .min();
+        let gone: Vec<PartId> = gone.iter().map(|&(id, ..)| id).collect();
+        if !gone.is_empty() {
+            self.lent.parts.remove_all(&gone, false);
+            owners.push(Owner::Parts);
+        }
+        self.lent
+            .cells
+            .cut(self.lent.generator, seat, under, lowest);
+        owners.push(Owner::Cells);
+        self.lent.history.did_all(&owners);
+        self.lent.keep_over_floor();
+        Ok(())
     }
 
     /// How the build last brought ended, once: it stands, or the code of why

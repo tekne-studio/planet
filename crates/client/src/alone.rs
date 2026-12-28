@@ -51,9 +51,6 @@ const CLEAR: f64 = 8.0;
 /// The view of what is built alone.
 pub(crate) struct Alone {
     seat: Seat,
-    /// The floor under it, as it was opened, and whether it is laid.
-    floor: Span,
-    laid: bool,
     /// The box of what is built, and the ways its `u` and `v` run, unit.
     span: Span,
     ways: [DVec3; 2],
@@ -93,12 +90,10 @@ impl Alone {
         (home, empty)
     }
 
-    /// The view of a box of a seat's cells, its floor under them.
+    /// The view of a box of a seat's cells.
     pub fn of(home: Feet, span: Span, cells: &Cells, generator: &Generator) -> Alone {
         let mut alone = Alone {
             seat: home.seat,
-            floor: floor_under(span),
-            laid: false,
             span,
             ways: [DVec3::X, DVec3::Y],
             home,
@@ -166,18 +161,19 @@ impl Alone {
         camera
     }
 
-    /// A column of each plot the floor is under: whole ones, so wherever
-    /// there is floor there is a volume to build in.
-    pub fn plots(&self) -> Vec<SurfacePoint> {
-        let floor = self.floor;
+    /// Lays the floor under what is seen, and opens a volume over each plot
+    /// it is under: whole ones, so wherever there is floor there is room to
+    /// build in.
+    pub fn settle(&self, cells: &mut Cells, generator: &Generator) {
+        let floor = floor_under(self.span);
+        cells.lay_floor(self.seat, generator, floor);
         let along = |axis: usize| (floor.min[axis]..=floor.max[axis]).step_by(1 << PLOT_BITS);
         let at = |x: i32, y: i32| {
             let middle = |n: i32| f64::from(n + (1 << PLOT_BITS) / 2);
             SurfacePoint::new(self.seat.sector(), middle(x), middle(y))
         };
-        along(1)
-            .flat_map(|y| along(0).map(move |x| at(x, y)))
-            .collect()
+        let over = along(1).flat_map(|y| along(0).map(move |x| at(x, y)));
+        cells.open_all(generator, self.seat, &over.collect::<Vec<_>>());
     }
 
     /// Whether it was opened since this was last asked.
@@ -195,11 +191,6 @@ impl Alone {
 
     pub fn walk(&mut self, on: bool) {
         self.walks = on;
-    }
-
-    /// How high the top of the floor is over the datum, metres.
-    pub fn floor_m(&self) -> f64 {
-        f64::from(self.floor.max[2] + 1) * BLOCK_M
     }
 
     /// Where a body begins to walk it: on the floor, on the side the eye is
@@ -247,12 +238,8 @@ impl Alone {
         day::sun_toward(up.z.atan2(up.x) + MORNING).as_vec3()
     }
 
-    /// The floor, laid the first time it is drawn.
-    pub fn draw(&mut self, cells: &mut Cells, generator: &Generator) -> VolumeDraw {
-        if !self.laid {
-            cells.lay_floor(self.seat, generator, self.floor);
-            self.laid = true;
-        }
+    /// The floor, to draw.
+    pub fn floor(&self, cells: &Cells) -> VolumeDraw {
         cells.floor_drawn(self.seat)
     }
 }

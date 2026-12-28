@@ -173,6 +173,7 @@ impl Copying {
     pub fn more(&mut self, host: &Host<'_>, columns: usize) -> Option<Copied> {
         let Copying { seat, origin, .. } = *self;
         let stood = self.stood.as_ref();
+        let raised = stood.is_some_and(|stood| host.floor() > Some(stood.floor));
         let ground = &mut self.ground;
         let across = ground.across as usize;
         let read = ground.heights.len() / across;
@@ -183,7 +184,12 @@ impl Copying {
                 let u = origin[0] + ground.corner[0] + column as i32 * STEP as i32;
                 let point = SurfacePoint::new(seat.sector(), f64::from(u), f64::from(v));
                 let came = stood.and_then(|stood| stood.ground([u, v]));
-                let height = came.unwrap_or_else(|| host.ground(seat, point));
+                let here = host.ground(seat, point);
+                // Cut from under, it stands on the floor raised to it.
+                let height = came.map_or(here, |came| match raised {
+                    true => came.max(here),
+                    false => came,
+                });
                 (height - f64::from(origin[2])) as f32
             }));
         }

@@ -40,6 +40,7 @@ export { default as Slider } from './Slider.svelte';
 export { default as Spinner } from './Spinner.svelte';
 export { default as Stack } from './Stack.svelte';
 export { default as Stat } from './Stat.svelte';
+export { default as Stepper } from './Stepper.svelte';
 export { default as Table } from './Table.svelte';
 export { default as Tabs, panelId } from './Tabs.svelte';
 export { default as ThemeToggle } from './ThemeToggle.svelte';
