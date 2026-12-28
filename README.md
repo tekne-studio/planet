@@ -63,7 +63,9 @@ docker run -p 3000:3000 -v planet-world:/world -e PLANET_DEV_LEVEL=admin planet
 ```
 
 - Commands: `planet serve` (the default), `planet copy <from> <to>` (a
-  world folder into an empty one, the source read-only), `planet version`.
+  world folder into an empty one, the source read-only), `planet compare
+  <from> <to>` (whether a copy holds all its source does, both read-only, as
+  JSON), `planet version`.
 - `/world` is the world folder: the recipe, the plugins switched, a SQLite
   file for each owner that keeps something, and the files builders sent.
   It is the whole world.

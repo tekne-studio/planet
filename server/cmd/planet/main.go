@@ -5,6 +5,7 @@ package main
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"log"
@@ -56,10 +57,29 @@ func main() {
 		if err := folder.Copy(os.Args[2], os.Args[3]); err != nil {
 			log.Fatal(err)
 		}
+	case "compare":
+		// What mundos runs before a world's next generation takes its place:
+		// whether it holds all that the one it was copied from does.
+		if len(os.Args) != 4 {
+			fmt.Fprintln(os.Stderr, "usage: planet compare <from> <to>, with both worlds stopped")
+			os.Exit(2)
+		}
+		found, err := folder.Compare(os.Args[2], os.Args[3])
+		if err != nil {
+			log.Fatal(err)
+		}
+		if err := json.NewEncoder(os.Stdout).Encode(found); err != nil {
+			log.Fatal(err)
+		}
+		// A code of its own, so a comparison that broke is never read as one
+		// that found a difference.
+		if !found.Same {
+			os.Exit(3)
+		}
 	case "version":
 		fmt.Println(version)
 	default:
-		fmt.Fprintln(os.Stderr, "usage: planet [serve | spaces | copy <from> <to> | version]")
+		fmt.Fprintln(os.Stderr, "usage: planet [serve | spaces | copy <from> <to> | compare <from> <to> | version]")
 		os.Exit(2)
 	}
 }
