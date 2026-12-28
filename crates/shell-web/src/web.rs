@@ -8,14 +8,21 @@ use client::{Chord, Client, Form, Input, Key, Outbound, TAP_PX, keys};
 use render::{Gpu, Renderer, View, surface_configuration, wgpu};
 
 use crate::start::{Backend, Power, Start, Step};
-use crate::{audio, carts, mouse, moving, touch};
+use crate::{audio, carts, gone, mouse, moving, touch};
 use wasm_bindgen::prelude::*;
 use web_sys::{HtmlCanvasElement, KeyboardEvent, MessageEvent, PointerEvent, WheelEvent};
 
 #[wasm_bindgen(start)]
 fn start() {
-    console_error_panic_hook::set_once();
+    gone::at_a_panic();
     let _ = console_log::init_with_level(log::Level::Info);
+}
+
+/// Who hears, once, that the engine ended, by a panic or its GPU lost: the
+/// page, which asks it nothing after and offers to load anew.
+#[wasm_bindgen]
+pub fn on_gone(tell: js_sys::Function) {
+    gone::tells(tell);
 }
 
 /// Weighs a `.glb` against what a world draws of one 3D model, before its
@@ -138,7 +145,7 @@ pub fn render_voice(name: &str, seed: u32, rate: u32) -> Vec<f32> {
 pub struct Engine {
     state: Rc<RefCell<State>>,
     /// Cleared on drop so the loop ends and listeners go quiet.
-    alive: Rc<RefCell<bool>>,
+    alive: Arc<AtomicBool>,
     listeners: Vec<Listener>,
 }
 
@@ -156,9 +163,6 @@ pub(crate) struct State {
     /// the page's clock; 0 before the first. What the page reads of the
     /// engine's own frames.
     presented_ms: f64,
-    /// Set once the device, or the canvas's WebGL context, is lost: no
-    /// picture is handed after, whatever an acquire on it answers.
-    lost: Arc<AtomicBool>,
     /// The socket to a world server, while the page wants one.
     link: Option<Link>,
     /// Building, the right button is held: the pointer turns the camera.
@@ -264,10 +268,14 @@ impl Engine {
             .map_err(|e| JsError::new(&e))?;
         tell(adapter_step(&adapter)).await;
         let gpu = Gpu::open(adapter).await.map_err(|e| JsError::new(&e))?;
-        let lost = Arc::new(AtomicBool::new(false));
-        let told = lost.clone();
-        gpu.device
-            .set_device_lost_callback(move |_, _| told.store(true, Ordering::Relaxed));
+        // A device let go with its engine, or destroyed, is no loss.
+        let alive = Arc::new(AtomicBool::new(true));
+        let runs = alive.clone();
+        gpu.device.set_device_lost_callback(move |reason, why| {
+            if reason == wgpu::DeviceLostReason::Unknown && runs.load(Ordering::Relaxed) {
+                gone::lost(&why);
+            }
+        });
         tell(Step::Device {
             about: about(&gpu.device),
         })
@@ -300,7 +308,6 @@ impl Engine {
             on_event,
             last_frame_ms: now_ms(),
             presented_ms: 0.0,
-            lost: lost.clone(),
             link: None,
             looking: false,
             files: Files::default(),
@@ -318,10 +325,9 @@ impl Engine {
                 drawn: Arc::new(AtomicU64::new(NOT_DRAWN)),
             }),
         }));
-        let alive = Rc::new(RefCell::new(true));
         let mut listeners = listen(&canvas, &state);
-        listeners.push(Listener::add(&canvas, "webglcontextlost", move |_| {
-            lost.store(true, Ordering::Relaxed);
+        listeners.push(Listener::add(&canvas, "webglcontextlost", |_| {
+            gone::lost("the canvas's WebGL context");
         }));
         run(state.clone(), alive.clone());
         Ok(Engine {
@@ -558,6 +564,7 @@ impl Link {
                 }
             }
         };
+        gone::closes_link(&socket);
         let listeners = [
             Listener::add(target, "open", opened),
             Listener::add(target, "message", message),
@@ -602,7 +609,7 @@ fn pump_link(state: &Rc<RefCell<State>>) {
 impl Drop for Engine {
     fn drop(&mut self) {
         self.disconnect();
-        *self.alive.borrow_mut() = false;
+        self.alive.store(false, Ordering::Relaxed);
         self.listeners.clear();
         if let Some(document) = web_sys::window().and_then(|w| w.document()) {
             document.exit_pointer_lock();
@@ -619,7 +626,7 @@ fn fetch_assets(state: &Rc<RefCell<State>>) {
     for request in requests {
         let url = resolve(&request.path, &state.borrow().files);
         let state = Rc::downgrade(state);
-        wasm_bindgen_futures::spawn_local(async move {
+        gone::spawn(async move {
             match request.form {
                 Form::Bytes => {
                     let bytes = fetch(&url).await;
@@ -829,9 +836,6 @@ impl State {
             events.push(JsValue::from_str(&stick));
         }
 
-        if self.lost.load(Ordering::Relaxed) {
-            return events;
-        }
         // Everything but the picture goes on: the link, the bodies, the sound.
         if self.covered && now - self.presented_ms < COVERED_MS {
             return events;
@@ -968,12 +972,16 @@ const COVERED_MS: f64 = 100.0;
 /// The loop closure holds a handle to itself so it can reschedule.
 type Tick = Rc<RefCell<Option<Closure<dyn FnMut()>>>>;
 
-/// The animation loop: one closure that reschedules itself while `alive`.
-fn run(state: Rc<RefCell<State>>, alive: Rc<RefCell<bool>>) {
+/// The animation loop: one closure that reschedules itself while `alive`,
+/// and stands still, what it holds left be, once the engine is gone.
+fn run(state: Rc<RefCell<State>>, alive: Arc<AtomicBool>) {
     let tick: Tick = Rc::new(RefCell::new(None));
     let again = tick.clone();
     *tick.borrow_mut() = Some(Closure::new(move || {
-        if !*alive.borrow() {
+        if gone::is() {
+            return;
+        }
+        if !alive.load(Ordering::Relaxed) {
             // Dropping the closure here breaks the cycle that kept it alive.
             again.borrow_mut().take();
             return;
@@ -1012,7 +1020,7 @@ pub(crate) fn now_ms() -> f64 {
 }
 
 /// A DOM listener, for as long as it is kept: the page never calls one
-/// whose closure is gone.
+/// whose closure is gone, and one it calls once the engine is gone does nothing.
 struct Listener {
     target: web_sys::EventTarget,
     kind: &'static str,
@@ -1046,7 +1054,7 @@ impl Listener {
         capture: bool,
         handler: impl FnMut(web_sys::Event) + 'static,
     ) -> Listener {
-        let closure = Closure::new(handler);
+        let closure = Closure::new(gone::while_alive(handler));
         // Not passive: the wheel's and the touch's handlers must be able to
         // stop what the page would do with them.
         let options = web_sys::AddEventListenerOptions::new();

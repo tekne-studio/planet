@@ -23,6 +23,7 @@
 		"webshot": "bun scripts/webshot.ts",
 		"bench": "bun scripts/bench.ts",
 		"pipelines": "bun scripts/pipelines.ts",
+		"gone": "bun scripts/gone.ts",
 		"proto": "bun scripts/proto.ts",
 		"plugins": "bun scripts/plugins.ts",
 		"module": "bun scripts/module.ts",

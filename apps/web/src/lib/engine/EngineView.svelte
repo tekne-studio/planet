@@ -23,6 +23,7 @@
 		type PluginCommand,
 		type PluginEvent
 	} from './index';
+	import { ended } from './ended.svelte';
 	import { offersARoad } from './machine';
 	import type { Start } from './start';
 	import type { Started } from './started.svelte';
@@ -329,6 +330,8 @@
 				watched.begin(loaded, () => created?.presented() ?? 0);
 				created = await module.create(canvas, receive, starting);
 			} catch (error) {
+				// Refused by an engine that ended: there is none to ask again.
+				if (ended.is) return;
 				watched.fail(error);
 				// A browser with a road to a GPU can be asked again another way, and the
 				// page that asks says why itself; one with no road, never.
@@ -356,6 +359,16 @@
 			engine = undefined;
 			created?.free();
 		};
+	});
+
+	// An engine that ended is let go of where it stands: nothing is sent to
+	// it, and its link is not opened again.
+	$effect(() => {
+		if (!ended.is) return;
+		engine = undefined;
+		linked = false;
+		clearTimeout(retry);
+		untrack(() => started.gone());
 	});
 
 	// A world shaped by a field cannot be generated without it, so the bytes

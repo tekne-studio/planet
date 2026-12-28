@@ -27,6 +27,7 @@ export const pt: Messages = {
 	'alone.walk': 'Andar',
 	'alone.orbit': 'Ver de fora',
 	'alone.canvas': 'O que o arquivo guarda, visto de fora. Arraste para girar.',
+	'alone.gone': 'Recarregue para abrir o arquivo de novo. O que não foi salvo em um arquivo se perdeu; um arquivo que você abriu está como estava.',
 
 	'engine.canvas': 'O planeta. Clique para assumir o controle.',
 	'engine.shaping': 'Buscando o terreno que da forma a este mundo',
@@ -44,6 +45,9 @@ export const pt: Messages = {
 	'engine.unsupported.body': 'É preciso WebGPU. Use uma versão atual do Chrome, Edge, Safari ou Firefox.',
 	'engine.failed.title': 'O motor não iniciou',
 	'engine.failed.body': 'Recarregue a página. Se acontecer de novo, atualize o navegador e o driver de vídeo.',
+	'engine.gone.title': 'O mundo parou.',
+	'engine.gone.reload': 'Recarregar',
+	'engine.gone.body': 'Recarregue para voltar ao lugar onde você estava.',
 	'engine.mode': 'Movimento',
 	'engine.mode.walk': 'Andar',
 	'engine.mode.fly': 'Voar',

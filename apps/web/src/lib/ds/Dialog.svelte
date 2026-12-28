@@ -17,6 +17,9 @@
 	// nothing to confirm, no `confirmLabel`, brings its own answers in its
 	// children: it has a close in its corner and no buttons under it, and only
 	// that and Esc leave it, since a stray click would drop what was begun.
+	// One that comes `unasked`, over whatever the person was doing, is
+	// answered by its button alone, and opens with the focus on itself: a key
+	// or a click meant for what is under it would answer it unread.
 	interface Props {
 		open?: boolean;
 		title: string;
@@ -39,16 +42,19 @@
 		onconfirm?: () => void | Promise<void>;
 		/** One way forward: no cancel, and Esc or a click outside confirms. */
 		oneWay?: boolean;
+		/** Comes in the middle of something else: no cancel, and neither Esc, a click outside nor a key already going down answers it. */
+		unasked?: boolean;
 		children: Snippet;
 	}
 
-	let { open = $bindable(false), title, confirmLabel, danger = false, action, onresult, onconfirm, oneWay = false, large = false, flush = false, children }: Props = $props();
+	let { open = $bindable(false), title, confirmLabel, danger = false, action, onresult, onconfirm, oneWay = false, unasked = false, large = false, flush = false, children }: Props = $props();
 
 	let el: HTMLDialogElement | undefined = $state();
 	let form: HTMLFormElement | undefined = $state();
 
 	/** Esc or a click outside: the cancel, or the one way forward. */
 	function leave() {
+		if (unasked) return;
 		if (oneWay) form?.requestSubmit();
 		else open = false;
 	}
@@ -59,7 +65,8 @@
 		if (open && !el.open) {
 			el.showModal();
 			// One way forward opens on it, so Enter answers, never on a choice.
-			if (oneWay) form?.querySelector<HTMLButtonElement>('button[type=submit]')?.focus();
+			if (unasked) el.focus();
+			else if (oneWay) form?.querySelector<HTMLButtonElement>('button[type=submit]')?.focus();
 		}
 		if (!open && el.open) el.close();
 	});
@@ -84,7 +91,7 @@
 	<div class="body">{@render children()}</div>
 	{#if confirmLabel}
 		<footer>
-			{#if !oneWay}
+			{#if !oneWay && !unasked}
 				<Button type="button" variant="ghost" onclick={() => (open = false)}>{t('common.cancel')}</Button>
 			{/if}
 			<Button type="submit" variant={danger ? 'danger' : 'primary'} loading={busy}>{confirmLabel}</Button>
@@ -96,7 +103,12 @@
 	bind:this={el}
 	class:large
 	class:flush
-	onclose={() => (open = false)}
+	tabindex="-1"
+	onclose={() => {
+		// A browser closes one on a second Esc, whatever the first was answered.
+		if (unasked && open) el?.showModal();
+		else open = false;
+	}}
 	oncancel={(e) => {
 		e.preventDefault();
 		if (!busy) leave();
@@ -144,6 +156,10 @@
 		background: transparent;
 		color: var(--text);
 		width: min(var(--page-narrow), calc(100vw - 2 * var(--sp-5)));
+	}
+	/* The box is what has the focus of one that comes unasked, never a control. */
+	dialog:focus {
+		outline: none;
 	}
 	dialog::backdrop {
 		background: var(--backdrop);

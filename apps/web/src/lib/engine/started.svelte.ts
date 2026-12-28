@@ -2,7 +2,7 @@ import { forget, keep, kept, onKept } from '$lib/kept';
 import type { Begun } from './facts';
 import type { StartStep } from './protocol';
 import type { Last, Step } from './start';
-import { begun, lastFrame, lastOn, next, write, type Clock, type Event, type Shelf, type Watch, type Write } from './watch';
+import { begun, lastOn, next, write, type Clock, type Event, type Shelf, type Watch, type Write } from './watch';
 
 const browserShelf: Shelf = {
 	get: kept,
@@ -117,7 +117,7 @@ export class Started implements Begun {
 	 * last handed a picture to the screen, 0 before the first.
 	 */
 	begin(loaded: number, presented: () => number) {
-		this.#presented = lastFrame(presented);
+		this.#presented = presented;
 		this.reached.module = loaded;
 		// Unique enough to tell this page's pulse from another's.
 		const id = `${Date.now().toString(36)}${Math.random().toString(36).slice(2, 8)}`;
@@ -149,6 +149,11 @@ export class Started implements Begun {
 	fail(error: unknown) {
 		this.failure = String(error);
 		this.#hear({ kind: 'failed' });
+	}
+
+	/** The engine ended, by a panic or its GPU lost. */
+	gone() {
+		this.#hear({ kind: 'gone', now: this.#page.now(), presented: this.#presented() });
 	}
 
 	/** The page lets this start go: a new one in its place, or the world left. */

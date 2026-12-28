@@ -12,7 +12,9 @@
 	import { replaceState } from '$app/navigation';
 	import { Acting } from './acts.svelte';
 	import ActingDrawn from './Acting.svelte';
+	import { ended } from './ended.svelte';
 	import EngineView from './EngineView.svelte';
+	import Gone from './Gone.svelte';
 	import Graphics from './Graphics.svelte';
 	import Readout from './Readout.svelte';
 	import Help from './Help.svelte';
@@ -580,8 +582,8 @@
 	// settings, unless typed into a field or the keys are lent to a plugin;
 	// opening them frees the pointer, for the panel to be used.
 	function onKey(event: KeyboardEvent) {
-		// The graphics dialog has the keys while it is open.
-		if (event.defaultPrevented || dialog || dressing) return;
+		// A dialog has the keys while it is open.
+		if (event.defaultPrevented || dialog || dressing || ended.is) return;
 		if (event.key === 'Escape' && opened) return show(null);
 		if (event.repeat || event.ctrlKey || event.metaKey || event.altKey || acting.lent || typing(event.target)) return;
 		if (event.code !== 'KeyO') return;
@@ -775,6 +777,9 @@
 			onanswer={answerGraphics}
 			oncancel={() => (dialog = null)}
 		/>
+	{/if}
+	{#if ended.is}
+		<Gone body={t('engine.gone.body')} />
 	{/if}
 	{#if dressing}
 		<Avatars

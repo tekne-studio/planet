@@ -26,6 +26,7 @@ export const en = {
 	'alone.walk': 'Walk in it',
 	'alone.orbit': 'See it from outside',
 	'alone.canvas': 'What the file holds, seen from outside. Drag to turn it.',
+	'alone.gone': 'Reload to open the file again. What was not saved to a file is lost; a file you opened is as it was.',
 
 	'engine.canvas': 'The planet. Click to take control.',
 	'engine.shaping': 'Fetching the ground this world is shaped by',
@@ -43,6 +44,9 @@ export const en = {
 	'engine.unsupported.body': 'It needs WebGPU. Use a current version of Chrome, Edge, Safari or Firefox.',
 	'engine.failed.title': 'The engine did not start',
 	'engine.failed.body': 'Reload the page. If it happens again, update your browser and graphics driver.',
+	'engine.gone.title': 'The world has stopped.',
+	'engine.gone.reload': 'Reload',
+	'engine.gone.body': 'Reload to come back to where you were.',
 	'engine.mode': 'Movement',
 	'engine.mode.walk': 'Walk',
 	'engine.mode.fly': 'Fly',

@@ -34,6 +34,7 @@ use web_sys::{ErrorEvent, Event, MessageEvent, Worker};
 
 use crate::audio::Audio;
 use crate::games::{Game, Games, Pace};
+use crate::gone;
 use crate::heard::{Answer, Heard, Read, Told};
 use crate::web::{State, resolve};
 
@@ -92,20 +93,22 @@ impl Carts {
                 .dyn_into()
                 .map_err(|_| "the cartridges' maker gave no worker".to_owned())?;
             let heard = Rc::clone(&self.heard);
-            let hears = Closure::<dyn FnMut(MessageEvent)>::new(move |event: MessageEvent| {
-                if let Some(told) = told(&event.data()) {
-                    heard.borrow_mut().hear(told);
-                }
-            });
+            let hears = Closure::<dyn FnMut(MessageEvent)>::new(gone::while_alive(
+                move |event: MessageEvent| {
+                    if let Some(told) = told(&event.data()) {
+                        heard.borrow_mut().hear(told);
+                    }
+                },
+            ));
             let heard = Rc::clone(&self.heard);
-            let fails = Closure::<dyn FnMut(Event)>::new(move |event: Event| {
+            let fails = Closure::<dyn FnMut(Event)>::new(gone::while_alive(move |event: Event| {
                 let why = event
                     .dyn_ref::<ErrorEvent>()
                     .map(ErrorEvent::message)
                     .filter(|why| !why.is_empty())
                     .unwrap_or_else(|| "it did not load".into());
                 heard.borrow_mut().hear(Told::Dead(why));
-            });
+            }));
             worker.set_onmessage(Some(hears.as_ref().unchecked_ref()));
             worker.set_onerror(Some(fails.as_ref().unchecked_ref()));
             self.workers += 1;

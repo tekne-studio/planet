@@ -8,6 +8,8 @@
 	import { Alert, IconButton, Veil } from '$lib/ds';
 	import { isPluginEvent, loadEngine, type Anchor, type Engine, type EngineEvent, type Mode } from '$lib/engine';
 	import { Acting } from '$lib/engine/acts.svelte';
+	import { ended } from '$lib/engine/ended.svelte';
+	import Gone from '$lib/engine/Gone.svelte';
 	import ActingDrawn from '$lib/engine/Acting.svelte';
 	import Buttons from '$lib/engine/Buttons.svelte';
 	import Touch from '$lib/engine/Touch.svelte';
@@ -185,7 +187,8 @@
 	<canvas bind:this={canvas} tabindex="0" aria-label={t('alone.canvas')}></canvas>
 	<!-- Kept while a game or a picture has the screen, and out of its way. -->
 	<div hidden={acting.lent}>
-		{#if shown}<shown.View {...shown.props} {walks} touch={touch.current} />{/if}
+		<!-- Gone with the engine, and its word before a page is left with it: what was not saved is past keeping. -->
+		{#if shown && !ended.is}<shown.View {...shown.props} {walks} touch={touch.current} />{/if}
 	</div>
 	{#each shown?.layers ?? [] as { name, Layer, props } (name)}<Layer {...props} />{/each}
 	{#if status === 'running' && !acting.lent}
@@ -196,6 +199,7 @@
 			<Touch flying={mode === 'fly'} onkey={(code, down) => engine?.key(code, down)} />
 		{/if}
 	{/if}
+	{#if ended.is}<Gone body={t('alone.gone')} />{/if}
 	<ActingDrawn {acting} {plugins} touch={touch.current} onkey={(code, down) => engine?.key(code, down)} />
 	<Veil lifted={status === 'running'} busy word={status === 'loading' ? t('engine.loading') : undefined} children={status === 'loading' ? undefined : alerts} />
 </main>

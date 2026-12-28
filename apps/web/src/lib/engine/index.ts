@@ -6,12 +6,17 @@
  */
 import { parseEvent, type Board, type Command, type EngineEvent, type Loudness, type PluginCommand, type PluginEvent, type Presets } from './protocol';
 import { hostEmulator, partUrl } from './emulator';
+import { ended } from './ended.svelte';
+import { Gate } from './gate';
 import { rehosted } from './rehosted';
 import type { Start } from './start';
 
 export * from './protocol';
 
-/** A running engine bound to one canvas. `free()` stops its loop and listeners. */
+/**
+ * A running engine bound to one canvas. `free()` stops its loop and listeners.
+ * Once it has ended (`ended`), a call does nothing.
+ */
 export interface Engine {
 	command(command: Command | PluginCommand): void;
 	/** Presses a key or lets it go, by the name the web gives it (`Space`), as the keyboard does: a button on the screen in place of a key. */
@@ -35,9 +40,9 @@ export interface Engine {
 	/** Opens the link to a world server at a socket URL, the key included. */
 	connect(url: string): void;
 	disconnect(): void;
-	/** What the engine holds down right now. */
-	held(): Held;
-	/** When the engine last handed a picture to the screen, on the page's clock; 0 before the first. */
+	/** What the engine holds down right now; undefined once it has ended. */
+	held(): Held | undefined;
+	/** When the engine last handed a picture to the screen, on the page's clock; 0 before the first, and the last once it has ended. */
 	presented(): number;
 	free(): void;
 }
@@ -75,8 +80,8 @@ export interface EngineModule {
 	voices(): Board;
 	/** A voice rendered for a seed at a rate, mono: what a strike of it plays. Empty when none is called so. */
 	renderVoice(name: string, seed: number, rate: number): Float32Array;
-	/** The layout a cabinet's skin is painted on, as the engine lays a skin on the body. */
-	cabinetTemplate(): CabinetTemplate;
+	/** The layout a cabinet's skin is painted on, as the engine lays a skin on the body; null once the engine has ended. */
+	cabinetTemplate(): CabinetTemplate | null;
 }
 
 /** The layout a cabinet's skin is painted on: the picture, at the skin's size, and where each of its places is named. */
@@ -115,6 +120,7 @@ interface RawEngine {
 }
 interface RawModule {
 	default(): Promise<unknown>;
+	on_gone(tell: () => void): void;
 	Engine: { create(canvas: HTMLCanvasElement, onEvent: (json: string) => void, start: string): Promise<RawEngine> };
 	weigh_glb(bytes: Uint8Array): string;
 	presets(): string;
@@ -161,6 +167,8 @@ async function load(): Promise<EngineModule | null> {
 	if (!build) return null;
 	const raw = await build();
 	await raw.default();
+	const gate = new Gate(() => (ended.is = true));
+	raw.on_gone(() => gate.end());
 	return {
 		async create(canvas, onevent, start = {}) {
 			const engine = await raw.Engine.create(
@@ -175,40 +183,39 @@ async function load(): Promise<EngineModule | null> {
 			// time one is in view.
 			engine.set_carts(() => new Worker(new URL('./cartridges.worker.ts', import.meta.url), { type: 'module' }));
 			engine.set_games(gameSound);
+			let presented = 0;
 			return {
-				command: (command) => engine.command(JSON.stringify(command)),
-				key: (code, down) => engine.key(code, down),
-				set_field: (bytes) => engine.set_field(bytes),
-				set_files: (base) => engine.set_files(base),
-				give_file: (name, url) => engine.give_file(name, url),
-				stand_alone: () => engine.stand_alone(),
-				walk_alone: (on) => engine.walk_alone(on),
-				set_loudness: (loudness) => engine.set_loudness(JSON.stringify(loudness)),
-				set_clear: (clear) => engine.set_clear(clear ? new Float64Array(clear) : undefined),
-				set_covered: (covered) => engine.set_covered(covered),
-				connect: (url) => engine.connect(url),
-				disconnect: () => engine.disconnect(),
-				held: () => JSON.parse(engine.held()) as Held,
-				presented: () => engine.presented_ms(),
-				free: () => engine.free()
+				command: gate.quiet((command) => engine.command(JSON.stringify(command))),
+				key: gate.quiet((code, down) => engine.key(code, down)),
+				set_field: gate.quiet((bytes) => engine.set_field(bytes)),
+				set_files: gate.quiet((base) => engine.set_files(base)),
+				give_file: gate.quiet((name, url) => engine.give_file(name, url)),
+				stand_alone: gate.quiet(() => engine.stand_alone()),
+				walk_alone: gate.quiet((on) => engine.walk_alone(on)),
+				set_loudness: gate.quiet((loudness) => engine.set_loudness(JSON.stringify(loudness))),
+				set_clear: gate.quiet((clear) => engine.set_clear(clear ? new Float64Array(clear) : undefined)),
+				set_covered: gate.quiet((covered) => engine.set_covered(covered)),
+				connect: gate.quiet((url) => engine.connect(url)),
+				disconnect: gate.quiet(() => engine.disconnect()),
+				held: () => gate.ask(() => JSON.parse(engine.held()) as Held, undefined),
+				presented: () => (presented = gate.ask(() => engine.presented_ms(), presented)),
+				free: gate.quiet(() => engine.free())
 			};
 		},
-		weigh: (bytes) => raw.weigh_glb(bytes),
+		// A file the engine ends on is one it cannot read.
+		weigh: (bytes) => gate.ask(() => raw.weigh_glb(bytes), 'broken'),
 		presets: () => JSON.parse(raw.presets()) as Presets,
 		voices: () => JSON.parse(raw.voices()) as Board,
 		renderVoice: (name, seed, rate) => raw.render_voice(name, seed, rate),
-		cabinetTemplate() {
-			const template = raw.cabinet_template();
-			try {
+		cabinetTemplate: () =>
+			gate.ask(() => {
+				const template = raw.cabinet_template();
 				const rgba = new Uint8ClampedArray(template.rgba());
-				return {
-					image: new ImageData(rgba, template.width, template.height),
-					labels: JSON.parse(template.labels()) as TemplateLabel[]
-				};
-			} finally {
+				const image = new ImageData(rgba, template.width, template.height);
+				const labels = JSON.parse(template.labels()) as TemplateLabel[];
 				template.free();
-			}
-		}
+				return { image, labels };
+			}, null)
 	};
 }
 

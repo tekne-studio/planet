@@ -23,6 +23,7 @@ export const zh: Messages = {
 	'alone.walk': '走进去',
 	'alone.orbit': '从外面看',
 	'alone.canvas': '从外面查看文件内容。拖动可旋转。',
+	'alone.gone': '重新加载后可再次打开文件。未保存到文件的内容已丢失；你打开过的文件保持原样。',
 
 	'engine.canvas': '星球。点击即可操控。',
 	'engine.shaping': '正在获取塑造这个世界的地形',
@@ -40,6 +41,9 @@ export const zh: Messages = {
 	'engine.unsupported.body': '需要 WebGPU。请使用最新版本的 Chrome、Edge、Safari 或 Firefox。',
 	'engine.failed.title': '引擎未能启动',
 	'engine.failed.body': '请重新加载页面。如果再次出现，请更新浏览器和显卡驱动。',
+	'engine.gone.title': '世界停止了。',
+	'engine.gone.reload': '重新加载',
+	'engine.gone.body': '重新加载即可回到你刚才所在的位置。',
 	'engine.mode': '移动',
 	'engine.mode.walk': '行走',
 	'engine.mode.fly': '飞行',

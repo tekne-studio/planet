@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'bun:test';
 import type { Last, Step } from './start';
-import { begun, FRESH_MS, lastFrame, lastOn, next, PATIENCE_MS, readPulse, write, type Clock, type Event, type Shelf, type Watch } from './watch';
+import { begun, FRESH_MS, lastOn, next, PATIENCE_MS, readPulse, write, type Clock, type Event, type Shelf, type Watch } from './watch';
 
 /** The wall clock's time when a browser's clocks read 0. */
 const EPOCH = 1_800_000_000_000;
@@ -424,26 +424,36 @@ const rows: [string, (browser: Browser) => void, Last][] = [
 		unsteady('world')
 	],
 	[
-		'the engine trapped while seen: its frames stop and the page lives on past its patience',
+		'the engine ended while seen, its world just shown',
 		(b) => {
 			const tab = new Tab(b, 'a');
 			tab.entered();
 			tab.run(500);
-			let trapped = false;
-			const presented = lastFrame(() => {
-				if (trapped) throw new Error('unreachable');
-				return b.t;
-			});
-			const last = presented();
-			trapped = true;
-			expect(presented()).toBe(last);
-			for (const end = b.t + PATIENCE_MS + 100; b.t < end; ) {
-				b.wait(16);
-				tab.hear({ kind: 'frame', now: b.t, presented: presented(), wall: b.wall() });
-			}
-			tab.hear({ kind: 'left', now: b.t, presented: presented() });
+			tab.hear({ kind: 'gone', now: b.t, presented: b.t });
+			b.wait(PATIENCE_MS);
+			tab.hear({ kind: 'left', now: b.t, presented: 0 });
 		},
 		unsteady('world')
+	],
+	[
+		'the engine ended once it drew well',
+		(b) => {
+			const tab = new Tab(b, 'a');
+			tab.entered();
+			tab.run(1500);
+			tab.hear({ kind: 'gone', now: b.t, presented: b.t });
+		},
+		'steady'
+	],
+	[
+		'the engine ended while its page was hidden: the start before stands',
+		(b) => {
+			const tab = new Tab(b, 'a');
+			tab.step('device');
+			tab.hear({ kind: 'hidden', now: b.t, presented: 0 });
+			tab.hear({ kind: 'gone', now: b.t, presented: 0 });
+		},
+		'steady'
 	]
 ];
 

@@ -250,7 +250,7 @@ fn open(state: &Rc<RefCell<State>>, picture: PictureId, path: &str) {
         return;
     }
     let weak = Rc::downgrade(state);
-    wasm_bindgen_futures::spawn_local(async move {
+    crate::gone::spawn(async move {
         let opened = frames(&url, mime).await;
         let Some(state) = weak.upgrade() else {
             return;
@@ -356,7 +356,7 @@ fn decode_next(state: &Rc<RefCell<State>>, picture: PictureId) {
         (decoder.decode(&options), webgl)
     };
     let weak: Weak<RefCell<State>> = Rc::downgrade(state);
-    wasm_bindgen_futures::spawn_local(async move {
+    crate::gone::spawn(async move {
         let decoded = wasm_bindgen_futures::JsFuture::from(promise).await;
         let frame: Option<VideoFrame> = decoded
             .ok()

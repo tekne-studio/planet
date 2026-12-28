@@ -4,7 +4,8 @@ import { parsed, steps, type Last, type Step } from './start';
  * A start's watch holds one rule: a start is unsteady only on evidence.
  * Either its page stopped saying it lives while seen (a freeze, a kill),
  * which leaves its pulse behind to go stale, or it lived on, seen, past its
- * patience without reaching steady, and says so itself. The browser keeps
+ * patience without reaching steady, or its engine ended first, and says so
+ * itself. The browser keeps
  * two records: the outcome (`start`), written on evidence alone, and the
  * pulse of a start under way (`pulse`), which its page removes as it
  * leaves. A page that leaves says nothing of how its start went. A doubt
@@ -118,7 +119,8 @@ export interface Watch {
  * What a watch hears, `now` on the page's clock and `wall` on the wall
  * clock: a step reached; a frame of the page, with the engine's last frame
  * (`presented`); the page hidden or put in the back-forward cache, and seen
- * again; the page left, or the start let go; the engine's refusal.
+ * again; the page left, or the start let go; the engine ended, by a panic or
+ * its GPU lost; the engine's refusal.
  */
 export type Event =
 	| { kind: 'step'; step: Step; now: number; wall: number }
@@ -126,6 +128,7 @@ export type Event =
 	| { kind: 'hidden'; now: number; presented: number }
 	| { kind: 'shown'; now: number; wall: number }
 	| { kind: 'left'; now: number; presented: number }
+	| { kind: 'gone'; now: number; presented: number }
 	| { kind: 'failed' };
 
 /** A record written, or the pulse removed where it is still the page's own. */
@@ -196,26 +199,15 @@ export function next(watch: Watch, event: Event): [Watch, Write[]] {
 			if (watch.phase === 'seen' && drewWell(seen, event.now)) return ended(seen, 'steady');
 			return [{ ...seen, phase: 'over' }, [{ forget: watch.id }]];
 		}
+		case 'gone': {
+			// Unseen, a browser takes a page's GPU back at will: that says nothing of the machine.
+			if (watch.phase !== 'seen') return [{ ...watch, phase: 'over' }, [{ forget: watch.id }]];
+			const seen = see(watch, event.presented);
+			return ended(seen, drewWell(seen, event.now) ? 'steady' : { stopped: seen.step });
+		}
 		case 'failed':
 			return ended(watch, 'failed');
 	}
-}
-
-/**
- * A read of when the engine last handed a picture to the screen that keeps
- * its last answer once the engine has trapped, since a trapped engine
- * throws: it draws no more, and its start is watched on as one that hangs.
- */
-export function lastFrame(read: () => number): () => number {
-	let last = 0;
-	return () => {
-		try {
-			last = read();
-		} catch {
-			// trapped: no picture comes after the last one
-		}
-		return last;
-	};
 }
 
 /** The engine's newest frame, and whether it came late. */
@@ -239,8 +231,8 @@ function drewWell(watch: Watch, now: number): boolean {
 	return now - watch.frame <= LATE_MS && onTimeFor(watch, LEFT_DRAWING_MS);
 }
 
-function ended(watch: Watch, how: 'steady' | 'failed'): [Watch, Write[]] {
-	return [{ ...watch, phase: 'over' }, [{ record: 'start', value: how }, { forget: watch.id }]];
+function ended(watch: Watch, how: Exclude<Last, 'none'>): [Watch, Write[]] {
+	return [{ ...watch, phase: 'over' }, [{ record: 'start', value: outcome(how) }, { forget: watch.id }]];
 }
 
 function pulsed(watch: Watch, now: number, wall: number): [Watch, Write[]] {

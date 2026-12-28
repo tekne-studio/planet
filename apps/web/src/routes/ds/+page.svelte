@@ -113,6 +113,7 @@
 	let confirming = $state(false);
 	let deleting = $state(false);
 	let choosing = $state(false);
+	let coming = $state(false);
 	let framing = $state(false);
 	let outcome = $state('');
 	const pictures = [
@@ -535,9 +536,13 @@
 				<Button variant="ghost" onclick={() => (confirming = true)}>Confirm</Button>
 				<Button variant="danger" onclick={() => (deleting = true)}>Delete</Button>
 				<Button variant="ghost" onclick={() => (choosing = true)}>One way</Button>
+				<Button variant="ghost" onclick={() => (coming = true)}>Unasked</Button>
 				<Button variant="ghost" onclick={() => (framing = true)}>Large</Button>
 				{#if outcome}<span class="muted">{outcome}</span>{/if}
 			</div>
+			<Dialog bind:open={coming} unasked title="The world has stopped." confirmLabel="Reload" onconfirm={() => { outcome = 'Reloaded.'; }}>
+				<p>It comes in the middle of something else: only its button answers, never Esc, a click outside or a key already going down.</p>
+			</Dialog>
 			<Dialog bind:open={framing} title="Avatar" large>
 				<p>Nothing to confirm: the content answers and fills the box. Only the close and Esc leave it. On a phone it is the whole screen.</p>
 			</Dialog>

@@ -565,6 +565,7 @@ impl Audio {
                 });
             match made {
                 Ok((mix, context)) => {
+                    crate::gone::closes_sound(&context);
                     self.mix = Some(mix);
                     self.context = Some(context);
                 }
@@ -697,7 +698,7 @@ impl Audio {
         let open = self.games.opens;
         self.games.opening.insert(picture, (open, VecDeque::new()));
         let made = Rc::clone(&self.games.made);
-        wasm_bindgen_futures::spawn_local(async move {
+        crate::gone::spawn(async move {
             let node = match JsFuture::from(promise).await {
                 Ok(node) => node.dyn_into::<AudioWorkletNode>().ok(),
                 Err(error) => {
