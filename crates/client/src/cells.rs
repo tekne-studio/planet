@@ -1845,6 +1845,12 @@ impl Cells {
         self.showing = build.map(|(seat, build)| Showing::of(seat, build, SHOWN));
     }
 
+    /// The box of the build shown on a seat.
+    pub(crate) fn shown_on(&self, seat: Seat) -> Option<Span> {
+        let shown = self.showing.as_ref().filter(|shown| shown.seat() == seat);
+        shown?.span()
+    }
+
     /// Meshes some more of the build shown, or with `whole` all of it.
     pub(crate) fn update_shown(&mut self, generator: &Generator, whole: bool) {
         while let Some(showing) = self.showing.as_mut().filter(|showing| !showing.whole()) {
@@ -1874,6 +1880,17 @@ impl Cells {
     /// The cell just over that floor, in height. `None` in a world.
     pub(crate) fn over_floor(&self) -> Option<i32> {
         self.floor.map(|(_, slab)| slab.max[2] + 1)
+    }
+
+    /// Where a body that left that floor stands on it, at its nearest edge:
+    /// the point, and how high, metres.
+    pub(crate) fn back_on_floor(&self, from: SurfacePoint) -> Option<(SurfacePoint, f64)> {
+        let (seat, slab) = self.floor?;
+        let on = |axis: usize, at: f64| {
+            at.clamp(f64::from(slab.min[axis] + 1), f64::from(slab.max[axis]))
+        };
+        let point = SurfacePoint::new(seat.sector(), on(0, from.u), on(1, from.v));
+        Some((point, f64::from(slab.max[2] + 1) * BLOCK_M))
     }
 
     /// That floor, to draw.

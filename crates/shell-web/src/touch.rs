@@ -287,7 +287,12 @@ impl Fingers {
                 input.zoom_by(nearer);
             }
             let [dx, dy] = view.fraction(sub(to, from));
-            input.drag = [input.drag[0] + dx, input.drag[1] + dy];
+            // Two fingers take what is seen along with them.
+            let by = match view.two {
+                Some(_) => &mut input.pan,
+                None => &mut input.drag,
+            };
+            *by = [by[0] + dx, by[1] + dy];
             input.pointer = Some(view.fraction(to));
             self.heard.moved([dx, dy], nearer);
             return true;
@@ -657,11 +662,14 @@ mod tests {
         let mut twice = Input::default();
         twice.zoom_by(2.0);
         assert!((input.zoom - twice.zoom).abs() < 1e-4, "{}", input.zoom);
-        assert!(near(input.drag, [0.0, 10.0 / SIZE[1]]), "{:?}", input.drag);
+        assert!(near(input.pan, [0.0, 10.0 / SIZE[1]]), "{:?}", input.pan);
+        assert_eq!(
+            input.drag, [0.0; 2],
+            "what is seen goes along, and never turns"
+        );
         assert_eq!(input.pointer, Some([200.0 / SIZE[0], 210.0 / SIZE[1]]));
         // The first lifts: the second drags on from where it is, no tap.
         fingers.up(1, Some(SIZE), &mut input);
-        input.drag = [0.0; 2];
         fingers.moved(2, [380.0, 210.0], &mut input);
         assert!(near(input.drag, [-20.0 / SIZE[0], 0.0]));
         fingers.up(2, Some(SIZE), &mut input);

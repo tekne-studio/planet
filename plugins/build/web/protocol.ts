@@ -196,8 +196,9 @@ export function parseBrought(event: Record<string, unknown>): Brought | null {
 	return { quarters, by: [by[0], by[1], by[2]], footing, pillars, held, ready, refusal: parseRefused({ reason: now.refusal }) };
 }
 
-/** Reads a `written` event: the first bytes of the file of what was copied. Null for one that holds none. */
-export function parseWritten(event: Record<string, unknown>): Uint8Array<ArrayBuffer> | null {
+/** Reads a `written` event: the first bytes of the file of what was copied, and the change what is seen alone stood at. Null for one that holds none. */
+export function parseWritten(event: Record<string, unknown>): { head: Uint8Array<ArrayBuffer>; at: number | null } | null {
 	if (typeof event.head !== 'string') return null;
-	return Uint8Array.from(atob(event.head), (byte) => byte.charCodeAt(0));
+	const head = Uint8Array.from(atob(event.head), (byte) => byte.charCodeAt(0));
+	return { head, at: typeof event.at === 'number' ? event.at : null };
 }

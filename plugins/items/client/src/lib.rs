@@ -3626,7 +3626,7 @@ mod tests {
         };
         let round = voxel::Span::between([u - 2, v - 2, h], [u + 2, v + 2, h + 3]);
         assert!(client.pointing() && !client.is_orbiting());
-        client.host("items").see_alone(build, round);
+        client.host("items").see_alone(build, round, false);
         update(&mut client, &mut input);
         update(&mut client, &mut input);
         let closed = !client.pointing() && client.is_orbiting();

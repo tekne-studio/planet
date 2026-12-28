@@ -4,7 +4,8 @@
  * fingers; a laptop with a touch screen keeps its mouse and is not one.
  *
  * A touch screen walks a world: a stick, a drag that looks, buttons to jump
- * and fly. It offers no founding and no building, and its layout is the
+ * and fly. It offers no founding, and building only what a panel does over a
+ * build seen alone; its layout is the
  * design system's touch tokens (`tokens.css`).
  */
 import { browser } from '$app/environment';

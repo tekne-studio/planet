@@ -215,22 +215,29 @@ impl Standing {
     }
 
     /// A build stood with its lowest cell at a height and its middle over a
-    /// column, whatever the ground: how it is seen alone. The box it fills
-    /// is said with it, and what a file made of it again keeps.
+    /// column, whatever the ground: how it is seen alone. One that is the
+    /// build `before` changed is counted from where that one was, so what
+    /// both hold stands where it stood, unless some of it would be under the
+    /// floor. The box it fills is said with it, and what a file made of it
+    /// again keeps.
     pub fn stood(
         build: Build,
         host: &Host<'_>,
         (seat, over): Place,
+        before: Option<[i32; 3]>,
     ) -> Result<(Brought, Span, Stood), Refusal> {
         let (ground, generator) = (build.ground.clone(), build.generator);
         let mut standing = Standing::of(build);
         let size = standing.size();
         let middle = |axis: usize| (size.min[axis] + size.max[axis]).div_euclid(2);
-        let at = [
-            over[0] - middle(0),
-            over[1] - middle(1),
-            over[2] - size.min[2],
-        ];
+        let before = before.filter(|at| at[2] + size.min[2] >= over[2]);
+        let at = before.unwrap_or_else(|| {
+            [
+                over[0] - middle(0),
+                over[1] - middle(1),
+                over[2] - size.min[2],
+            ]
+        });
         standing.fixed = true;
         standing.held = Some((seat, at));
         standing.turn_over(host, f64::INFINITY, usize::MAX);

@@ -21,6 +21,8 @@
 	// laid. The foot says how many cells
 	// the stroke being drawn covers.
 	interface Props {
+		/** Whether fingers build, with the volume tool alone: there is no other to pick. */
+		fingers: boolean;
 		/** The tool in hand, null when not building. */
 		tool: Tool | null;
 		/** Index into `palette`. */
@@ -103,6 +105,7 @@
 	}
 
 	let {
+		fingers,
 		tool,
 		paint,
 		finish,
@@ -212,7 +215,7 @@
 			{#if brought}
 				<h3>{t('bring.title')}</h3>
 				<Placing {brought} standing={busy === 'stand'} {onturn} {onshift} {onmeet} {onhold} {onstand} {ondrop} />
-			{:else}
+			{:else if !fingers}
 				<div class="tools">
 					<Segmented options={toolOptions} value={tool} label={t('tool')} onselect={(value) => onbuild(value)} />
 				</div>

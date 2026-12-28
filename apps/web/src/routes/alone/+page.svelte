@@ -1,9 +1,11 @@
 <script lang="ts">
 	import { onMount, type Component } from 'svelte';
+	import { innerHeight, innerWidth } from 'svelte/reactivity/window';
 	import { replaceState } from '$app/navigation';
 	import { handed } from '$lib/alone';
 	import { games } from '$lib/games';
 	import { covers } from '$lib/engine/judge';
+	import { clearOf } from '$lib/engine/clear';
 	import { Frame, typing } from '$lib/engine/frame.svelte';
 	import Avatars from '$lib/engine/Avatars.svelte';
 	import Help from '$lib/engine/Help.svelte';
@@ -28,7 +30,7 @@
 	import { Keep } from '$lib/keep';
 	import { keep as keepHere, kept } from '$lib/kept';
 	import { Refused } from '$lib/instance';
-	import { addressOf, asked, doorOf, mundosOf, pictureOf, Space, type Choice } from '$lib/space';
+	import { addressOf, asked, doorOf, mundosOf, PARTING_BYTES, pictureOf, Space, type Choice } from '$lib/space';
 	import { plugins } from '$lib/plugins';
 	import type { AloneProps, AloneSpace, LayerProps } from '$lib/plugins/plugin';
 	import { touch } from '$lib/touch.svelte';
@@ -47,6 +49,8 @@
 	let engine = $state.raw<Engine>();
 	/** Whether one's own body walks it, as the engine last said. */
 	let walks = $state(false);
+	/** Whether the eye from outside was taken off the middle of it, as the engine last said. */
+	let panned = $state(false);
 	let dressed = false;
 
 	/** Goes in with one's own body, or back out. The first time in, it is dressed as this browser keeps it. */
@@ -65,9 +69,8 @@
 		});
 	}
 
-	/** The light what is built is seen in, and the one its space is kept in. */
+	/** The light what is built is seen in. */
 	let light = $state<Light>('day');
-	let lit = $state<Light>('day');
 	$effect(() => engine?.command({ type: 'set_light', light }));
 
 	/** The avatar worn, one of this version's; and whether it is being chosen. */
@@ -92,12 +95,12 @@
 		if (dressing || meeting || ended.is || status !== 'running') return;
 		frame.key(event);
 		// A game played has its keys, this one among them.
-		if (event.code !== 'KeyV' || event.repeat || event.metaKey || event.ctrlKey || event.altKey || acting.lent || typing(event.target)) return;
-		walk(!walks);
+		if (event.repeat || event.metaKey || event.ctrlKey || event.altKey || acting.lent || typing(event.target)) return;
+		if (event.code === 'KeyV') walk(!walks);
+		// Walked, the key is the body's.
+		else if (event.code === 'KeyC' && !walks) engine?.centre_alone();
 	}
 
-	// A game played goes in what a touch screen's pad leaves clear.
-	$effect(() => engine?.set_clear(touch.current && acting.lent ? acting.clear : null));
 	let shown = $state.raw<{ View: Component<AloneProps>; props: Omit<AloneProps, 'walks' | 'touch'>; layers: { name: string; Layer: Component<LayerProps>; props: LayerProps }[] }>();
 
 	/** The files this page keeps, and tells the engine of. */
@@ -114,7 +117,10 @@
 		},
 		{
 			read: (asset) => keep.read(asset),
-			upload: (file) => keep.upload(file),
+			upload: (file) => {
+				owed = true;
+				return keep.upload(file);
+			},
 			holds: async (asset) => keep.holds(asset),
 			cover: covers((asset) => keep.read(asset)),
 			// No world names a page to bring one from: `spaces` says so.
@@ -132,6 +138,16 @@
 		}
 	);
 	const acting = frame.acting;
+	/** What the panel open over a touch screen covers, and where the row across the top ends. */
+	let covered = $state.raw<DOMRectReadOnly | null>(null);
+	let foot = $state(0);
+	// A game played goes in what a touch screen's pad leaves clear, and what is built is seen in what a panel does.
+	/** Whether a panel lies over the thumbs, a tool's or that of a build in hand: what they press waits. */
+	const thumbed = $derived(touch.current && (frame.open || covered !== null));
+	const clear = $derived(acting.lent ? acting.clear : covered && clearOf([innerWidth.current ?? 0, innerHeight.current ?? 0], covered, foot));
+	$effect(() => engine?.set_clear(touch.current ? clear : null));
+	// Fingers build from outside, where the body hides nothing of what the hand marks.
+	$effect(() => engine?.command({ type: 'work_from_outside', on: touch.current }));
 	/** What this browser keeps of how the picture is made. */
 	const chosen = new Preferences();
 	onMount(() => chosen.read());
@@ -207,23 +223,78 @@
 		if (seen) await space.cover(seen).catch(() => {});
 	}
 
+	/** How often a space that saves itself is given a new picture, milliseconds. */
+	const PICTURE_MS = 120_000;
+	let picturedAt = -PICTURE_MS;
+
+	/** Leaves a picture of what was just saved on the list, now and then. A hidden page draws none. */
+	function portrayed(space: Space) {
+		if (document.hidden || performance.now() - picturedAt < PICTURE_MS) return;
+		picturedAt = performance.now();
+		// The space is saved: one with yesterday's picture is no failure to say.
+		void portrait().then((picture) => picture && space.cover(picture).catch(() => {}));
+	}
+
+	/** Whether a file was given here since the last save: it is sent with the next. */
+	let owed = false;
+	/** How much the last save said of the build, its files aside; nothing before the first. */
+	let weight = Infinity;
+
 	/** A space as the view of it is handed it: a save leaves its picture on the list too. */
-	const aloneSpace = (space: Space): AloneSpace => ({
-		name: space.name,
-		list: space.list,
-		get relit() {
-			return light !== lit;
-		},
-		rename: (name) => space.rename(name),
-		async save(saving) {
-			const seen = light;
-			const picture = await portrait();
-			await space.save(saving, seen, (full) => choose(space, full));
-			lit = seen;
-			// The space is saved: one with yesterday's picture is no failure to say.
-			if (picture) await space.cover(picture).catch(() => {});
-		},
-		stands: () => (unpictured = space.pictured ? null : space)
+	function aloneSpace(space: Space): AloneSpace {
+		return {
+			name: space.name,
+			list: space.list,
+			get light() {
+				return light;
+			},
+			rename: (name) => space.rename(name, (full) => choose(space, full)),
+			async save(saving, asked, sending) {
+				const met = (full: object) => (asked ? choose(space, full) : Promise.reject(new Refused('full')));
+				[owed, weight] = [false, saving.head.size];
+				try {
+					await space.save(saving, light, met, sending);
+				} catch (error) {
+					owed = true;
+					throw error;
+				}
+				portrayed(space);
+			},
+			get parting() {
+				return !owed && weight <= PARTING_BYTES;
+			},
+			async elsewhere() {
+				const theirs = await space.elsewhere();
+				if (!theirs) return null;
+				const take = () => {
+					theirs.take();
+					light = space.light;
+				};
+				return { file: theirs.file, take };
+			},
+			renew: () => space.renew(),
+			overtake: () => space.overtake(),
+			anew: () => space.anew(),
+			before: () => space.before(),
+			async back(id) {
+				await space.back(id);
+				light = space.light;
+				return space.file();
+			},
+			stands: () => (unpictured = space.pictured ? null : space)
+		};
+	}
+
+	/**
+	 * The seam of the view, answered at once and not at the next frame: a
+	 * hidden page draws none, and a space is saved as its page is left.
+	 */
+	const atOnce = (seam: AloneProps['seam']): AloneProps['seam'] => ({
+		...seam,
+		command(kind, body) {
+			seam.command(kind, body);
+			engine?.speak();
+		}
 	});
 
 	onMount(() => {
@@ -232,7 +303,7 @@
 		(async () => {
 			const opened = await spaceAsked();
 			if (opened === 'leaving') return;
-			if (opened) light = lit = opened.space.light;
+			if (opened) light = opened.space.light;
 			const file = opened ? opened.file : await handedOver();
 			const plugin = plugins.find((plugin) => plugin.alone);
 			const [module, View, shipped] = await Promise.all([loadEngine(), plugin?.alone?.(), games()]);
@@ -253,7 +324,7 @@
 					else if (event.type === 'alone_walked') {
 						walks = event.on;
 						if (walks) dress();
-					}
+					} else if (event.type === 'alone_panned') panned = event.on;
 				},
 				{ ...gpu, effects }
 			);
@@ -262,7 +333,7 @@
 			made.stand_alone();
 			for (const { cart, url } of shipped) keep.ships(cart, url);
 			const layers = plugins.flatMap(({ name, Layer, alters }) => (Layer && alters ? [{ name, Layer, props: frame.layerOf(name) }] : []));
-			shown = { View, props: { seam: frame.layerOf(plugin.name).seam, give: (name, held) => keep.give(name, held), walk, file, space: opened && aloneSpace(opened.space) }, layers };
+			shown = { View, props: { seam: atOnce(frame.layerOf(plugin.name).seam), give: (name, held) => keep.give(name, held), walk, file, space: opened && aloneSpace(opened.space) }, layers };
 			status = 'running';
 			// Its keys work with no click before them.
 			canvas.focus();
@@ -287,7 +358,7 @@
 
 <main class:walks>
 	<canvas bind:this={canvas} tabindex="0" aria-label={t('alone.canvas')}></canvas>
-	<Side at="left">
+	<Side at="left" oncover={(box) => (covered = box)}>
 		{#each shown?.layers ?? [] as { name, Layer, props } (name)}<Layer {...props} />{/each}
 		{#if frame.opened === 'light' && chosen.wanted}
 			{@const wanted = $state.snapshot(chosen.wanted)}
@@ -296,7 +367,7 @@
 	</Side>
 	{#if status === 'running'}
 		<!-- The view is gone with the engine, and its word before a page is left with it: what was not saved is past keeping. -->
-		<Top {frame} plugins={altering} hidden={pad}>
+		<Top {frame} plugins={altering} hidden={pad} bind:foot>
 			{#snippet bar()}
 				{#if shown && !ended.is}<shown.View {...shown.props} {walks} touch={touch.current} />{/if}
 			{/snippet}
@@ -331,11 +402,12 @@
 	{#if dressing}
 		<Avatars view="" token={null} current={worn ?? ''} onchoose={wear} onclose={() => (dressing = false)} onexpired={() => (dressing = false)} />
 	{/if}
-	{#if status === 'running' && !acting.lent && !(touch.current && frame.open)}
+	{#if status === 'running' && !acting.lent && !thumbed}
 		<Buttons touch={touch.current}>
 			<IconButton icon={walks ? 'rotate-3d' : 'person-standing'} label="{t(walks ? 'alone.orbit' : 'alone.walk')} · V" onclick={() => walk(!walks)} />
+			{#if panned && !walks}<IconButton icon="locate" label="{t('alone.centre')} · C" onclick={() => engine?.centre_alone()} />{/if}
 		</Buttons>
-		{#if walks && touch.current && !frame.open}
+		{#if walks && touch.current}
 			<Touch flying={frame.mode === 'fly'} onkey={(code, down) => engine?.key(code, down)} />
 		{/if}
 	{/if}

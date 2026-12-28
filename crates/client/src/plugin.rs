@@ -132,6 +132,12 @@ pub trait Plugin {
         false
     }
 
+    /// Whether the body carries something of its as it walks, with the
+    /// pointer left free: a build that goes where the body does.
+    fn carries(&self) -> bool {
+        false
+    }
+
     /// Does at once all the work it owes: for a picture that must show it.
     fn settle(&mut self, _host: &mut Host<'_>) {}
 
@@ -1223,8 +1229,11 @@ impl Host<'_> {
 
     /// Stands a build over [`Host::alone_over`], in place of all that was
     /// there and with nothing to take back, and turns the eye about the box
-    /// it fills, on a floor under it. Nothing in a client that shows a world.
-    pub fn see_alone(&mut self, build: Brought, span: Span) {
+    /// it fills, on a floor under it. A body that walked the one before and
+    /// `stays` walks this one on from where it is, or from where one begins
+    /// if what stands now is around it. Nothing in a client that shows a
+    /// world.
+    pub fn see_alone(&mut self, build: Brought, span: Span, stays: bool) {
         let Some(home) = self.alone_over() else {
             return;
         };
@@ -1243,6 +1252,15 @@ impl Host<'_> {
         seen.settle(self.lent.cells, self.lent.generator);
         if let Some(before) = self.lent.alone.as_ref() {
             seen.light = before.light;
+            if stays && before.walks() {
+                let built = Built {
+                    cells: self.lent.cells,
+                    parts: self.lent.parts,
+                    trunks: self.lent.trunks,
+                };
+                let buried = self.lent.controller.buried(self.lent.generator, built);
+                seen.go_on(buried);
+            }
         }
         *self.lent.alone = Some(seen);
     }
@@ -1818,6 +1836,13 @@ impl Plugins {
     /// Whether a plugin that is on owes the world work.
     pub(crate) fn busy(&self) -> bool {
         self.held.iter().any(|held| held.on && held.plugin.busy())
+    }
+
+    /// Whether the body carries something of a plugin's that is on.
+    pub(crate) fn carries(&self) -> bool {
+        self.held
+            .iter()
+            .any(|held| held.on && held.plugin.carries())
     }
 
     /// Has every plugin that is on do at once the work it owes.

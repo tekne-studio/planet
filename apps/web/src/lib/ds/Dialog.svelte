@@ -52,7 +52,7 @@
 
 	let { open = $bindable(false), title, confirmLabel, danger = false, action, onresult, onconfirm, oneWay = false, unasked = false, large = false, side = false, flush = false, children }: Props = $props();
 
-	const at = sideHere();
+	const { at } = sideHere();
 
 	let el: HTMLDialogElement | undefined = $state();
 	let form: HTMLFormElement | undefined = $state();

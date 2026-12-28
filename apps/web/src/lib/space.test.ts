@@ -1,15 +1,21 @@
 import { afterEach, expect, test } from 'bun:test';
-import { asked, Space } from './space';
+import { hashOf } from './files';
+import { asked, readPass, Space } from './space';
 
 const real = globalThis.fetch;
 afterEach(() => void (globalThis.fetch = real));
+
+/** The session each call said, in turn. */
+const sessions: string[] = [];
 
 /** A mundos that answers each call in turn, and what it was asked. */
 function mundos(...answers: [number, unknown][]) {
 	const calls: string[] = [];
 	globalThis.fetch = (async (url: string, init: RequestInit) => {
-		calls.push(`${init.method} ${url.replace('https://m.example/api/spaces', '')}`);
+		calls.push(`${init.method} ${url.replace('https://m.example/api/spaces', '').replace(/&session=\w+/, '')}`);
+		sessions.push(/&session=(\w+)/.exec(url)?.[1] ?? '');
 		const [status, body] = answers.shift()!;
+		if (!status) throw new TypeError('no network');
 		return new Response(body === null ? null : JSON.stringify(body), { status });
 	}) as unknown as typeof fetch;
 	return calls;
@@ -38,12 +44,13 @@ test('a save sends what is missing alone, and the next one says what it was open
 });
 
 test('a refusal is its code, and a refused save leaves what the next compares with', async () => {
-	const calls = mundos([200, { name: 'Home', manifest: 'one' }], [409, { error: 'changed' }], [409, { error: 'changed' }]);
+	const theirs: [number, unknown] = [200, { manifest: 'theirs' }];
+	const calls = mundos([200, { name: 'Home', manifest: 'one' }], [409, { error: 'changed' }], theirs, [409, { error: 'changed' }], theirs);
 	const space = await opened();
 	const saving = { head: new Blob(['head']), files: new Map() };
 	await expect(space.save(saving, 'day', never)).rejects.toThrow('changed');
 	await expect(space.save(saving, 'day', never)).rejects.toThrow('changed');
-	expect(calls.slice(1)).toEqual(['POST /sp1/save?from=one&light=day', 'POST /sp1/save?from=one&light=day']);
+	expect(calls.slice(1).filter((call) => call.startsWith('POST'))).toEqual(['POST /sp1/save?from=one&light=day', 'POST /sp1/save?from=one&light=day']);
 });
 
 test('a space never saved has no file to fetch', async () => {
@@ -89,4 +96,55 @@ test('a save says the light it opens in', async () => {
 	const calls = mundos([200, { name: '', manifest: 'one' }], [200, { manifest: 'one' }]);
 	await (await opened()).save({ head: new Blob(['head']), files: new Map() }, 'night', never);
 	expect(calls[1]).toBe('POST /sp1/save?from=one&light=night');
+});
+
+test("a save whose answer was lost is this page's own when it is found there", async () => {
+	const head = new Blob(['head']);
+	const lost = `${await hashOf(head)}.manifest`;
+	const calls = mundos([200, { manifest: 'one' }], [0, null], [409, { error: 'changed' }], [200, { manifest: lost }], [200, { manifest: 'three' }]);
+	const space = await opened();
+	await expect(space.save({ head, files: new Map() }, 'day', never)).rejects.toThrow('unreachable');
+	await space.save({ head: new Blob(['more']), files: new Map() }, 'day', never);
+	expect(calls.at(-1)).toBe(`POST /sp1/save?from=${lost}&light=day`);
+});
+
+test('every save of one opening says one session, and another once it goes on over what was saved elsewhere', async () => {
+	mundos([200, { manifest: 'one' }], [200, { manifest: 'two' }], [200, { manifest: 'three' }], [200, { manifest: 'theirs' }], [200, { manifest: 'four' }]);
+	sessions.length = 0;
+	const space = await opened();
+	const saving = { head: new Blob(['head']), files: new Map() };
+	await space.save(saving, 'day', never);
+	await space.save(saving, 'day', never);
+	await space.overtake();
+	await space.save(saving, 'day', never);
+	const [, first, second, , third] = sessions;
+	expect(first).toMatch(/^\w{16,40}$/);
+	expect(second).toBe(first!);
+	expect(third).not.toBe(first!);
+});
+
+test('a first name past the limit takes the place of the space chosen', async () => {
+	const calls = mundos([200, { name: '', manifest: 'one' }], [200, { full: { why: 'too_many' } }], [200, { name: 'Home' }]);
+	const space = await opened();
+	expect(await space.rename('Home', async () => ({ id: 'old', seen: 'x' }))).toBe('Home');
+	expect(calls.slice(1)).toEqual(['PATCH /sp1', 'PATCH /sp1']);
+});
+
+test('what is left to send is told as it goes', async () => {
+	mundos([200, { manifest: '' }], [200, { missing: ['a.png', 'b.png'] }], [204, null], [204, null], [200, { manifest: 'one' }]);
+	const left: number[] = [];
+	const files = new Map([
+		['a.png', new Blob(['aaa'])],
+		['b.png', new Blob(['b'])]
+	]);
+	await (await opened()).save({ head: new Blob(['head']), files }, 'day', never, (bytes) => left.push(bytes));
+	expect(left).toEqual([4, 1, 0]);
+});
+
+test('a new pass is taken for this space alone, and only when it reads as one', () => {
+	expect(readPass({ v: 1, type: 'pass', space: 'abc', pass: 'x.y-z_1' }, 'abc')).toBe('x.y-z_1');
+	expect(readPass({ v: 1, type: 'pass', space: 'other', pass: 'x.y.z' }, 'abc')).toBeNull();
+	expect(readPass({ type: 'pass', space: 'abc', pass: 'x y' }, 'abc')).toBeNull();
+	expect(readPass({ type: 'chosen', space: 'abc', pass: 'x' }, 'abc')).toBeNull();
+	expect(readPass(null, 'abc')).toBeNull();
 });

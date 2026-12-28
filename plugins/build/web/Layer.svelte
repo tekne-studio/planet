@@ -30,7 +30,10 @@
 	// take back. A front end only: it shows
 	// those and asks for others, and what a tool, a stroke and a platform do
 	// is the plugin's crate's.
-	let { seam, builds, palette, dropped, alone, spaces }: LayerProps = $props();
+	let { seam, builds, palette, dropped, alone, spaces, touch }: LayerProps = $props();
+
+	/** Whether fingers build here: with the volume tool alone, whose work is the panel's and needs no key and no stroke. */
+	const fingers = $derived(alone && touch);
 
 	let tool = $state<Tool | null>(null);
 	let paint = $state(0);
@@ -59,6 +62,7 @@
 			if (kind === 'hand') {
 				const hand = parseHand(event);
 				if (hand) ({ tool, paint, finish, edge, platform, stairs } = hand);
+				if (fingers && tool && tool !== 'volume') take('volume');
 				// The engine shows a reach with the volume tool alone.
 				if (tool !== 'volume') reach = null;
 			} else if (kind === 'over') volume = parseOver(event) ?? volume;
@@ -204,8 +208,9 @@
 	}
 </script>
 
-{#if builds}
+{#if builds || fingers}
 	<Panel
+		{fingers}
 		{tool}
 		{paint}
 		{finish}

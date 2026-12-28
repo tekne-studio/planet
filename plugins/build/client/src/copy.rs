@@ -203,7 +203,7 @@ impl Copying {
 }
 
 /// The cell some feet are in.
-fn under(feet: Feet) -> [i32; 3] {
+pub fn under(feet: Feet) -> [i32; 3] {
     let SurfacePoint { u, v, .. } = feet.point;
     [span_floor(u), span_floor(v), level(feet)]
 }

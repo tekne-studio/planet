@@ -17,6 +17,7 @@ use worldgen::Generator;
 
 use crate::bring::Brought;
 use crate::cells::{Seat, boxes_mesh, ghost_mesh, paint_rgb};
+use crate::part_box;
 
 /// Chunks whose sides are found in one update.
 const CHUNKS_PER_UPDATE: usize = 16;
@@ -24,6 +25,8 @@ const CHUNKS_PER_UPDATE: usize = 16;
 /// The build shown, and what of it is still to be meshed.
 pub(crate) struct Showing {
     seat: Seat,
+    /// The box it is in, its cells' by whole chunks. `None` with nothing.
+    span: Option<Span>,
     volumes: Volumes,
     /// The chunks of each plot not meshed yet, by their lowest corner.
     owed: VecDeque<Vec<[i32; 3]>>,
@@ -63,8 +66,11 @@ impl Showing {
                 placed.transform_point3(at).to_array()
             })
         });
+        let cells = (build.chunks.iter()).map(|(at, _)| Volumes::chunk_span(*at));
+        let span = cells.chain(build.parts.iter().map(part_box));
         Showing {
             seat,
+            span: span.reduce(Span::joined),
             volumes,
             owed,
             sides: Vec::new(),
@@ -76,6 +82,10 @@ impl Showing {
 
     pub fn seat(&self) -> Seat {
         self.seat
+    }
+
+    pub fn span(&self) -> Option<Span> {
+        self.span
     }
 
     /// What of it is drawn.

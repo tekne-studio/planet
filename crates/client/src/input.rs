@@ -174,6 +174,11 @@ pub struct Input {
     /// it while the controls are lent, for their holder
     /// ([`crate::Turn::drag`]).
     pub drag: [f32; 2],
+    /// The same of the other drag, the one that takes the view along with
+    /// it: another button, a key held with the primary, or two fingers. What
+    /// is seen alone moves under it; a holder of the controls, which knows
+    /// one drag, takes it for that one.
+    pub pan: [f32; 2],
     /// Where a stick points, `[right, forward]`, no longer than one: how
     /// far of its reach it is pushed. The shell that has one, drawn on a
     /// screen or on a pad, keeps it here while it is held and clears it as
@@ -356,6 +361,7 @@ impl Input {
             look: self.look,
             zoom: self.zoom,
             drag: self.drag,
+            pan: self.pan,
             interrupted: self.interrupted,
             inspected: self.inspected,
             clicked: self.clicked.take(),
@@ -363,6 +369,7 @@ impl Input {
         self.look = [0.0; 2];
         self.zoom = 0.0;
         self.drag = [0.0; 2];
+        self.pan = [0.0; 2];
         self.interrupted = false;
         self.inspected = false;
         taken
@@ -431,6 +438,7 @@ pub(crate) struct Taken {
     pub look: [f32; 2],
     pub zoom: f32,
     pub drag: [f32; 2],
+    pub pan: [f32; 2],
     /// Whether the shell let everything go.
     pub interrupted: bool,
     /// Whether the pointer's secondary button was tapped.

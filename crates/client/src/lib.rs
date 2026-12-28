@@ -58,7 +58,7 @@ mod way;
 use std::collections::{BTreeMap, HashMap};
 
 use gaia::flora::Flora;
-use glam::{DAffine3, DMat3, DQuat, DVec3};
+use glam::{DAffine3, DMat3, DQuat, DVec2, DVec3};
 use scene::{ModelChange, PictureChange, SkinnedChange, TerrainChange, VolumeChange};
 use topology::{Sector, SurfacePoint};
 pub use worldgen::{Field, Recipe};
@@ -369,6 +369,13 @@ pub struct Client {
     alone: Option<Alone>,
     /// Whether a body was last said to walk it.
     told_walks: bool,
+    /// Whether what is seen alone was last said to be off its middle.
+    told_panned: bool,
+    /// How far off the view's middle what is ahead of the eye is held over a
+    /// build alone, of half the view, right and up: in the part left clear.
+    aside: DVec2,
+    /// Whether a hand works in what is built alone seen from outside it.
+    works_outside: bool,
     entropy: u64,
 }
 
@@ -493,6 +500,9 @@ impl Client {
             settled: false,
             alone: None,
             told_walks: false,
+            told_panned: false,
+            aside: DVec2::ZERO,
+            works_outside: false,
             entropy: 0,
         };
         client
@@ -589,7 +599,8 @@ impl Client {
     /// The part of the view the shell leaves clear of what it lays over
     /// it, pixels from its top left, `[left, top, right, bottom]`: a pad,
     /// a bar, a row of keys are outside it. What the eye is held on is
-    /// framed inside it, a game played filling it. `None` leaves room
+    /// framed inside it, a game played filling it, and what is ahead of the
+    /// eye that sees a build alone is held in its middle. `None` leaves room
     /// round the middle, as for a page with keys.
     pub fn set_clear(&mut self, clear: Option<[f64; 4]>) {
         self.clear_px = clear;
@@ -805,6 +816,7 @@ impl Client {
                 let (plugins, lent) = self.lend();
                 plugins.put_down(lent);
             }
+            Command::WorkFromOutside { on } => self.works_outside = on,
             Command::SetChoices { home, favourites } => self.parts.kept(parts::Choices {
                 home,
                 favourites: favourites.into_iter().collect(),
@@ -1395,23 +1407,43 @@ impl Client {
             self.walk_alone(false);
         }
         // Whoever takes the pointer works from the body.
-        if self.pointer.is_some() && self.is_orbiting() {
+        let orbits = self.is_orbiting();
+        if self.pointer.is_some() && orbits {
             self.walk_alone(true);
         }
+        self.work_outside(orbits);
+        self.take_in_carried();
         let elapsed_s = dt;
         let dt = dt.clamp(0.0, 0.1);
         self.controls.ease(dt);
         let walks = self.alone.as_ref().is_some_and(Alone::walks);
         let own = match walks {
+            true if self.is_seen_from_outside() => {
+                let eye = self.look_alone(dt, taken);
+                if input.movement() != [0.0; 2] {
+                    self.controller.look_along(eye.rotation * -DVec3::Z);
+                }
+                // A look and a pinch are the eye's, never the body's.
+                let wish = Wish {
+                    look: [0.0; 2],
+                    zoom: 0.0,
+                    ..wished(input, taken)
+                };
+                self.walk_alone_on(dt, wish);
+                eye
+            }
             true => {
-                self.walk_alone_on(dt, taken, input);
+                self.walk_alone_on(dt, wished(input, taken));
                 self.controller.camera(&self.generator)
             }
-            false => self.look_alone(taken),
+            false => self.look_alone(dt, taken),
         };
+        let own = self.held_aside(own, dt);
         let camera = self.controls.eye(own);
         self.measure_drawn(&camera);
-        let pointer = taken.clicked.or(input.pointer).unwrap_or([0.5, 0.5]);
+        // With no pointer, as on a touch screen, it is what is ahead.
+        let ahead = [1.0 + self.aside.x, 1.0 - self.aside.y].map(|n| n as f32 / 2.0);
+        let pointer = taken.clicked.or(input.pointer).unwrap_or(ahead);
         let eye = self.eye(&camera, pointer);
         let tapped = Pad::tapped(&taken.played);
         self.hands(&eye, &camera, taken, tapped, input, dt);
@@ -1423,29 +1455,123 @@ impl Client {
         self.alone_drawn(camera, elapsed_s)
     }
 
+    /// `camera` turned so what is ahead of it is seen in the middle of the
+    /// part of the view the shell leaves clear ([`Client::set_clear`]), eased
+    /// there and back: a panel over half a phone hides none of what it is
+    /// for. While the controls are lent that part is the holder's.
+    fn held_aside(&mut self, camera: scene::Camera, dt: f64) -> scene::Camera {
+        let clear = self.clear_px.is_some() && !self.controls_lent();
+        let to = match clear {
+            true => {
+                let [left, top, right, bottom] = self.clear_part();
+                DVec2::new(left + right - 1.0, 1.0 - top - bottom)
+            }
+            false => DVec2::ZERO,
+        };
+        self.aside = to + (self.aside - to) * (-dt / ASIDE_S).exp();
+        if self.aside.distance(to) < 1e-3 {
+            self.aside = to;
+        }
+        if self.aside == DVec2::ZERO {
+            return camera;
+        }
+        let high = (f64::from(camera.fov_y) / 2.0).tan();
+        let seen = self.aside * high * DVec2::new(f64::from(self.aspect), 1.0);
+        let turn = DQuat::from_rotation_arc(seen.extend(-1.0).normalize(), -DVec3::Z);
+        scene::Camera {
+            rotation: camera.rotation * turn,
+            ..camera
+        }
+    }
+
+    /// Goes outside what is built alone as a hand is taken there, where one
+    /// works so ([`Command::WorkFromOutside`]), and back as it is put down:
+    /// into the body, or out for one that `orbits` as it is taken.
+    fn work_outside(&mut self, orbits: bool) {
+        let works = self.works_outside && (self.pointer.is_some() || self.plugins.carries());
+        let Some(alone) = &mut self.alone else {
+            return;
+        };
+        if works == alone.is_seen_from_outside() {
+            return;
+        }
+        if works {
+            // What was built from inside it is what the eye turns about now.
+            let stands = filled(&self.cells, &self.parts, alone.home().seat);
+            if let Some(stands) = stands.filter(|_| !orbits) {
+                alone.look_at(stands, &self.cells, &self.generator);
+            }
+            alone.go_outside(orbits);
+        } else if alone.come_back() {
+            self.walk_alone(false);
+        }
+        self.controls.arrive();
+    }
+
+    /// Has the eye outside take in the build the body carries beside what
+    /// stands, and all that stands once it is put down.
+    fn take_in_carried(&mut self) {
+        let carries = self.plugins.carries();
+        let Some(alone) = self.alone.as_mut().filter(|a| a.is_seen_from_outside()) else {
+            return;
+        };
+        let seat = alone.home().seat;
+        if carries != alone.carried_over().is_some() {
+            // Read as it is taken up and as it is put down: every cell of it.
+            let stands = filled(&self.cells, &self.parts, seat);
+            *alone.carried_over() = carries.then_some(stands);
+            alone.take_in(stands, &self.cells, &self.generator);
+        }
+        if let (Some(stands), Some(shown)) = (*alone.carried_over(), self.cells.shown_on(seat)) {
+            let both = stands.map_or(shown, |stands| stands.joined(shown));
+            alone.take_in(Some(both), &self.cells, &self.generator);
+        }
+    }
+
+    /// Whether what is built alone is seen from outside while the body works
+    /// in it: a finger walks and looks then, and is no tool's pointer.
+    pub fn is_seen_from_outside(&self) -> bool {
+        self.alone.as_ref().is_some_and(Alone::is_seen_from_outside)
+    }
+
     /// Turns the eye about what is built alone, and says where it is. While a
     /// game or a picture has the controls the pointer is its. A drag looks as
     /// a captured pointer does: across the view, half a turn.
-    fn look_alone(&mut self, taken: &input::Taken) -> scene::Camera {
+    fn look_alone(&mut self, dt: f64, taken: &input::Taken) -> scene::Camera {
         let lent = self.controls_lent();
         let alone = self.alone.as_mut().expect("a view of what is alone");
         if !lent {
             let drag = taken.drag.map(|part| part * DRAG_PX);
             let look = [0, 1].map(|axis| taken.look[axis] + drag[axis]);
             alone.look(look, taken.zoom);
+            alone.pan(taken.pan, self.aspect);
         }
+        alone.ease(dt);
         alone.camera(self.aspect)
     }
 
     /// Steps the body that walks what is built alone. One that left the floor
     /// falls for a while, puts down what it had in hand and goes home through
     /// the passage a travel goes by.
-    fn walk_alone_on(&mut self, dt: f64, taken: &input::Taken, input: &mut Input) {
-        self.step_body(dt, wished(input, taken));
+    fn walk_alone_on(&mut self, dt: f64, wish: Wish) {
+        if self.alone.as_mut().is_some_and(Alone::take_astray) {
+            self.stand_home();
+        }
+        self.step_body(dt, wish);
         let floor_m = self
             .cells
             .over_floor()
             .map(|z| f64::from(z) * topology::BLOCK_M);
+        // Seen from outside, whoever walks looks at the build and not at the
+        // feet: the edge of the floor stops them, and a hand keeps its work.
+        if self.is_seen_from_outside()
+            && floor_m.is_some_and(|floor_m| self.controller.height_m() < floor_m)
+            && let Some((point, floor_m)) = self.cells.back_on_floor(self.controller.point())
+        {
+            self.controller.teleport(point, &self.generator);
+            self.controller.stand_at(None, &self.generator);
+            self.controller.lift_onto(floor_m);
+        }
         let under = floor_m.is_some_and(|floor_m| self.controller.height_m() < floor_m);
         let falls = under && self.passage.is_none() && self.controller.falls(&self.generator);
         let alone = self.alone.as_mut().expect("a view of what is alone");
@@ -1507,12 +1633,26 @@ impl Client {
         self.tell_alone();
     }
 
-    /// Says whether a body walks what is seen alone, whenever that changes.
+    /// Sends the eye that turns about what is built alone back to the framing
+    /// it opened with. Nothing where nothing is seen alone.
+    pub fn centre_alone(&mut self) {
+        if let Some(alone) = &mut self.alone {
+            alone.centre();
+        }
+    }
+
+    /// Says whether a body walks what is seen alone, and whether the eye that
+    /// turns about it is off its middle, whenever either changes.
     fn tell_alone(&mut self) {
         let walks = self.alone.as_ref().is_some_and(Alone::walks);
         if walks != self.told_walks {
             self.told_walks = walks;
             self.events.push(Event::AloneWalked { on: walks });
+        }
+        let panned = self.alone.as_ref().is_some_and(Alone::panned);
+        if panned != self.told_panned {
+            self.told_panned = panned;
+            self.events.push(Event::AlonePanned { on: panned });
         }
     }
 
@@ -2866,7 +3006,7 @@ impl Client {
             inspected,
             clicked,
             zoom: f64::from(taken.zoom),
-            drag: taken.drag.map(f64::from),
+            drag: [0, 1].map(|axis| f64::from(taken.drag[axis] + taken.pan[axis])),
         };
         plugins.turn(eye, input, pad, once, lent);
         self.tell_mode();
@@ -4227,6 +4367,10 @@ struct Seen {
     star: DVec3,
     size: f32,
 }
+
+/// How soon the view follows the part of it left clear, seconds: most of the
+/// way in a quarter of a second.
+const ASIDE_S: f64 = 0.1;
 
 /// The lens in a portal: how high over the star it is carried, metres; the
 /// height of its picture, radians; and how far off its line the pane's rim

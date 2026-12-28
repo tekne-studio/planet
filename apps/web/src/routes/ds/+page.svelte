@@ -386,6 +386,7 @@
 				<Icon name="video" label="Video" />
 				<Icon name="move-3d" label="Move" />
 				<Icon name="rotate-3d" label="Rotate" />
+				<Icon name="locate" label="Centre" />
 				<Icon name="scale-3d" label="Scale" />
 				<Icon name="rotate-ccw" label="Reset" />
 				<Icon name="package" label="Voxels" />

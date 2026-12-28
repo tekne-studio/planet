@@ -39,17 +39,19 @@ function ask<Answer>(
 export interface Pieces {
 	head: Blob;
 	files: ReadonlyMap<string, Blob>;
+	/** The change it stood at when it was gathered, as `unsaved` says it; null of a copy. */
+	at: number | null;
 }
 
 /** The pieces of what was copied, or of what was gathered, the `whole` of what is seen alone. Throws a `Refused`: `unreachable` when a file it shows could not be read. */
 async function pieces(seam: AloneSeam, copied: Copied, whole: boolean): Promise<Pieces> {
 	const files = await Promise.all(copied.files.map((name) => seam.read(`asset://${name}`)));
 	const lengths = files.map((file) => file.size);
-	const head = await ask(seam, ['write', { lengths, whole }], (kind, event) => (kind === 'written' ? parseWritten(event) : null), 'nothing');
-	return { head: new Blob([head]), files: new Map(copied.files.map((name, at) => [name, files[at]!])) };
+	const { head, at } = await ask(seam, ['write', { lengths, whole }], (kind, event) => (kind === 'written' ? parseWritten(event) : null), 'nothing');
+	return { head: new Blob([head]), at, files: new Map(copied.files.map((name, at) => [name, files[at]!])) };
 }
 
-const joined = ({ head, files }: Pieces) => new Blob([head, ...files.values()], { type: 'application/octet-stream' });
+const joined = ({ head, files }: Pick<Pieces, 'head' | 'files'>) => new Blob([head, ...files.values()], { type: 'application/octet-stream' });
 
 /** The whole file of what was copied. */
 export const buildFile = async (seam: AloneSeam, copied: Copied): Promise<Blob> => joined(await pieces(seam, copied, false));
@@ -63,9 +65,9 @@ export async function alonePieces(seam: AloneSeam): Promise<Pieces> {
 /** The whole file of all that is seen alone. */
 export const aloneFile = async (seam: AloneSeam): Promise<Blob> => joined(await alonePieces(seam));
 
-/** Shows what was read from a file alone, in place of all that was there. */
-export async function seeAlone(seam: AloneSeam): Promise<void> {
-	await ask(seam, ['alone'], (kind) => (kind === 'stood' ? true : null), 'damaged');
+/** Shows what was read from a file alone, in place of all that was there. A body that walks it `stays` where it is. */
+export async function seeAlone(seam: AloneSeam, stays = false): Promise<void> {
+	await ask(seam, ['alone', { stays }], (kind) => (kind === 'stood' ? true : null), 'damaged');
 }
 
 /** The files a build brings along, each by its name, `<sha256>.<kind>`. */

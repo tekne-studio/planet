@@ -21,12 +21,20 @@
 		/** The page's own tools, after the plugins'. */
 		tools?: Snippet;
 		corner: Snippet;
+		/** Where the row ends, down the page. */
+		foot?: number;
 	}
 
-	let { frame, plugins, hidden = false, bar, tools, corner }: Props = $props();
+	let { frame, plugins, hidden = false, bar, tools, corner, foot = $bindable(0) }: Props = $props();
+
+	let row = $state<HTMLElement>();
+	let tall = $state(0);
+	$effect(() => {
+		foot = row ? row.offsetTop + tall : 0;
+	});
 </script>
 
-<div class="top" {hidden}>
+<div class="top" {hidden} bind:this={row} bind:offsetHeight={tall}>
 	<nav class="tools" aria-label={t('engine.tools')}>
 		{#each plugins as plugin (plugin.name)}
 			{#each plugin.tools ?? [] as tool (tool.icon)}

@@ -122,6 +122,8 @@ export type Command =
 	| { type: 'set_name'; name: string }
 	/** The plugin with the pointer puts it down, with what it had in hand: a panel of the page opened. */
 	| { type: 'put_down' }
+	/** Whether what is built alone is seen from outside while something is in hand: for a screen a panel covers half of. */
+	| { type: 'work_from_outside'; on: boolean }
 	/** A visitor's home and favourites in the chart, as this browser kept them from `choices`: landmarks by their names in the world. An account's are the world's, and these are not. */
 	| { type: 'set_choices'; home: number | null; favourites: number[] }
 	/**
@@ -441,6 +443,8 @@ export type EngineEvent =
 	| { type: 'settled' }
 	/** Whether this browser's own body walks what is seen alone, or an eye turns about it: whenever that changes. */
 	| { type: 'alone_walked'; on: boolean }
+	/** Whether the eye that turns about what is seen alone is off its middle. */
+	| { type: 'alone_panned'; on: boolean }
 	| { type: 'mode_changed'; mode: Mode }
 	/** What the prompt offers, whenever that changes; null when nothing is offered. */
 	| { type: 'prompt'; prompt: Prompt | null }
@@ -513,6 +517,7 @@ const CORE_EVENTS = {
 	rejected: true,
 	settled: true,
 	alone_walked: true,
+	alone_panned: true,
 	mode_changed: true,
 	prompt: true,
 	prompt_at: true,

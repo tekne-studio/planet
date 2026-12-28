@@ -565,7 +565,7 @@ mod tests {
             chunks: Vec::new(),
             parts: vec![part],
         };
-        client.host("items").see_alone(build, round);
+        client.host("items").see_alone(build, round, false);
         let id = cabinet_of(&client);
         let mut input = Input::default();
         // No body is near it: it is offered under the pointer alone.

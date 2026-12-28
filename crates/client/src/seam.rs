@@ -158,6 +158,13 @@ pub enum Command {
     /// what a front end asks when a panel of its own opens, so one thing
     /// is open at a time.
     PutDown,
+    /// Whether what is built alone is seen from outside it while a tool, or
+    /// a build to stand, is in hand, the body still working in it: for a
+    /// screen a panel covers half of, where the body would hide what the
+    /// hand marks. A hand taken from outside goes back out with its tool.
+    WorkFromOutside {
+        on: bool,
+    },
     /// A visitor's home and favourites in the chart, as its front end kept
     /// them from [`Event::Choices`]: each a landmark by its name in the
     /// world. An account's are the world's, and these are not.
@@ -385,6 +392,11 @@ pub enum Event {
     /// Whether this client's own body walks what is built alone, or an eye
     /// turns about it: whenever that changes.
     AloneWalked {
+        on: bool,
+    },
+    /// Whether the eye that turns about what is built alone was taken off its
+    /// middle: whenever that changes, and never on the way back to it.
+    AlonePanned {
         on: bool,
     },
     /// The paints a cell can take, in order, as `#rrggbb`. Sent once, first

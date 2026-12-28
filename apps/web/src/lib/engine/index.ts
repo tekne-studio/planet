@@ -31,8 +31,12 @@ export interface Engine {
 	stand_alone(): void;
 	/** Walks what is seen alone with this browser's own body, or goes back to turning about it. */
 	walk_alone(on: boolean): void;
+	/** Sends the eye that turns about what is seen alone back to the framing it opened with. */
+	centre_alone(): void;
 	/** Has the canvas hold the whole of what is built alone, seen from out of it, while `copy` runs; then what it showed. In an animation frame. */
 	portrait(copy: () => void): void;
+	/** Says now what the engine has to say, with no frame drawn: what a hidden page asked is answered by it. */
+	speak(): void;
 	/** How loud each group of what is heard is: the shell's mix, heard at once. */
 	set_loudness(loudness: Loudness): void;
 	/** The part of the canvas the page leaves clear of what it lays over it: a game played fills it. Null leaves room round the middle, as for a page with keys. */
@@ -109,7 +113,9 @@ interface RawEngine {
 	give_file(name: string, url: string): void;
 	stand_alone(): void;
 	walk_alone(on: boolean): void;
+	centre_alone(): void;
 	portrait(copy: () => void): void;
+	speak(): void;
 	set_loudness(json: string): void;
 	set_clear(clear?: Float64Array): void;
 	set_covered(covered: boolean): void;
@@ -195,7 +201,9 @@ async function load(): Promise<EngineModule | null> {
 				give_file: gate.quiet((name, url) => engine.give_file(name, url)),
 				stand_alone: gate.quiet(() => engine.stand_alone()),
 				walk_alone: gate.quiet((on) => engine.walk_alone(on)),
+				centre_alone: gate.quiet(() => engine.centre_alone()),
 				portrait: gate.quiet((copy) => engine.portrait(copy)),
+				speak: gate.quiet(() => engine.speak()),
 				set_loudness: gate.quiet((loudness) => engine.set_loudness(JSON.stringify(loudness))),
 				set_clear: gate.quiet((clear) => engine.set_clear(clear ? new Float64Array(clear) : undefined)),
 				set_covered: gate.quiet((covered) => engine.set_covered(covered)),

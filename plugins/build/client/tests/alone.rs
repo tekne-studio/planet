@@ -383,7 +383,9 @@ fn save(client: &mut Client) -> (Value, Value) {
         json!({"type": "build.write", "lengths": [], "whole": true}),
     );
     let (_, said) = lived(client, &mut Input::default());
-    let head = last(&said, "build.written").expect("a file")["head"].clone();
+    let written = last(&said, "build.written").expect("a file");
+    assert!(written["at"].is_u64(), "at which change it stood");
+    let head = written["head"].clone();
     (gathered, head)
 }
 
@@ -448,7 +450,9 @@ fn from_nothing_a_platform_and_a_stroke_are_built_on_the_floor_undone_and_saved(
     command(&mut alone, json!({"type": "build.lay", "base": "solid"}));
     let (_, said) = lived(&mut alone, &mut input);
     assert_eq!(refusals(&said), 0, "{said:?}");
-    assert_eq!(last(&said, "build.unsaved").unwrap()["on"], true);
+    let unsaved = last(&said, "build.unsaved").unwrap();
+    assert_eq!(unsaved["on"], true);
+    let laid = unsaved["at"].clone();
     let (gathered, head) = save(&mut alone);
     assert_eq!(gathered["cells"], 64, "a slab on the floor, and no pillar");
     let host = alone.host("build");
@@ -463,7 +467,8 @@ fn from_nothing_a_platform_and_a_stroke_are_built_on_the_floor_undone_and_saved(
     assert_eq!(last(&said, "build.unsaved").unwrap()["on"], true);
     input.key(client::Key::Redo, true);
     let (_, said) = lived(&mut alone, &mut input);
-    assert_eq!(last(&said, "build.unsaved").unwrap()["on"], false);
+    let again = last(&said, "build.unsaved").unwrap();
+    assert_eq!([&again["on"], &again["at"]], [&json!(false), &laid]);
 
     // Opened again there is nothing to undo, and no tool in hand.
     see(&mut alone, &head);
@@ -797,4 +802,321 @@ fn a_world_takes_no_cut() {
     let (_, said) = lived(&mut client, &mut Input::default());
     let refused = last(&said, "build.refused").expect("a refusal");
     assert_eq!(refused["reason"], "world");
+}
+
+#[test]
+fn a_body_goes_on_from_where_it_is_when_what_it_walks_is_seen_again() {
+    let (mut alone, mut input) = (client(), Input::default());
+    alone.stand_alone(LAND).unwrap();
+    lived(&mut alone, &mut input);
+    alone.walk_alone(true);
+    command(&mut alone, json!({"type": "build.take", "tool": "delete"}));
+    lived(&mut alone, &mut input);
+    let start = alone.host("build").feet();
+    let apart = |a: Feet, b: Feet| (a.point.u - b.point.u).hypot(a.point.v - b.point.v);
+    let again = |client: &mut Client, input: &mut Input, head: &Value| {
+        let text = head.as_str().unwrap();
+        let length = text.len() / 4 * 3 - text.bytes().filter(|&c| c == b'=').count();
+        let read = json!({"type": "build.read", "head": head, "length": length});
+        command(client, read);
+        command(client, json!({"type": "build.alone", "stays": true}));
+        lived(client, input).1
+    };
+
+    // A wall that stands clear of it.
+    let said = again(&mut alone, &mut input, &wall(12));
+    assert_eq!(refusals(&said), 0, "{said:?}");
+    assert!(!alone.is_orbiting(), "it walks on");
+    assert!(apart(alone.host("build").feet(), start) < 0.01);
+    let hand = last(&said, "build.hand").expect("the hand told");
+    assert_eq!(hand["tool"], "delete", "its tool in its hand");
+
+    // One that stands where the body came to be: over the middle of the floor.
+    let (mut alone, mut input) = (client(), Input::default());
+    alone.stand_alone(LAND).unwrap();
+    lived(&mut alone, &mut input);
+    alone.walk_alone(true);
+    let mut host = alone.host("build");
+    let home = host.alone_over().expect("seen alone");
+    let [x, y] = [home.point.u, home.point.v].map(|n| n.floor() as i32);
+    let z = (home.height_m / topology::BLOCK_M).round() as i32;
+    let span = Span::between([x - 2, y - 2, z], [x + 2, y + 2, z + 4]);
+    let block = Gesture::Create { span, paint: 7 };
+    assert_eq!(host.apply(home.seat, &[block]), Ok(true));
+    let (_, block) = save(&mut alone);
+    alone.host("build").take_back().unwrap();
+    let off = |alone: &mut Client| apart(alone.host("build").feet(), home);
+    input.key(Key::Forward, true);
+    let mut near = f64::INFINITY;
+    while off(&mut alone) < near {
+        near = off(&mut alone);
+        alone.update(1.0 / 60.0, &mut input);
+    }
+    input.key(Key::Forward, false);
+    assert!(near < 1.0, "in the middle: {near}");
+    again(&mut alone, &mut input, &block);
+    assert!(!alone.is_orbiting());
+    assert!(off(&mut alone) > 4.0, "out of the block");
+}
+
+/// Whether the last of what a client said put its eye off the middle.
+fn panned(client: &mut Client) -> Option<bool> {
+    client
+        .drain_events()
+        .into_iter()
+        .rev()
+        .find_map(|event| match event {
+            Event::AlonePanned { on } => Some(on),
+            _ => None,
+        })
+}
+
+#[test]
+fn the_eye_from_outside_is_moved_with_the_pointer_and_sent_back() {
+    let (mut alone, mut input) = (client(), Input::default());
+    alone.stand_alone(LAND).unwrap();
+    see(&mut alone, &wall(40));
+    let first = lived(&mut alone, &mut input).0.camera;
+    let ahead = |camera: &scene::Camera| camera.rotation * -glam::DVec3::Z;
+
+    // What the eye turns about goes along with the pointer, one to one.
+    input.pan = [0.1, 0.0];
+    let moved = alone.update(1.0 / 60.0, &mut input).camera;
+    assert_eq!(panned(&mut alone), Some(true));
+    assert_eq!(moved.rotation, first.rotation, "it turns nothing");
+    let by = first.rotation.inverse() * (moved.position - first.position);
+    assert!(
+        by.x < -0.1 && by.y.abs() < 1e-6 && by.z.abs() < 1e-6,
+        "{by}"
+    );
+
+    // It turns about the new point: the same one stays ahead of it.
+    input.drag = [0.2, 0.0];
+    let turned = alone.update(1.0 / 60.0, &mut input).camera;
+    let away = |camera: &scene::Camera, far: f64| camera.position + ahead(camera) * far;
+    let far = (0..4000).map(|n| f64::from(n) * 0.05).min_by(|&a, &b| {
+        let apart = |far| (away(&moved, far) - away(&turned, far)).length();
+        apart(a).total_cmp(&apart(b))
+    });
+    let far = far.unwrap();
+    assert!((away(&moved, far) - away(&turned, far)).length() < 0.1);
+
+    // However far it is taken, it stays by what is built and over the floor.
+    for _ in 0..200 {
+        input.pan = [0.3, -0.3];
+        alone.update(1.0 / 60.0, &mut input);
+    }
+    let last = alone.update(1.0 / 60.0, &mut input).camera;
+    let strayed = (away(&last, far) - away(&first, far)).length();
+    assert!(strayed > 1.0 && strayed < 14.0, "{strayed}");
+
+    // Sent back it is where it opened, from the side it is on.
+    input.zoom = 3.0;
+    alone.update(1.0 / 60.0, &mut input);
+    alone.centre_alone();
+    let back = lived(&mut alone, &mut input).0.camera;
+    assert_eq!(back.rotation, last.rotation);
+    let apart =
+        |camera: &scene::Camera| (camera.position + ahead(camera) * far) - away(&first, far);
+    assert!(apart(&back).length() < 0.1, "{}", apart(&back));
+}
+
+#[test]
+fn moving_the_eye_changes_nothing_that_is_saved() {
+    let (mut alone, mut input) = (client(), Input::default());
+    alone.stand_alone(LAND).unwrap();
+    see(&mut alone, &wall(12));
+    lived(&mut alone, &mut input);
+    input.pan = [0.2, 0.1];
+    let (_, said) = lived(&mut alone, &mut input);
+    assert!(last(&said, "build.unsaved").is_none(), "{said:?}");
+}
+
+#[test]
+fn what_two_builds_hold_stands_where_it_stood_when_one_is_seen_again_as_the_other() {
+    let (mut alone, mut input) = (client(), Input::default());
+    alone.stand_alone(LAND).unwrap();
+    see(&mut alone, &wall(12));
+    alone.walk_alone(true);
+    lived(&mut alone, &mut input);
+    let solid = |client: &mut Client| {
+        let home = client.host("build").alone_over().expect("seen alone");
+        let [x, y] = [home.point.u, home.point.v].map(|n| n.floor() as i32);
+        let z = (home.height_m / topology::BLOCK_M).round() as i32;
+        let around = Span::between([x - 60, y - 60, z], [x + 60, y + 60, z + 8]);
+        let cells = client.cells();
+        let solid = around.cells();
+        let solid = solid.filter(|&at| !cells.cell(home.seat.sector(), at).is_air());
+        solid.collect::<std::collections::BTreeSet<_>>()
+    };
+    let was = solid(&mut alone);
+    assert_eq!(
+        was.len(),
+        44,
+        "eleven columns of the wall, as they were copied"
+    );
+    let (_, before) = save(&mut alone);
+
+    // A tower far to one side of it: the middle of all of it is elsewhere.
+    let mut host = alone.host("build");
+    let home = host.alone_over().unwrap();
+    let [x, y, z] = *was.first().unwrap();
+    let span = Span::between([x + 24, y, z], [x + 25, y + 1, z + 5]);
+    let tower = Gesture::Create { span, paint: 7 };
+    assert_eq!(host.apply(home.seat, &[tower]), Ok(true));
+    let grown = solid(&mut alone);
+    let (_, after) = save(&mut alone);
+
+    // There and back, as by another page's save or by going back.
+    for (head, stands) in [(&before, &was), (&after, &grown), (&before, &was)] {
+        let text = head.as_str().unwrap();
+        let length = text.len() / 4 * 3 - text.bytes().filter(|&c| c == b'=').count();
+        let read = json!({"type": "build.read", "head": head, "length": length});
+        command(&mut alone, read);
+        command(&mut alone, json!({"type": "build.alone", "stays": true}));
+        lived(&mut alone, &mut input);
+        assert_eq!(&solid(&mut alone), stands);
+    }
+}
+
+#[test]
+fn what_is_ahead_is_held_in_the_part_a_panel_leaves_clear() {
+    let (mut alone, mut input) = (client(), Input::default());
+    alone.stand_alone(LAND).unwrap();
+    see(&mut alone, &wall(12));
+    alone.set_view([390, 844]);
+    for walks in [false, true] {
+        alone.walk_alone(walks);
+        alone.set_clear(None);
+        let was = lived(&mut alone, &mut input).0.camera;
+        // Where the point ahead of the eye was is seen now: from the middle
+        // of the view, right and up, of half of it.
+        let seen = |camera: &scene::Camera| {
+            let ahead = was.rotation * -glam::DVec3::Z;
+            let at = camera.rotation.inverse() * ahead;
+            let high = (f64::from(camera.fov_y) / 2.0).tan() * -at.z;
+            [at.x / high / (390.0 / 844.0), at.y / high]
+        };
+        alone.set_clear(Some([0.0, 100.0, 390.0, 480.0]));
+        lived(&mut alone, &mut input);
+        let now = lived(&mut alone, &mut input).0.camera;
+        assert_eq!(now.position, was.position);
+        let ([x, y], over) = (seen(&now), 1.0 - 580.0 / 844.0);
+        assert!(x.abs() < 1e-6 && (y - over).abs() < 1e-6, "{x} {y}");
+        alone.set_clear(None);
+        lived(&mut alone, &mut input);
+        let back = lived(&mut alone, &mut input).0.camera;
+        assert_eq!(back.rotation, was.rotation);
+    }
+}
+
+#[test]
+fn a_hand_may_work_from_outside_with_the_body_in_it_and_goes_back_where_it_was_taken() {
+    for walked in [false, true] {
+        let (mut alone, mut input) = (client(), Input::default());
+        alone.stand_alone(LAND).unwrap();
+        see(&mut alone, &wall(12));
+        command(&mut alone, json!({"type": "work_from_outside", "on": true}));
+        lived(&mut alone, &mut input);
+        alone.walk_alone(walked);
+        let before = lived(&mut alone, &mut input).0.camera;
+        assert!(!alone.is_seen_from_outside());
+        command(&mut alone, json!({"type": "build.take", "tool": "volume"}));
+        lived(&mut alone, &mut input);
+        assert!(alone.is_seen_from_outside() && !alone.is_orbiting());
+        // The body walks by the stick, away from an eye that stays.
+        let (eye, stood) = (
+            lived(&mut alone, &mut input).0.camera,
+            alone.host("build").feet(),
+        );
+        input.key(Key::Forward, true);
+        for _ in 0..10 {
+            lived(&mut alone, &mut input);
+        }
+        input.key(Key::Forward, false);
+        let far = |feet: Feet| {
+            let at = |feet: Feet| glam::DVec2::new(feet.point.u, feet.point.v);
+            at(feet).distance(at(stood))
+        };
+        assert!(far(alone.host("build").feet()) > 1.0);
+        assert_eq!(
+            lived(&mut alone, &mut input).0.camera.position,
+            eye.position
+        );
+        command(&mut alone, json!({"type": "put_down"}));
+        lived(&mut alone, &mut input);
+        assert!(!alone.is_seen_from_outside());
+        assert_eq!(alone.is_orbiting(), !walked);
+        if !walked {
+            let after = lived(&mut alone, &mut input).0.camera;
+            assert!(after.position.distance(before.position) < 1e-6);
+        }
+    }
+}
+
+#[test]
+fn a_build_carried_is_seen_whole_from_outside_beside_what_stands() {
+    let (mut alone, mut input) = (client(), Input::default());
+    alone.stand_alone(LAND).unwrap();
+    see(&mut alone, &wall(12));
+    lived(&mut alone, &mut input);
+    command(&mut alone, json!({"type": "work_from_outside", "on": true}));
+    command(&mut alone, json!({"type": "build.take", "tool": "volume"}));
+    let settled = |alone: &mut Client, input: &mut Input| {
+        for _ in 0..6 {
+            lived(alone, input);
+        }
+        lived(alone, input).0.camera
+    };
+    let before = settled(&mut alone, &mut input);
+    command(&mut alone, json!({"type": "build.bring"}));
+    command(&mut alone, json!({"type": "build.shift", "by": [60, 0, 0]}));
+    let carried = settled(&mut alone, &mut input);
+    let went = |to: &scene::Camera| to.position.distance(before.position);
+    assert!(went(&carried) > 20.0, "{} m", went(&carried));
+    assert_eq!(carried.rotation, before.rotation, "from the same side");
+
+    // Put down, it sees what it saw.
+    command(&mut alone, json!({"type": "build.drop"}));
+    let dropped = settled(&mut alone, &mut input);
+    assert!(went(&dropped) < 0.1, "{} m", went(&dropped));
+
+    // Stood, it goes on seeing both.
+    command(&mut alone, json!({"type": "build.bring"}));
+    command(&mut alone, json!({"type": "build.shift", "by": [60, 0, 0]}));
+    settled(&mut alone, &mut input);
+    command(&mut alone, json!({"type": "build.stand"}));
+    let stood = settled(&mut alone, &mut input);
+    assert!(went(&stood) > 20.0, "{} m", went(&stood));
+    // And the hand put down turns about the same, with no jump.
+    command(&mut alone, json!({"type": "put_down"}));
+    let out = settled(&mut alone, &mut input);
+    assert!(alone.is_orbiting());
+    assert!(
+        out.position.distance(stood.position) < 0.1,
+        "it jumped {} m",
+        out.position.distance(stood.position)
+    );
+}
+
+#[test]
+fn the_edge_of_the_floor_stops_a_body_seen_from_outside() {
+    let (mut alone, mut input) = (client(), Input::default());
+    alone.stand_alone(LAND).unwrap();
+    see(&mut alone, &wall(12));
+    lived(&mut alone, &mut input);
+    command(&mut alone, json!({"type": "work_from_outside", "on": true}));
+    command(&mut alone, json!({"type": "build.take", "tool": "volume"}));
+    lived(&mut alone, &mut input);
+    let floor_m = alone.host("build").feet().height_m;
+    for way in [Key::Back, Key::Left] {
+        input.key(way, true);
+        for _ in 0..60 {
+            lived(&mut alone, &mut input);
+            let feet = alone.host("build").feet();
+            assert!((feet.height_m - floor_m).abs() < 0.3, "{}", feet.height_m);
+        }
+        input.key(way, false);
+    }
+    assert!(alone.is_seen_from_outside(), "its hand keeps what it had");
 }

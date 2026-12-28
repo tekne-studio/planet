@@ -257,6 +257,7 @@ impl Stage {
                 | Event::Pet { .. }
                 | Event::Whistled { .. }
                 | Event::AloneWalked { .. }
+                | Event::AlonePanned { .. }
                 | Event::Settled => {}
                 Event::Rejected { message } => log::warn!("command rejected: {message}"),
             }

@@ -50,7 +50,7 @@
 //! {"type":"build.history","undo":true,"redo":false}
 //! {"type":"build.copied","cells":9120,"parts":3,"astray":0,"cut":false,"files":["<sha256>.webp"]}
 //! {"type":"build.gathered","cells":9120,"parts":3,"astray":0,"cut":false,"files":["<sha256>.webp"]}
-//! {"type":"build.unsaved","on":true}
+//! {"type":"build.unsaved","on":true,"at":7}
 //! {"type":"build.written","head":"iUJMRA0K..."}
 //! {"type":"build.needs","bytes":9120}
 //! {"type":"build.brought","now":{"quarters":0,"by":[0,0,0],"footing":"as_is","pillars":true,"held":false,"ready":true,"refusal":null}}
@@ -277,7 +277,9 @@ pub const READ: &str = "read";
 pub const BRING: &str = "bring";
 /// `build.alone`: shows what was copied, or read from a file, alone on a
 /// floor, in place of what was shown before: in a client that shows what is
-/// built with no world, and refused in any other.
+/// built with no world, and refused in any other. `stays`: a body that
+/// walked what was there goes on from where it is, its tool in its hand,
+/// and what both builds hold stands where it stood.
 pub const ALONE: &str = "alone";
 /// `build.turn`: turns the build in hand so many quarters.
 pub const TURN: &str = "turn";
@@ -331,7 +333,8 @@ pub const GATHERED: &str = "gathered";
 /// changes.
 pub const CUTS: &str = "cuts";
 /// `build.unsaved`: whether anything seen alone was changed since it was
-/// opened or last written, whenever that changes.
+/// opened or last written, and `at` which change it stands, whenever either
+/// changes. The same `at` again is the same build: a change taken back.
 pub const UNSAVED: &str = "unsaved";
 /// `build.written`: the first bytes of the file of what was copied, in
 /// base64: the bytes of each file it shows follow them, in order.
@@ -380,6 +383,12 @@ struct Side {
 struct Lay {
     #[serde(default)]
     base: Base,
+}
+
+#[derive(Deserialize)]
+struct Seen {
+    #[serde(default)]
+    stays: bool,
 }
 
 #[derive(Deserialize)]
@@ -482,14 +491,18 @@ impl Taken {
     }
 }
 
-#[derive(Serialize)]
+#[derive(Clone, Copy, PartialEq, Serialize)]
 struct Unsaved {
     on: bool,
+    at: u64,
 }
 
 #[derive(Serialize)]
 struct Written {
     head: String,
+    /// The change what was gathered stood at, as `build.unsaved` says it.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    at: Option<u64>,
 }
 
 #[derive(Deserialize)]
@@ -722,7 +735,7 @@ pub struct Build {
     /// Where the changes stood when what is seen alone was last saved, and
     /// whether any was not, as last said. `None` in a world.
     saved: Option<u64>,
-    unsaved: bool,
+    unsaved: Option<Unsaved>,
     /// How the next flight of stairs is made, and the one ahead of the body.
     stairs: Stairs,
     flight: Option<Flight>,
@@ -772,7 +785,7 @@ impl Default for Build {
             stood: None,
             whole: None,
             saved: None,
-            unsaved: false,
+            unsaved: None,
             flight: None,
             now_s: 0.0,
             over: false,
@@ -1129,17 +1142,28 @@ impl Build {
     }
 
     /// Shows what was copied alone, in place of what was before.
-    fn see_alone(&mut self, host: &mut Host<'_>) -> Result<(), Refusal> {
+    fn see_alone(&mut self, stays: bool, host: &mut Host<'_>) -> Result<(), Refusal> {
         let feet = host.alone_over().ok_or(Refusal::World)?;
         let copied = self.copied.as_ref().ok_or(Refusal::Nothing)?;
         let [x, y] = [feet.point.u, feet.point.v].map(|n| n.floor() as i32);
         let over = (feet.seat, [x, y, level(feet)]);
-        let (build, span, stood) = Standing::stood(copied.build.clone(), host, over)?;
+        let before = stays.then(|| {
+            let stood = self.stood.as_ref();
+            stood.map_or_else(|| copy::under(feet), |stood| stood.at)
+        });
+        let (build, span, stood) = Standing::stood(copied.build.clone(), host, over, before)?;
+        let tool = self.tool.filter(|_| stays && host.has_body());
         self.rest(host);
         self.stood = Some(stood);
-        host.see_alone(build, span);
-        host.emit(STOOD, &Empty {});
+        host.see_alone(build, span, stays);
+        if tool.is_some() {
+            self.take(tool, host);
+        }
         self.saved = Some(host.history_mark());
+        // Said again, though it be the same: another build stands there.
+        self.unsaved = None;
+        self.say_unsaved(host);
+        host.emit(STOOD, &Empty {});
         Ok(())
     }
 
@@ -1212,16 +1236,18 @@ impl Build {
         Ok(())
     }
 
-    /// Says whether anything seen alone was changed since it was saved, when
-    /// that changed.
+    /// Says whether anything seen alone was changed since it was saved, and
+    /// at which change it stands, when either changed.
     fn say_unsaved(&mut self, host: &mut Host<'_>) {
         if !host.is_alone() {
             return;
         }
-        let unsaved = *self.saved.get_or_insert(host.history_mark()) != host.history_mark();
+        let at = host.history_mark();
+        let on = *self.saved.get_or_insert(at) != at;
+        let unsaved = Some(Unsaved { on, at });
         if unsaved != self.unsaved {
             self.unsaved = unsaved;
-            host.emit(UNSAVED, &Unsaved { on: unsaved });
+            host.emit(UNSAVED, &unsaved);
         }
     }
 
@@ -1316,7 +1342,7 @@ impl Build {
                     self.whole = None;
                 }
                 let head = copy::base64(&head);
-                host.emit(WRITTEN, &Written { head });
+                host.emit(WRITTEN, &Written { head, at: mark });
             }
             Err(buildfile::Refusal::Size) => refuse(host, Refusal::Size),
             Err(_) => host.reject("a length for each file of the copy".to_owned()),
@@ -1496,7 +1522,9 @@ impl Plugin for Build {
                 }
             }
             ALONE => {
-                if let Err(reason) = self.see_alone(host) {
+                if let Some(Seen { stays }) = read(body, host)
+                    && let Err(reason) = self.see_alone(stays, host)
+                {
                     refuse(host, reason);
                 }
             }
@@ -1579,7 +1607,9 @@ impl Plugin for Build {
                 self.history = (undo, redo);
                 host.emit(HISTORY, &History { undo, redo });
                 if host.is_alone() {
-                    host.emit(UNSAVED, &Unsaved { on: self.unsaved });
+                    if let Some(unsaved) = &self.unsaved {
+                        host.emit(UNSAVED, unsaved);
+                    }
                     host.emit(CUTS, &CutSet { now: self.cuts });
                 }
             }
@@ -1663,6 +1693,10 @@ impl Plugin for Build {
             || self.laying.is_some()
             || self.copying.is_some()
             || self.survey.as_ref().is_some_and(reading)
+    }
+
+    fn carries(&self) -> bool {
+        self.standing.is_some()
     }
 
     fn settle(&mut self, host: &mut Host<'_>) {

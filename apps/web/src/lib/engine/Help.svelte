@@ -31,7 +31,9 @@
 	/** Out of a build alone there is no body, only an eye that turns about it. */
 	const turned = $derived<Line[]>([
 		{ keys: t('engine.hint.turn.keys'), does: t('engine.hint.turn') },
+		{ keys: t(touch ? 'engine.hint.pan.touch' : 'engine.hint.pan.keys'), does: t('engine.hint.pan') },
 		{ keys: t(touch ? 'engine.hint.zoom.touch' : 'engine.hint.zoom.keys'), does: t('engine.hint.near') },
+		{ ...(touch ? { icon: 'locate' as const } : { keys: 'C' }), does: t('alone.centre') },
 		{ keys: t(touch ? 'engine.hint.use.touch' : 'engine.hint.use.keys'), does: t('engine.hint.use') },
 		...(touch ? [{ icon: 'person-standing' as const, does: t('alone.walk') }] : [{ keys: 'V', does: t('alone.walk') }]),
 		...(touch ? [] : [{ keys: t('engine.hint.undo.keys'), does: t('engine.hint.undo') }])

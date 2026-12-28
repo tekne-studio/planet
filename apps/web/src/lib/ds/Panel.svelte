@@ -26,10 +26,10 @@
 
 	let { title, aside, corner = 'top-left', large = false, children }: Props = $props();
 
-	const side = sideHere();
+	const { at: side, laid } = sideHere();
 </script>
 
-<section class="panel panel--{corner}" class:panel--left={corner === 'side' && side === 'left'} class:panel--large={large}>
+<section class="panel panel--{corner}" class:panel--left={corner === 'side' && side === 'left'} class:panel--large={large} {@attach corner === 'side' && laid}>
 	<header>
 		<h2>{title}</h2>
 		{#if aside}{@render aside()}{/if}

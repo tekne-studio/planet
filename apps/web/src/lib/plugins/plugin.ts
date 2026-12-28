@@ -88,22 +88,45 @@ export interface Brought {
 /** The seam of a plugin's view of a file alone: no world to ask, so what it reads is the files the page keeps. */
 export type AloneSeam = Pick<Seam, 'command' | 'listen' | 'read'>;
 
+/** What a space was before a session changed it: when it was that, and a picture of it, null for none. */
+export interface SpaceBefore {
+	id: string;
+	saved: string;
+	picture(): Promise<Blob | null>;
+}
+
 /** A space as a view of it knows it. Each throws a `Refused` with mundos's code. */
 export interface AloneSpace {
 	/** Empty until its owner names it. */
 	name: string;
 	/** Where its owner's spaces are listed. */
 	list: string;
-	/** Whether it is seen in another light than it is kept in: a save keeps this one. */
-	readonly relit: boolean;
-	/** Names it, and answers the name as it is kept. */
+	/** The light it is seen in now, which a save keeps with it. */
+	readonly light: 'day' | 'night';
+	/** Names it, and answers the name as it is kept. A first name past the account's limit is asked about as a save is. */
 	rename(name: string): Promise<string>;
 	/**
 	 * Saves it: the head of its file, and each file it shows by its name. Past
-	 * the account's limit the page asks what leaves for it, and it throws
-	 * `file` when the person would have a file, `back` when they go on building.
+	 * the account's limit one a person `asked` for has the page ask what leaves
+	 * for it, and throws `file` when they would have a file, `back` when they
+	 * go on building; one that goes by itself throws `full`. `sending` hears
+	 * how many bytes are left to send.
 	 */
-	save(saving: { head: Blob; files: ReadonlyMap<string, Blob> }): Promise<void>;
+	save(saving: { head: Blob; files: ReadonlyMap<string, Blob> }, asked: boolean, sending: (left: number) => void): Promise<void>;
+	/** Whether what is not saved yet goes out with a page being closed: no file is owed, and the rest is small. */
+	readonly parting: boolean;
+	/** Asks for what lets this page go on once it was open too long, from a click: whether it came. */
+	renew(): Promise<boolean>;
+	/** What another tab or device saved since, null for nothing: its build, and `take` to go on from it. */
+	elsewhere(): Promise<{ file: Blob; take(): void } | null>;
+	/** Goes on from here over what was saved elsewhere, which stays set aside. */
+	overtake(): Promise<void>;
+	/** What comes next takes the place of all that was here: what is kept is set aside first. */
+	anew(): void;
+	/** What it was before its last sessions, the last first. */
+	before(): Promise<readonly SpaceBefore[]>;
+	/** Makes it that again, and answers its build; what it is now is set aside. */
+	back(id: string): Promise<Blob | null>;
 	/** Its build stands here: one with no picture yet is given one, as soon as all of it is seen. */
 	stands(): void;
 }
@@ -117,7 +140,7 @@ export interface AloneProps {
 	walks: boolean;
 	/** Goes in with one's own body, or back out. */
 	walk(on: boolean): void;
-	/** Whether the screen is touched, where there are no keys and nothing is built. */
+	/** Whether the screen is touched, where there are no keys and no block is placed by hand. */
 	touch: boolean;
 	/** The file the page was opened with, null when a person is to choose one. */
 	file: Blob | null;
@@ -138,7 +161,7 @@ export interface LayerProps {
 	me: number | null;
 	/**
 	 * Whether this session builds here: the world said its level builds, and
-	 * the screen is no touch screen, which walks a world and builds nothing.
+	 * the screen is no touch screen, which walks a world and builds nothing in it.
 	 */
 	builds: boolean;
 	/** Whether this person may bring a space of their own here (`Seam.space`). */

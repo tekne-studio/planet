@@ -1090,6 +1090,19 @@ impl Controller {
         self.site != Site::Planet
     }
 
+    /// Whether what is built stands around the body: over its feet, under any
+    /// of its width, higher than it steps.
+    pub(crate) fn buried(&self, generator: &Generator, built: Built<'_>) -> bool {
+        let (seat, over) = self.over(generator);
+        let grid = seat.sphere(generator).blocks();
+        self.footprint().offsets().any(|[du, dv]| {
+            let at = SurfacePoint::new(over.sector, over.u + du, over.v + dv);
+            (built.footings(generator, seat, grid.wrapped(at), self.height_m))
+                .filter_map(|footing| footing.floor_m)
+                .any(|floor_m| floor_m > self.height_m + BLOCK_M)
+        })
+    }
+
     /// Feet, metres above the datum sphere of whichever body holds them.
     pub fn height_m(&self) -> f64 {
         self.height_m
@@ -1098,6 +1111,15 @@ impl Controller {
     /// Camera pitch, radians, positive looks up.
     pub fn pitch(&self) -> f64 {
         self.pitch
+    }
+
+    /// Has the camera look along `ahead`, as level as it was, the body still
+    /// facing where it does: what is ahead for the way it walks next.
+    pub(crate) fn look_along(&mut self, ahead: DVec3) {
+        let up = self.up();
+        if let Some(view) = (ahead - up * up.dot(ahead)).try_normalize() {
+            self.view = view;
+        }
     }
 
     /// Turns the avatar and the camera to a bearing, degrees clockwise from

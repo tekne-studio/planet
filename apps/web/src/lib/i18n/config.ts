@@ -66,6 +66,13 @@ export function formatDate(locale: Locale, iso: string): string {
 	return new Intl.DateTimeFormat(locale, { dateStyle: 'medium', timeZone: 'UTC' }).format(date);
 }
 
+/** An hour the reader lived: its time alone for one of today, with its day for another. In their own zone. */
+export function formatMoment(locale: Locale, iso: string, now = new Date()): { today: boolean; when: string } {
+	const date = new Date(iso);
+	const today = date.toDateString() === now.toDateString();
+	return { today, when: new Intl.DateTimeFormat(locale, { ...(!today && { day: 'numeric', month: 'long' }), hour: '2-digit', minute: '2-digit' }).format(date) };
+}
+
 /** A count in the reader's locale: 65,536 in English, 65.536 in Portuguese. */
 export function formatNumber(locale: Locale, value: number): string {
 	return new Intl.NumberFormat(locale).format(value);

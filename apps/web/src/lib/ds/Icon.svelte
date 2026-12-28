@@ -29,6 +29,7 @@
 		| 'video'
 		| 'move-3d'
 		| 'rotate-3d'
+		| 'locate'
 		| 'scale-3d'
 		| 'rotate-ccw'
 		| 'package'
@@ -134,6 +135,7 @@
 		'rotate-ccw': 'M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8M3 3v5h5',
 		'move-3d': 'M5 3v16h16M5 19l6-6M2 6l3-3 3 3m10 10 3 3-3 3',
 		// Lucide's two ellipse arcs, as it draws them.
+		locate: 'M2 12h3M19 12h3M12 2v3M12 19v3M19 12a7 7 0 1 1-14 0 7 7 0 0 1 14 0',
 		'rotate-3d': 'm15.194 13.707 3.814 1.86-1.86 3.814M16.47214 7.52786A5 10 0 1 0 13 21.79796M21.79796 11A10 5 0 1 0 19 15.57071',
 		'scale-3d': 'M5 7v11a1 1 0 0 0 1 1h11M5.293 18.707 11 13m6 6a2 2 0 1 0 4 0a2 2 0 1 0-4 0M3 5a2 2 0 1 0 4 0a2 2 0 1 0-4 0',
 		// Lucide draws the middle line as a polyline; spelled as a path here.

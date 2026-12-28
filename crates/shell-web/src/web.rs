@@ -169,6 +169,9 @@ pub(crate) struct State {
     link: Option<Link>,
     /// Building, the right button is held: the pointer turns the camera.
     looking: bool,
+    /// Where the pointer was last, CSS pixels, while a drag of it pans what is
+    /// seen alone.
+    panning: Option<[f64; 2]>,
     /// Where the files parts show are read from.
     pub(crate) files: Files,
     /// Where the secondary button went down, in client pixels, while it is
@@ -313,6 +316,7 @@ impl Engine {
             shown: None,
             link: None,
             looking: false,
+            panning: None,
             files: Files::default(),
             secondary_down: None,
             primary: mouse::Primary::default(),
@@ -357,6 +361,17 @@ impl Engine {
     /// One `client::Command` as JSON.
     pub fn command(&self, json: &str) {
         self.state.borrow_mut().client.command_json(json);
+    }
+
+    /// Says now what the engine has to say, with no frame drawn: a hidden
+    /// page draws none, and what it asks before it goes is answered at once.
+    /// Never asked from inside a frame.
+    pub fn speak(&self) {
+        let (events, on_event) = {
+            let mut held = self.state.borrow_mut();
+            (held.said(), held.on_event.clone())
+        };
+        tell(&on_event, events);
     }
 
     /// Stands in for a world's word where none is linked, as a headless
@@ -494,6 +509,12 @@ impl Engine {
     /// to turning about it.
     pub fn walk_alone(&self, on: bool) {
         self.state.borrow_mut().client.walk_alone(on);
+    }
+
+    /// Sends the eye that turns about what is built alone back to the framing
+    /// it opened with.
+    pub fn centre_alone(&self) {
+        self.state.borrow_mut().client.centre_alone();
     }
 
     /// Draws what is built alone as a picture of it shows it, from out of it
@@ -793,6 +814,15 @@ async fn decode_blob(
 }
 
 impl State {
+    /// What the client said since this was last asked.
+    fn said(&mut self) -> Vec<JsValue> {
+        let events = self.client.drain_events();
+        let events = events.iter();
+        events
+            .map(|event| JsValue::from_str(&event.to_json()))
+            .collect()
+    }
+
     /// One frame. Returns the events it produced rather than handing them to
     /// JS here: the whole of this runs inside a `RefCell` borrow of the state,
     /// and a handler that answers an event with a command, which is the most
@@ -847,12 +877,7 @@ impl State {
             .apply_pictures(self.client.drain_picture_changes());
         self.renderer
             .apply_models(self.client.drain_model_changes());
-        let mut events: Vec<JsValue> = self
-            .client
-            .drain_events()
-            .iter()
-            .map(|event| JsValue::from_str(&event.to_json()))
-            .collect();
+        let mut events = self.said();
         // The stick is the shell's, drawn by the page: said once a frame at
         // most, while it changes.
         if let Some(stick) = self.fingers.told() {
@@ -1028,15 +1053,20 @@ fn run(state: Rc<RefCell<State>>, alive: Arc<AtomicBool>) {
             let events = held.frame();
             (events, held.on_event.clone())
         };
-        // Outside the borrow: a handler is free to answer with a command.
-        for json in events {
-            if let Err(error) = on_event.call1(&JsValue::NULL, &json) {
-                log::error!("event handler threw: {error:?}");
-            }
-        }
+        tell(&on_event, events);
         request_frame(again.borrow().as_ref().expect("the loop closure"));
     }));
     request_frame(tick.borrow().as_ref().expect("the loop closure"));
+}
+
+/// Hands the page what the engine said, outside any borrow of its state: a
+/// handler is free to answer with a command.
+fn tell(on_event: &js_sys::Function, events: Vec<JsValue>) {
+    for json in events {
+        if let Err(error) = on_event.call1(&JsValue::NULL, &json) {
+            log::error!("event handler threw: {error:?}");
+        }
+    }
 }
 
 fn request_frame(tick: &Closure<dyn FnMut()>) {
@@ -1221,7 +1251,7 @@ fn listen(canvas: &HtmlCanvasElement, state: &Rc<RefCell<State>>) -> Vec<Listene
             keys::settle(&mut state.input, held(&event));
             state.input.pointer_down();
             state.audio.unlock();
-            if finger(&event) && !state.client.pointing() {
+            if finger(&event) && (!state.client.pointing() || state.client.is_seen_from_outside()) {
                 event.prevent_default();
                 let size = [canvas.client_width() as f32, canvas.client_height() as f32];
                 let reads = state.client.reads_pointer();
@@ -1233,8 +1263,16 @@ fn listen(canvas: &HtmlCanvasElement, state: &Rc<RefCell<State>>) -> Vec<Listene
             if event.button() == SECONDARY {
                 state.secondary_down = Some((event.client_x().into(), event.client_y().into()));
             }
-            if state.client.is_orbiting() && event.button() == SECONDARY {
-                state.looking = true;
+            // Seen alone, what is built turns under the primary and moves
+            // under any other button, or the primary with shift.
+            if state.client.is_orbiting()
+                && !state.client.controls_lent()
+                && (event.button() != PRIMARY || event.shift_key())
+            {
+                event.prevent_default();
+                let _ = canvas.set_pointer_capture(event.pointer_id());
+                state.panning = Some(client(&event));
+                return;
             }
             if state.client.pointing() {
                 event.prevent_default();
@@ -1293,6 +1331,7 @@ fn listen(canvas: &HtmlCanvasElement, state: &Rc<RefCell<State>>) -> Vec<Listene
             // Let go still, while the controls are lent, the primary clicks
             // where it is; whichever button lets go, none is held.
             let clicks = state.primary.up(event.button() == PRIMARY, cancel);
+            state.panning = None;
             match event.button() {
                 PRIMARY => {
                     state.input.key(Key::Use, false);
@@ -1340,6 +1379,14 @@ fn listen(canvas: &HtmlCanvasElement, state: &Rc<RefCell<State>>) -> Vec<Listene
             let size = [canvas.client_width(), canvas.client_height()].map(|n| n.max(1) as f64);
             state.input.drag[0] += (x / size[0]) as f32;
             state.input.drag[1] += (y / size[1]) as f32;
+            if let Some(from) = state.panning.take()
+                && event.buttons() != 0
+            {
+                let to = client(&event);
+                state.input.pan[0] += ((to[0] - from[0]) / size[0]) as f32;
+                state.input.pan[1] += ((to[1] - from[1]) / size[1]) as f32;
+                state.panning = Some(to);
+            }
             // With a tool in hand, the keys are the tool's while the pointer
             // is over the world: a button of the panel that was clicked last
             // keeps them otherwise, and a key meant for the stroke is lost.
@@ -1403,6 +1450,7 @@ fn listen(canvas: &HtmlCanvasElement, state: &Rc<RefCell<State>>) -> Vec<Listene
             let state = &mut *state;
             state.input.release_all();
             state.looking = false;
+            state.panning = None;
             state.secondary_down = None;
             state.primary = mouse::Primary::default();
             if page {

@@ -5,8 +5,12 @@
  * owner on this one space, stays in this page's memory, and a page with none
  * goes back to mundos for one. A space is kept in pieces, each file by the
  * hash of its bytes, so a save sends what mundos does not hold yet.
+ *
+ * It saves itself, so what each session is about to replace is set aside in
+ * mundos: a session is one opening of the page, by a random id its saves say.
  */
 import type { Light } from './engine/protocol';
+import { hashOf } from './files';
 import { Refused } from './instance';
 
 /** What the address asks for: a space, and the pass it was opened with, null on a page that has none. */
@@ -26,6 +30,16 @@ export const addressOf = (id: string) => `/alone?space=${id}`;
 
 /** Where mundos opens a space: signed in, one comes back with a pass. */
 export const doorOf = (mundos: string, id: string) => `${mundos}/spaces/${id}/open`;
+
+/** Where mundos hands a page of a space a new pass, in a tab of its own. */
+const againOf = (mundos: string, id: string) => `${mundos}/spaces/${id}/again`;
+
+/** The pass handed to a page of this space; null for anything else a window can say. */
+export function readPass(data: unknown, id: string): string | null {
+	const said = data as { type?: unknown; space?: unknown; pass?: unknown } | null;
+	if (typeof said !== 'object' || said?.type !== 'pass' || said.space !== id) return null;
+	return typeof said.pass === 'string' && /^[\w.-]+$/.test(said.pass) ? said.pass : null;
+}
 
 /** The mundos whose spaces this instance serves, null for one that holds a world. */
 export async function mundosOf(): Promise<string | null> {
@@ -51,29 +65,112 @@ export interface Over {
 /** What a person answers when a save meets the limit: the space that leaves, a file in its place, or back to building. */
 export type Choice = Over | 'file' | 'back';
 
+/** What mundos says of a space as it is kept. */
+type Said = { name: string; manifest: string; cover: boolean; light?: string };
+
+/** What another page saved of a space, and to go on from it. */
+export interface Elsewhere {
+	file: Blob;
+	take(): void;
+}
+
+/** What a space was before a session changed it: when it was that, and a picture of it. */
+export interface Before {
+	id: string;
+	saved: string;
+	/** Reads its picture; null for one with none, or none that can be read now. */
+	picture(): Promise<Blob | null>;
+}
+
+/** How long a call waits for its answer, and how slow a network may be for what it sends: 50 KB a second. */
+const ANSWER_MS = 20_000;
+const SLOWEST = 50;
+
+/** The most a page being closed may still send, by the browser's own rule, less what the call says of itself. */
+export const PARTING_BYTES = 60_000;
+
+const anyId = () => [...crypto.getRandomValues(new Uint8Array(12))].map((byte) => byte.toString(16).padStart(2, '0')).join('');
+
 export class Space {
+	name = '';
+	/** The light it opens in, as its owner last saved it. */
+	light: Light = 'day';
+	/** Whether it has a picture on the list. */
+	pictured = false;
 	/** The manifest it was opened from or last saved as: a save over another is refused. */
-	#manifest: string;
+	#manifest = '';
+	/** What was sent and nobody answered: found there later, it is this page's own save. */
+	readonly #unheard = new Set<string>();
+	#session = anyId();
 
 	private constructor(
 		readonly mundos: string,
 		readonly id: string,
-		readonly pass: string,
-		public name: string,
-		manifest: string,
-		/** Whether it has a picture on the list. */
-		readonly pictured: boolean,
-		/** The light it opens in, as its owner last saved it. */
-		readonly light: Light
-	) {
-		this.#manifest = manifest;
-	}
+		public pass: string
+	) {}
 
 	/** Opens a space. Throws a `Refused`: `expired` or `invalid` for the pass, `not_found`, `unreachable`. */
 	static async open(mundos: string, id: string, pass: string): Promise<Space> {
-		const none = new Space(mundos, id, pass, '', '', false, 'day');
-		const { name, manifest, cover, light } = await (await none.#ask(`/${id}`)).json();
-		return new Space(mundos, id, pass, name, manifest, cover, light === 'night' ? light : 'day');
+		const space = new Space(mundos, id, pass);
+		space.#take(await space.#kept());
+		return space;
+	}
+
+	async #kept(): Promise<Said> {
+		return (await this.#ask(`/${this.id}`)).json();
+	}
+
+	/** This page goes on from what was kept then. */
+	#take({ name, manifest, cover, light }: Said): void {
+		[this.name, this.#manifest, this.pictured, this.light] = [name, manifest, cover, light === 'night' ? light : 'day'];
+	}
+
+	/**
+	 * What another tab or device saved since, null when what is kept is this
+	 * page's own: its build, and `take`, which has this page go on from it.
+	 */
+	async elsewhere(): Promise<Elsewhere | null> {
+		const said = await this.#theirs();
+		return said && { file: await (await this.#ask(`/${this.id}/file`)).blob(), take: () => this.#take(said) };
+	}
+
+	async #theirs(): Promise<Said | null> {
+		const said = await this.#kept();
+		if (this.#unheard.has(said.manifest)) this.#manifest = said.manifest;
+		return said.manifest === this.#manifest ? null : said;
+	}
+
+	/** Goes on from here over what was saved elsewhere, which is set aside by the next save. */
+	async overtake(): Promise<void> {
+		this.#manifest = (await this.#kept()).manifest;
+		this.anew();
+	}
+
+	/** What comes next is another session: its first save sets aside what is kept. */
+	anew(): void {
+		this.#session = anyId();
+	}
+
+	/** What it was before its last sessions, the last first. */
+	async before(): Promise<Before[]> {
+		const { versions } = await (await this.#ask(`/${this.id}/versions`)).json();
+		return (versions as { id: string; saved: string; cover: string }[]).map(({ id, saved, cover }) => ({
+			id,
+			saved,
+			picture: async () =>
+				cover
+					? this.#ask(`/${this.id}/versions/${id}/cover`).then(
+							(answer) => answer.blob(),
+							() => null
+						)
+					: null
+		}));
+	}
+
+	/** Makes it what it was again, and what it is now is set aside in its place. */
+	async back(version: string): Promise<void> {
+		await this.#ask(`/${this.id}/versions`, 'POST', JSON.stringify({ version, from: this.#manifest }), 'application/json');
+		this.#take(await this.#kept());
 	}
 
 	/** Where a person's spaces are listed. */
@@ -81,31 +178,48 @@ export class Space {
 		return `${this.mundos}/spaces`;
 	}
 
-	/** Its build whole, null for one never saved. */
+	/** Its build whole, as it is kept; null for one never saved. */
 	async file(): Promise<Blob | null> {
 		return this.#manifest ? (await this.#ask(`/${this.id}/file`)).blob() : null;
 	}
 
-	/** Names it, and answers the name as mundos keeps it. */
-	async rename(name: string): Promise<string> {
-		const answer = await this.#ask(`/${this.id}`, 'PATCH', JSON.stringify({ name }), 'application/json');
-		this.name = (await answer.json()).name;
-		return this.name;
+	/** Names it, and answers the name as mundos keeps it. A first name may meet the account's limit, as a save does. */
+	async rename(name: string, choose: (full: object) => Promise<Choice>): Promise<string> {
+		let over: Over | undefined;
+		for (;;) {
+			const answer = await this.#ask(`/${this.id}`, 'PATCH', JSON.stringify({ name, over }), 'application/json');
+			const named: { name?: string; full?: object } = await answer.json();
+			if (named.full) {
+				const chosen = await choose(named.full);
+				if (typeof chosen === 'string') throw new Refused(chosen);
+				over = chosen;
+				continue;
+			}
+			return (this.name = named.name ?? '');
+		}
 	}
 
 	/**
 	 * Saves it, to open in this light: what mundos lacks is sent, and then it is kept. Past the
 	 * account's limit nothing is sent, and `choose` is asked with what mundos
 	 * said of it. Throws `changed` when it was saved from elsewhere since, and
-	 * what was chosen when that is no space.
+	 * what was chosen when that is no space. `sending` hears how many bytes are
+	 * left to send, 0 for none.
 	 */
-	async save({ head, files }: Saving, light: Light, choose: (full: object) => Promise<Choice>): Promise<void> {
+	async save({ head, files }: Saving, light: Light, choose: (full: object) => Promise<Choice>, sending: (left: number) => void = () => {}): Promise<void> {
 		let over = '';
 		for (;;) {
-			const answer = await this.#ask(`/${this.id}/save?from=${this.#manifest}&light=${light}${over}`, 'POST', head);
+			const answer = await this.#ask(`/${this.id}/save?from=${this.#manifest}&light=${light}&session=${this.#session}${over}`, 'POST', head).catch(async (error: Refused) => {
+				// It may have been kept, and the answer lost on its way.
+				if (error.code === 'unreachable') this.#unheard.add(`${await hashOf(head)}.manifest`);
+				if (error.code !== 'changed' || (await this.#theirs())) throw error;
+				return null;
+			});
+			if (!answer) continue;
 			const kept: { manifest?: string; missing?: string[]; full?: object } = await answer.json();
 			if (kept.manifest) {
 				this.#manifest = kept.manifest;
+				this.#unheard.clear();
 				return;
 			}
 			if (kept.full) {
@@ -115,12 +229,47 @@ export class Space {
 				continue;
 			}
 			if (!kept.missing?.length) throw new Refused('unreachable');
-			for (const name of kept.missing) {
+			const pieces = kept.missing.map((name) => {
 				const file = files.get(name);
 				if (!file) throw new Refused('damaged');
-				await this.#ask(`/pieces/${name}`, 'PUT', file);
+				return { name, file };
+			});
+			let left = pieces.reduce((sum, { file }) => sum + file.size, 0);
+			try {
+				for (const { name, file } of pieces) {
+					sending(left);
+					await this.#ask(`/pieces/${name}`, 'PUT', file);
+					left -= file.size;
+				}
+			} finally {
+				sending(0);
 			}
 		}
+	}
+
+	/**
+	 * Asks for a new pass in the place of one that ran out, from a tab of
+	 * mundos, where the person is signed in or signs in. Within a click, or
+	 * the browser opens none. Whether it came before the tab was closed.
+	 */
+	renew(): Promise<boolean> {
+		const tab = window.open(againOf(this.mundos, this.id));
+		return new Promise((done) => {
+			const end = (came: boolean) => {
+				clearInterval(closed);
+				window.removeEventListener('message', hear);
+				done(came);
+			};
+			const hear = (event: MessageEvent) => {
+				const pass = event.source === tab && event.origin === new URL(this.mundos).origin && readPass(event.data, this.id);
+				if (!pass) return;
+				this.pass = pass;
+				end(true);
+			};
+			// Its last word may come as it closes: it is given a turn.
+			const closed = setInterval(() => (!tab || tab.closed) && setTimeout(() => end(false), 200), 500);
+			window.addEventListener('message', hear);
+		});
 	}
 
 	/** Keeps a picture of it, for the list. */
@@ -131,7 +280,12 @@ export class Space {
 	async #ask(path: string, method = 'GET', body?: BodyInit, type = 'application/octet-stream'): Promise<Response> {
 		const headers: Record<string, string> = { authorization: `Bearer ${this.pass}` };
 		if (body !== undefined) headers['content-type'] = type;
-		const answer = await fetch(`${this.mundos}/api/spaces${path}`, { method, headers, body }).catch(() => null);
+		const bytes = body instanceof Blob ? body.size : 0;
+		// A whole build is read for as long as it takes; anything else is answered, or is not heard.
+		const signal = path.endsWith('/file') ? undefined : AbortSignal.timeout(ANSWER_MS + bytes / SLOWEST);
+		// A small save goes on its way though the page is closed meanwhile. It alone: what a page may leave behind is one sum.
+		const keepalive = path.includes('/save?') && bytes <= PARTING_BYTES;
+		const answer = await fetch(`${this.mundos}/api/spaces${path}`, { method, headers, body, signal, keepalive }).catch(() => null);
 		if (answer?.ok) return answer;
 		// Cut by the server before the app read it.
 		if (answer?.status === 413) throw new Refused('large_file');

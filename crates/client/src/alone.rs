@@ -54,6 +54,10 @@ const EMPTY_BLOCKS: i32 = 24;
 /// Blocks of floor past what stands on it, of its longer side, and at least.
 const MARGIN: f64 = 0.35;
 const MARGIN_MIN: i32 = 12;
+/// How long the eye takes back to the framing it opened with, seconds.
+const CENTRE_S: f64 = 0.4;
+/// How soon the eye takes in what it is to: most of the way in half a second.
+const TAKE_IN_S: f64 = 0.2;
 /// How far off what is built a body begins to walk it, blocks: on the floor.
 const CLEAR: f64 = 8.0;
 
@@ -67,10 +71,22 @@ pub(crate) struct Alone {
     home: Feet,
     /// Whether the body walks it.
     walks: bool,
+    /// While a hand works in it seen from outside, whether that is where it
+    /// was taken from.
+    outside: Option<bool>,
+    /// While the body carries a build, what stood as it took it: seen from
+    /// outside, the eye takes both in.
+    carried_over: Option<Option<Span>>,
+    /// How far from the middle, and how much farther off, the eye stands to
+    /// take in more than it was opened over: now, and once it is there.
+    beyond: (DVec3, f64),
+    beyond_to: (DVec3, f64),
     /// How long that body has been falling under the floor, seconds.
     fallen_s: f64,
     /// Whether it was just opened, and nothing is yet in a hand.
     fresh: bool,
+    /// Whether the body that walks it is to be taken where one begins.
+    astray: bool,
     /// The light it is seen in.
     pub light: Light,
     /// The middle of what is seen, up there, and how far off all of it is
@@ -78,10 +94,23 @@ pub(crate) struct Alone {
     middle: DVec3,
     basis: DMat3,
     whole_m: f64,
-    /// Where the eye is about the middle.
+    /// How far from the middle the point is that the eye turns about.
+    off: DVec3,
+    /// Where the eye is about that point.
     turn: f64,
     tilt: f64,
     away: f64,
+    /// The way back to the framing it opened with, while the eye is on it.
+    centring: Option<Centring>,
+}
+
+/// Where the eye was when it was sent back to the framing it opened with,
+/// and for how long it has been on its way, seconds.
+#[derive(Clone, Copy)]
+struct Centring {
+    off: DVec3,
+    away: f64,
+    since_s: f64,
 }
 
 impl Alone {
@@ -111,15 +140,22 @@ impl Alone {
             ways: [DVec3::X, DVec3::Y],
             home,
             walks: false,
+            outside: None,
+            carried_over: None,
+            beyond: (DVec3::ZERO, 0.0),
+            beyond_to: (DVec3::ZERO, 0.0),
             fallen_s: 0.0,
             fresh: true,
+            astray: false,
             light: Light::Day,
             middle: DVec3::ZERO,
             basis: DMat3::IDENTITY,
             whole_m: 0.0,
+            off: DVec3::ZERO,
             turn: 0.6,
             tilt: TILT,
             away: START,
+            centring: None,
         };
         alone.look_at(span, cells, generator);
         alone
@@ -128,19 +164,47 @@ impl Alone {
     /// Turns about another box of the seat's cells from here on, from the
     /// side and as near as the eye was to the one before, over the same floor.
     pub fn look_at(&mut self, span: Span, cells: &Cells, generator: &Generator) {
-        let size = span.size().map(f64::from);
         let corner = |p: [i32; 3]| cells.corner(generator, self.seat, p);
         let end = span.max.map(|n| n + 1);
+        (self.middle, self.whole_m) = self.ball(span, cells, generator);
+        (self.beyond, self.beyond_to) = ((DVec3::ZERO, 0.0), (DVec3::ZERO, 0.0));
         let up = (corner([span.min[0], span.min[1], end[2]]) - corner(span.min)).normalize();
         let east = corner([end[0], span.min[1], span.min[2]]) - corner(span.min);
         let east = (east - up * east.dot(up)).normalize();
         let north = corner([span.min[0], end[1], span.min[2]]) - corner(span.min);
-        let radius_m = (size.iter().map(|n| n * n).sum::<f64>()).sqrt() * BLOCK_M / 2.0;
-        self.middle = (corner(span.min) + corner(end)) / 2.0;
+        (self.off, self.centring) = (DVec3::ZERO, None);
         self.basis = DMat3::from_cols(east, up, east.cross(up));
-        self.whole_m = radius_m.max(2.0) / (f64::from(FOV_Y) / 2.0).sin();
         self.ways = [east, north.normalize()];
         self.span = span;
+    }
+
+    /// The middle of a box of the seat's cells, and how far off an eye sees
+    /// the whole ball round it.
+    fn ball(&self, span: Span, cells: &Cells, generator: &Generator) -> (DVec3, f64) {
+        let corner = |p: [i32; 3]| cells.corner(generator, self.seat, p);
+        let size = span.size().map(f64::from);
+        let radius_m = (size.iter().map(|n| n * n).sum::<f64>()).sqrt() * BLOCK_M / 2.0;
+        let middle = (corner(span.min) + corner(span.max.map(|n| n + 1))) / 2.0;
+        let whole_m = radius_m.max(2.0) / (f64::from(FOV_Y) / 2.0).sin();
+        (middle, whole_m)
+    }
+
+    /// Goes to where the eye takes another box in, turning about its middle:
+    /// the box it was opened over with none.
+    pub fn take_in(&mut self, span: Option<Span>, cells: &Cells, generator: &Generator) {
+        let (middle, whole_m) = self.ball(span.unwrap_or(self.span), cells, generator);
+        self.beyond_to = (middle - self.middle, whole_m - self.whole_m);
+    }
+
+    /// What stood as the body took the build it carries, `None` with none
+    /// carried.
+    pub fn carried_over(&mut self) -> &mut Option<Option<Span>> {
+        &mut self.carried_over
+    }
+
+    /// The point the eye turns about.
+    fn about(&self) -> DVec3 {
+        self.middle + self.off + self.beyond.0
     }
 
     /// The eye a picture of a box of the seat's cells is taken from: the side
@@ -196,6 +260,17 @@ impl Alone {
         core::mem::take(&mut self.fresh)
     }
 
+    /// The body that walked what was seen before walks this from its first
+    /// frame, and `astray` is taken where one begins.
+    pub fn go_on(&mut self, astray: bool) {
+        (self.walks, self.fresh, self.astray) = (true, false, astray);
+    }
+
+    /// Whether the body is to be taken where one begins, since last asked.
+    pub fn take_astray(&mut self) -> bool {
+        core::mem::take(&mut self.astray)
+    }
+
     pub fn home(&self) -> Feet {
         self.home
     }
@@ -205,8 +280,23 @@ impl Alone {
     }
 
     pub fn walk(&mut self, on: bool) {
-        self.walks = on;
+        (self.walks, self.outside, self.carried_over) = (on, None, None);
         self.fallen_s = 0.0;
+    }
+
+    /// Whether it is seen from outside while the body walks it.
+    pub fn is_seen_from_outside(&self) -> bool {
+        self.walks && self.outside.is_some()
+    }
+
+    /// Sees it from outside from here on, `taken` there or from the body.
+    pub fn go_outside(&mut self, taken: bool) {
+        self.outside = Some(taken);
+    }
+
+    /// Ends that, and says whether the hand was taken from outside.
+    pub fn come_back(&mut self) -> bool {
+        self.outside.take() == Some(true)
     }
 
     /// Counts a fall under the floor, or its end, and says whether it has
@@ -234,8 +324,72 @@ impl Alone {
         self.middle
     }
 
+    /// Moves the point the eye turns about in the plane of the view, by
+    /// fractions of it, x right and y down: what is seen as far as that point
+    /// stays under the pointer. The point keeps within a ball round what is
+    /// built and over its floor, so it is never lost from view for good.
+    pub fn pan(&mut self, [x, y]: [f32; 2], aspect: f32) {
+        if [x, y] == [0.0; 2] {
+            return;
+        }
+        self.centring = None;
+        let camera = self.camera(aspect);
+        let far = (camera.position - self.about()).length();
+        let high = 2.0 * far * (f64::from(FOV_Y) / 2.0).tan();
+        let wide = high * f64::from(aspect);
+        let moved = DVec3::new(-f64::from(x) * wide, f64::from(y) * high, 0.0);
+        let off = (self.off + camera.rotation * moved).clamp_length_max(self.radius_m());
+        let up = self.basis.y_axis;
+        let floor = -f64::from(self.span.size()[2]) * BLOCK_M / 2.0;
+        self.off = off + up * (floor - off.dot(up)).max(0.0);
+    }
+
+    /// The radius of the ball that holds all of it, metres.
+    fn radius_m(&self) -> f64 {
+        self.whole_m * (f64::from(FOV_Y) / 2.0).sin()
+    }
+
+    /// Whether the eye turns about a point off the middle, and is not on its
+    /// way back.
+    pub fn panned(&self) -> bool {
+        self.centring.is_none() && self.off != DVec3::ZERO
+    }
+
+    /// Sends the eye back to the framing it opened with, from the side it is
+    /// on.
+    pub fn centre(&mut self) {
+        self.centring = Some(Centring {
+            off: self.off,
+            away: self.away,
+            since_s: 0.0,
+        });
+    }
+
+    /// Goes on with the way back to that framing, and with the way to what it
+    /// is to take in.
+    pub fn ease(&mut self, dt: f64) {
+        let left = (-dt / TAKE_IN_S).exp();
+        let (to, was) = (self.beyond_to, self.beyond);
+        self.beyond = (to.0 + (was.0 - to.0) * left, to.1 + (was.1 - to.1) * left);
+        let Some(centring) = &mut self.centring else {
+            return;
+        };
+        centring.since_s += dt;
+        let Centring { off, away, since_s } = *centring;
+        let part = (since_s / CENTRE_S).min(1.0);
+        let part = part * part * (3.0 - 2.0 * part);
+        self.off = off * (1.0 - part);
+        self.away = away * (START / away).powf(part);
+        if since_s >= CENTRE_S {
+            self.centring = None;
+        }
+    }
+
     /// Turns the eye as a pointer drags it, and brings it nearer by lines.
     pub fn look(&mut self, look: [f32; 2], zoom: f32) {
+        if zoom != 0.0 {
+            self.centring = None;
+        }
         self.turn -= f64::from(look[0]) * LOOK_RAD_PER_PX;
         self.tilt = (self.tilt + f64::from(look[1]) * LOOK_RAD_PER_PX).clamp(LOWEST, HIGHEST);
         self.away = (self.away * LINE.powf(f64::from(zoom))).clamp(NEAREST, FARTHEST);
@@ -248,7 +402,8 @@ impl Alone {
         let turned = DQuat::from_rotation_y(self.turn) * DQuat::from_rotation_x(-self.tilt);
         let rotation = DQuat::from_mat3(&self.basis) * turned;
         Camera {
-            position: self.middle + rotation * DVec3::Z * (self.whole_m / narrow * self.away),
+            position: self.about()
+                + rotation * DVec3::Z * ((self.whole_m + self.beyond.1) / narrow * self.away),
             rotation,
             fov_y: FOV_Y,
             near: NEAR_M,
