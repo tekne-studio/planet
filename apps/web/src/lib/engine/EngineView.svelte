@@ -2,6 +2,7 @@
 	import { onMount, untrack } from 'svelte';
 	import { Alert, Veil } from '$lib/ds';
 	import { t } from '$lib/i18n';
+	import { pictureOf } from '$lib/space';
 	import { keep, kept } from '$lib/kept';
 	import { linkUp, reloadOnce } from './outdated';
 	import { DamagedField, fetchField } from '$lib/fields';
@@ -112,6 +113,11 @@
 		// Without a gesture (an Escape key is none) the browser refuses the
 		// pointer: the canvas has the keys, and the next click takes it.
 		if (!touch.current) Promise.resolve(canvas?.requestPointerLock()).catch(() => {});
+	}
+
+	/** What the world shows now, as a card has it; null with nothing drawn. */
+	export function picture(): Promise<Blob | null> {
+		return canvas ? pictureOf(canvas) : Promise.resolve(null);
 	}
 
 	/** Lets the world go, so a form can have the keys and the pointer. */

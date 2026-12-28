@@ -10,6 +10,9 @@ import { Refused } from '$lib/instance';
 import type { AloneSeam, Seam } from '$lib/plugins/plugin';
 import { parseCopied, parseNeeds, parseRefused, parseWritten, type Copied, type Refusal } from './protocol';
 
+/** The latest format of build the engine reads, as its crate says it (`crates/buildfile`): the one a space may have to be brought. */
+export const FORMAT = 1;
+
 /** The name a saved build is given: the day it was saved. */
 export const nameOf = (day: Date): string => `build-${day.toISOString().slice(0, 10)}.build`;
 
@@ -32,19 +35,33 @@ function ask<Answer>(
 	});
 }
 
-/** The whole file of what was copied, or of what was gathered, the `whole` of what is seen alone. Throws a `Refused`: `unreachable` when a file it shows could not be read. */
-export async function buildFile(seam: AloneSeam, copied: Copied, whole = false): Promise<Blob> {
+/** A build in its pieces: the head the engine writes, and each file it shows by its name, in the order they follow it. */
+export interface Pieces {
+	head: Blob;
+	files: ReadonlyMap<string, Blob>;
+}
+
+/** The pieces of what was copied, or of what was gathered, the `whole` of what is seen alone. Throws a `Refused`: `unreachable` when a file it shows could not be read. */
+async function pieces(seam: AloneSeam, copied: Copied, whole: boolean): Promise<Pieces> {
 	const files = await Promise.all(copied.files.map((name) => seam.read(`asset://${name}`)));
 	const lengths = files.map((file) => file.size);
 	const head = await ask(seam, ['write', { lengths, whole }], (kind, event) => (kind === 'written' ? parseWritten(event) : null), 'nothing');
-	return new Blob([head, ...files], { type: 'application/octet-stream' });
+	return { head: new Blob([head]), files: new Map(copied.files.map((name, at) => [name, files[at]!])) };
 }
 
-/** The whole file of all that is seen alone, as it stands now. */
-export async function aloneFile(seam: AloneSeam): Promise<Blob> {
+const joined = ({ head, files }: Pieces) => new Blob([head, ...files.values()], { type: 'application/octet-stream' });
+
+/** The whole file of what was copied. */
+export const buildFile = async (seam: AloneSeam, copied: Copied): Promise<Blob> => joined(await pieces(seam, copied, false));
+
+/** All that is seen alone, as it stands now, in its pieces. */
+export async function alonePieces(seam: AloneSeam): Promise<Pieces> {
 	const gathered = await ask(seam, ['gather'], (kind, event) => (kind === 'gathered' ? parseCopied(event) : null), 'nothing');
-	return buildFile(seam, gathered, true);
+	return pieces(seam, gathered, true);
 }
+
+/** The whole file of all that is seen alone. */
+export const aloneFile = async (seam: AloneSeam): Promise<Blob> => joined(await alonePieces(seam));
 
 /** Shows what was read from a file alone, in place of all that was there. */
 export async function seeAlone(seam: AloneSeam): Promise<void> {

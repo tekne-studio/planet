@@ -16,12 +16,19 @@ function at(address: { search?: string; hash?: string; host?: string }) {
 describe('arrival', () => {
 	test('reads the identity alone, as a door that knows no view says it', () => {
 		at({ hash: '#identity=a.b.c' });
-		expect(arrival()).toEqual({ identity: 'a.b.c', view: null, address: '/' });
+		expect(arrival()).toEqual({ identity: 'a.b.c', view: null, spaces: null, address: '/' });
 	});
 
 	test('and the token of the avatar view beside it, never in it', () => {
 		at({ hash: '#identity=a.b.c&view=d.e.f' });
-		expect(arrival()).toEqual({ identity: 'a.b.c', view: 'd.e.f', address: '/' });
+		expect(arrival()).toEqual({ identity: 'a.b.c', view: 'd.e.f', spaces: null, address: '/' });
+	});
+
+	test('and the token of the spaces, with the avatar view\'s or without it', () => {
+		at({ hash: '#identity=a.b.c&view=d.e.f&spaces=g.h.i' });
+		expect(arrival()).toEqual({ identity: 'a.b.c', view: 'd.e.f', spaces: 'g.h.i', address: '/' });
+		at({ hash: '#identity=a.b.c&spaces=g.h.i' });
+		expect(arrival()).toEqual({ identity: 'a.b.c', view: null, spaces: 'g.h.i', address: '/' });
 	});
 
 	test('is null for a place', () => {
@@ -31,11 +38,13 @@ describe('arrival', () => {
 });
 
 describe('pass', () => {
-	test('asks for the view only when told to', () => {
+	test('asks for each view only when told to', () => {
 		const left = at({});
-		pass('https://host.example/enter', false);
+		pass('https://host.example/enter', { view: false, spaces: false });
 		expect(left()).toBe('https://host.example/enter?host=oficina.example');
-		pass('https://host.example/enter', true);
+		pass('https://host.example/enter', { view: true, spaces: false });
 		expect(left()).toBe('https://host.example/enter?host=oficina.example&view=1');
+		pass('https://host.example/enter', { view: true, spaces: true });
+		expect(left()).toBe('https://host.example/enter?host=oficina.example&view=1&spaces=1');
 	});
 });

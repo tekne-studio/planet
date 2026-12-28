@@ -437,10 +437,20 @@ func TestAnAvatarChosenInsideHoldsThroughAReconnect(t *testing.T) {
 
 func TestATokenOfOneThingOpensNoWorld(t *testing.T) {
 	web, private := hosted(t)
-	for _, scope := range []string{"wear", "avatar"} {
+	for _, scope := range []string{"wear", "avatar", "space", "spaces"} {
 		if who := enter(t, web, tokenWith(t, private, map[string]any{"scope": scope})); who["key"] != "" {
 			t.Fatalf("a token of scope %q enters nobody: %v", scope, who)
 		}
+	}
+}
+
+func TestTheWorldSaysWhereASpaceIsBroughtFrom(t *testing.T) {
+	const view = "https://mundos.example/spaces/view"
+	if _, about := call(t, "GET", instance(t, Config{SpacesView: view}).URL+"/api/world", "", nil); about["spaces_view"] != view {
+		t.Fatalf("the page is told the view: %v", about)
+	}
+	if _, about := call(t, "GET", instance(t, Config{}).URL+"/api/world", "", nil); about["spaces_view"] != "" {
+		t.Fatalf("and that there is none: %v", about)
 	}
 }
 

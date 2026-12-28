@@ -7,8 +7,8 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::f64::consts::FRAC_PI_2;
 
 use buildfile::{Build, Ground};
-use client::{Brought, Host, Seat};
-use glam::{DQuat, DVec3};
+use client::{Brought, Host, Seat, part_box};
+use glam::DQuat;
 use part::{Part, PartId, Shape};
 use serde::{Deserialize, Serialize};
 use topology::SurfacePoint;
@@ -153,32 +153,12 @@ pub struct Stands {
 
 /// The box a build's cells and its parts fill, from the origin.
 fn filled(build: &Build) -> Span {
-    let cells = build.chunks().flat_map(|(span, cells)| {
-        let held = span.cells().zip(cells);
-        held.filter(|(_, cell)| !cell.is_air()).map(|(at, _)| at)
-    });
-    let cells = cells.map(Span::cell);
+    let cells = build
+        .chunks()
+        .filter_map(|(span, cells)| span.filled(cells));
     let parts = build.parts().iter().map(part_box);
-    let all = cells.chain(parts).reduce(|a, b| a.with(b.min).with(b.max));
+    let all = cells.chain(parts).reduce(Span::joined);
     all.unwrap_or(Span::cell([0; 3]))
-}
-
-/// The cells the box of a part reaches into.
-fn part_box(part: &Part) -> Span {
-    let stands = part.placed();
-    let corners = (0..8).map(|n| {
-        let side = |bit: u32| f64::from(n >> bit & 1);
-        stands.transform_point3(DVec3::new(side(0) - 0.5, side(1) - 0.5, side(2)))
-    });
-    let (low, high) = corners.fold(
-        (DVec3::INFINITY, DVec3::NEG_INFINITY),
-        |(low, high), corner| (low.min(corner), high.max(corner)),
-    );
-    let low = low.floor().as_ivec3();
-    Span {
-        min: low.to_array(),
-        max: (high.ceil().as_ivec3() - 1).max(low).to_array(),
-    }
 }
 
 /// A cell turned a quarter about the origin, from `u` toward `v`, so many

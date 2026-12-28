@@ -101,8 +101,8 @@ pub use part::{
     CARTRIDGE, Cabinet, Clip, ClipKind, ContentId, IMAGE_QUAD, ImageKind, Media, NAME_BYTES, Name,
     Part, PartId, PictureLevel, Portal, Pose as PartPose, Shape,
 };
-pub use parts::is_lamp;
 pub use parts::{By, CUBE, Facing, Landmarked, Mark, PartRefusal, Parts, Someone, VOXEL};
+pub use parts::{is_lamp, part_box};
 use peers::Peers;
 use pets::Pets;
 pub use pets::{Pet, Spot};
@@ -1456,6 +1456,13 @@ impl Client {
         let Some(alone) = &mut self.alone else {
             return;
         };
+        // What was built from inside it is what the eye turns about now.
+        if alone.walks() && !on {
+            let stands = filled(&self.cells, &self.parts, alone.home().seat);
+            if let Some(stands) = stands {
+                alone.look_at(stands, &self.cells, &self.generator);
+            }
+        }
         alone.walk(on);
         self.controls.take_back();
         if on {
@@ -1484,23 +1491,33 @@ impl Client {
 
     /// The frame of what is built alone, as it is meshed so far.
     fn alone_drawn(&mut self, camera: scene::Camera, dt: f64) -> Frame {
-        let mut alone = self.alone.take().expect("a view of what is alone");
-        let walks = alone.walks();
-        if !walks {
-            self.drawn_from = self.cells.body_of(alone.middle());
-        }
-        let settled = self.cells.settled() && !self.plugins.busy();
+        let walks = self.alone.as_ref().is_some_and(Alone::walks);
+        let mut frame = self.built_drawn(camera, walks, dt);
+        // Once the frame asked for what it shows: a build seen alone is all
+        // there is, so it stands when its files came too.
+        let built = self.cells.settled() && !self.plugins.busy();
+        let settled = built && self.requests.settled() && !self.parts.wants();
         if settled && !self.settled {
             self.events.push(Event::Settled);
         }
         self.settled = settled;
-        let played = self.carts.pads_played();
-        let pictures = self.pictures_drawn(&camera, dt.max(0.0));
-        let mut frame = self.frame(camera, Vec::new(), pictures, None, played);
         if !walks {
             frame.boxes.clear();
             frame.skinned.clear();
         }
+        frame
+    }
+
+    /// What is built alone and its floor, in its own light, from the body
+    /// that walks it or from an eye out of it.
+    fn built_drawn(&mut self, camera: scene::Camera, walks: bool, dt: f64) -> Frame {
+        let mut alone = self.alone.take().expect("a view of what is alone");
+        if !walks {
+            self.drawn_from = self.cells.body_of(alone.middle());
+        }
+        let played = self.carts.pads_played();
+        let pictures = self.pictures_drawn(&camera, dt.max(0.0));
+        let mut frame = self.frame(camera, Vec::new(), pictures, None, played);
         frame.shadow_patches.clear();
         frame.sun_direction = alone.sun();
         frame.sun_steps = scene::SunSteps::held(alone.sun());
@@ -1508,6 +1525,26 @@ impl Client {
         frame.volumes.push(floor);
         self.alone = Some(alone);
         frame
+    }
+
+    /// What is built alone as a picture of it shows it: all of it, from out
+    /// of it, with no body, no guide and nothing in a hand, wherever whoever
+    /// builds is. It changes nothing of the view. `None` in a client that
+    /// shows a world.
+    pub fn portrait(&mut self) -> Option<Frame> {
+        let alone = self.alone.as_ref()?;
+        let home = alone.home();
+        let span = filled(&self.cells, &self.parts, home.seat);
+        let span = span.unwrap_or_else(|| Alone::over(home).1);
+        let camera = alone.portrait(span, &self.cells, &self.generator, self.aspect);
+        let drawn_from = self.drawn_from;
+        let mut frame = self.built_drawn(camera, false, 0.0);
+        self.drawn_from = drawn_from;
+        frame.boxes.clear();
+        frame.skinned.clear();
+        frame.guides.clear();
+        (frame.ghost, frame.overlay) = (None, None);
+        Some(frame)
     }
 
     /// Draws the plants when life came on, grown the first time, and stops
@@ -4334,4 +4371,11 @@ impl Projection {
             local.length() as f32,
         ))
     }
+}
+
+/// The box of all that is built and placed on a seat. `None` with nothing.
+fn filled(cells: &Cells, parts: &Parts, seat: Seat) -> Option<voxel::Span> {
+    let parts = parts.all().filter(|&(_, on, _)| on == seat);
+    let parts = parts.map(|(.., part)| part_box(part));
+    parts.chain(cells.filled(seat)).reduce(voxel::Span::joined)
 }

@@ -27,6 +27,8 @@
 	let proof = $state('');
 	/** What this person may do in the avatar view, in this page's memory alone. */
 	let viewToken = $state<string | null>(null);
+	/** What reads the person's spaces in the view they are brought from. In memory only, as the avatar view's. */
+	let spacesToken = $state<string | null>(null);
 	/** Back from a new entry asked for by the avatar view: its dialog opens again. */
 	let choosesAvatar = $state(false);
 	/** Where the field the recipe names is fetched from; null when this version lacks that ground. */
@@ -78,6 +80,7 @@
 				if (!came) return leave();
 				identity = came.identity;
 				viewToken = came.view;
+				spacesToken = came.spaces;
 				choosesAvatar = reopens();
 				// The token leaves the address bar, and the address the page
 				// left with comes back: the place, or a planet being chosen.
@@ -94,7 +97,7 @@
 
 	/** Through mundos's door, where one is. The view's token is asked for where there is a view. */
 	function leave() {
-		if (world?.door) pass(world.door, world.avatar_view !== '');
+		if (world?.door) pass(world.door, { view: world.avatar_view !== '', spaces: world.spaces_view !== '' });
 	}
 
 	const REOPEN = 'planet.avatars';
@@ -168,6 +171,8 @@
 		name={me.name || (kept('name') ?? '')}
 		{proof}
 		avatarView={{ address: world.avatar_view, token: viewToken }}
+		spacesView={{ address: world.spaces_view, token: spacesToken }}
+		onspacesexpired={leave}
 		onavatar={choose}
 		onavatarexpired={enterAgain}
 		{choosesAvatar}

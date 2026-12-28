@@ -27,7 +27,7 @@
 	import Touch from './Touch.svelte';
 	import { covers, weigh } from './judge';
 	import Buttons from './Buttons.svelte';
-	import { layerProps, type LayerProps, type Reads, type Switched } from '$lib/plugins/plugin';
+	import { layerProps, type Brought, type Keeping, type LayerProps, type Reads, type Switched } from '$lib/plugins/plugin';
 	import {
 		isPluginEvent,
 		lifeLine,
@@ -53,6 +53,7 @@
 	import { filled, gameChosen, hiddenMarkers, living, loudnessDefaults, matching, presetName, readGame, readLoudness, readoutOn, type Game, type Picture, type PresetName } from './settings';
 	import type { Chosen } from '$lib/avatar-view';
 	import Avatars from './Avatars.svelte';
+	import Spaces from './Spaces.svelte';
 	import type { Facts } from './facts';
 	import { askGraphics, askMachine, classify, gpuKey, weak, type Graphics as Said, type Machine } from './machine';
 	import { choices, drafted, newGpu, opens, picked, pressing, readGpu, type Draft, type Gpu, type Last, type Start, type Why } from './start';
@@ -88,6 +89,10 @@
 		proof?: string;
 		/** Where an avatar is chosen: the page to frame, empty for none, and what the person may do in it. */
 		avatarView?: { address: string; token: string | null };
+		/** Where a space of the person's is brought from: the page to frame, empty for none, and what reads their spaces there; null for one who may bring none. */
+		spacesView?: { address: string; token: string | null };
+		/** What reads the person's spaces ran out: they are to enter again. */
+		onspacesexpired?: () => void;
 		/** An avatar was chosen. The page keeps it, and hands it back as `avatar` and `proof`. */
 		onavatar: (chosen: Chosen) => void;
 		/** What the person may do in the avatar view ran out: they are to enter again. */
@@ -129,6 +134,8 @@
 		avatar,
 		proof = '',
 		avatarView = { address: '', token: null },
+		spacesView = { address: '', token: null },
+		onspacesexpired,
 		onavatar,
 		onavatarexpired,
 		choosesAvatar = false,
@@ -234,6 +241,7 @@
 		alone: () => false,
 		me: () => me,
 		builds: () => building,
+		spaces: () => spacesView.address !== '' && spacesView.token !== null,
 		touch: () => touch.current,
 		palette: () => palette,
 		peers: () => peers,
@@ -277,7 +285,9 @@
 			holds: (asset) => (isAsset(asset) && link ? isHeld(asset, link.files) : Promise.reject(new Refused('unreachable'))),
 			weigh,
 			cabinetTemplate: async () => (await loadEngine())?.cabinetTemplate() ?? null,
-			cover
+			cover,
+			space: bringSpace,
+			keep: keepSpace
 		};
 	}
 
@@ -583,7 +593,7 @@
 	// opening them frees the pointer, for the panel to be used.
 	function onKey(event: KeyboardEvent) {
 		// A dialog has the keys while it is open.
-		if (event.defaultPrevented || dialog || dressing || ended.is) return;
+		if (event.defaultPrevented || dialog || dressing || visiting || ended.is) return;
 		if (event.key === 'Escape' && opened) return show(null);
 		if (event.repeat || event.ctrlKey || event.metaKey || event.altKey || acting.lent || typing(event.target)) return;
 		if (event.code !== 'KeyO') return;
@@ -713,6 +723,36 @@
 	// svelte-ignore state_referenced_locally
 	let dressing = $state(choosesAvatar);
 
+	/** What a visit to the person's spaces ends with: one brought, a file in place of one kept, or neither. */
+	type FromVisit = Brought | 'file' | null;
+	/** A plugin sent the person to their spaces: the latest format it reads, what is to be kept, and who waits. */
+	let visiting = $state.raw<{ format: number; keep: Keeping | null; done: (from: FromVisit) => void } | null>(null);
+
+	/** Opens the page of the person's spaces: to bring one, or to keep a build as one. */
+	function visitSpaces(format: number, keep: Keeping | null): Promise<FromVisit> {
+		if (visiting) return Promise.resolve(null);
+		show(null);
+		view?.release();
+		return new Promise((done) => (visiting = { format, keep, done }));
+	}
+
+	async function bringSpace(format: number): Promise<Brought | null> {
+		const from = await visitSpaces(format, null);
+		return from === 'file' ? null : from;
+	}
+
+	async function keepSpace(file: Blob, format: number): Promise<boolean> {
+		// Seen as it is now, before a dialog stands over it.
+		const cover = (await view?.picture()) ?? null;
+		return (await visitSpaces(format, { file, cover })) === 'file';
+	}
+
+	function leaveSpaces(from: FromVisit) {
+		visiting?.done(from);
+		visiting = null;
+		view?.take();
+	}
+
 	function chooseAvatar() {
 		show(null);
 		dressing = true;
@@ -751,7 +791,7 @@
 				effects={wanted}
 				{loudness}
 				clear={pad ? acting.clear : null}
-				covered={dressing}
+				covered={dressing || visiting !== null}
 				hiddenMarkers={hidden}
 				onevent={receive}
 			/>
@@ -789,6 +829,16 @@
 			onchoose={onavatar}
 			onclose={closeAvatars}
 			onexpired={() => onavatarexpired?.()}
+		/>
+	{/if}
+	{#if visiting && spacesView.token}
+		<Spaces
+			view={spacesView.address}
+			token={spacesView.token}
+			format={visiting.format}
+			keep={visiting.keep}
+			onleave={leaveSpaces}
+			onexpired={() => onspacesexpired?.()}
 		/>
 	{/if}
 	{#if link}

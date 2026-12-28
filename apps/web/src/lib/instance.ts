@@ -21,6 +21,8 @@ export interface About {
 	door: string;
 	/** The page an avatar is chosen in, to frame ($lib/avatar-view). Empty when the world names none. */
 	avatar_view: string;
+	/** The page a space of one's own is brought from, to frame ($lib/spaces-view). Empty when the world names none. */
+	spaces_view: string;
 	/** Where the world's files are read from: `asset://x` is `<files>/x` ($lib/files). */
 	files: string;
 }

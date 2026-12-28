@@ -186,6 +186,19 @@ impl Span {
         }
     }
 
+    /// The box of what is not air among the cells of this one, given as
+    /// [`Span::cells`] says them. `None` for nothing but air.
+    pub fn filled(self, cells: &[Cell]) -> Option<Span> {
+        let held = self.cells().zip(cells).filter(|(_, cell)| !cell.is_air());
+        held.map(|(at, _)| Span::cell(at))
+            .reduce(|a, b| a.with(b.min))
+    }
+
+    /// The least box that holds this one and another.
+    pub fn joined(self, other: Span) -> Span {
+        self.with(other.min).with(other.max)
+    }
+
     /// The same box `by` cells away.
     pub fn moved(self, by: [i32; 3]) -> Span {
         Span {

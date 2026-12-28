@@ -2,13 +2,14 @@
  * mundos's door. Every load passes through it: a page that
  * arrives with no word from the door goes there, and comes back with a token
  * mundos signed, or as a guest, in the address's fragment, which browsers
- * keep out of requests and logs. Asked for it, the door adds a second token,
- * `&view=…`, for the page avatars are chosen in: this page hands it to that
- * frame and to nobody else. The language the person reads in mundos
+ * keep out of requests and logs. Asked for them, the door adds a token for
+ * each view this page frames: `&view=…` for the one avatars are chosen in,
+ * `&spaces=…` for the one a space is brought from. This page hands each to
+ * its frame and to nobody else. The language the person reads in mundos
  * comes back beside it, in the query: `/?lang=pt#identity=…`.
  */
 
-const WORD = /^#identity=([^&]+)(?:&view=([^&]+))?$/;
+const WORD = /^#identity=([^&]+)(?:&view=([^&]+))?(?:&spaces=([^&]+))?$/;
 /** Where the address waits while the page is at the door, which sends everyone back to `/`. */
 const KEPT = 'planet.address';
 
@@ -18,6 +19,8 @@ export interface Arrival {
 	identity: string;
 	/** What the person may do in the avatar view. Null for a visitor, and when none was asked for. */
 	view: string | null;
+	/** What brings the person's spaces here. Null when none was asked for, and for one who may bring none. */
+	spaces: string | null;
 	/** Where to go back to: the query and the place the page left with. */
 	address: string;
 }
@@ -33,7 +36,8 @@ export function arrival(): Arrival | null {
 	} catch {
 		// storage blocked: the page comes back to the world's own address
 	}
-	return { identity: decodeURIComponent(word[1]), view: word[2] ? decodeURIComponent(word[2]) : null, address: `/${before}` };
+	const token = (said: string | undefined) => (said ? decodeURIComponent(said) : null);
+	return { identity: decodeURIComponent(word[1]), view: token(word[2]), spaces: token(word[3]), address: `/${before}` };
 }
 
 /** The cookie that keeps the language the door said last. */
@@ -57,15 +61,15 @@ export function newLanguage(): string | null {
 
 /**
  * Goes to the door, keeping the address for the way back: a place in a link
- * survives the sign in. `view` asks for the avatar view's token too: only a
- * page that reads it asks, since one that does not would take it for part of
- * the identity. The page is left here.
+ * survives the sign in. `asks` names the views whose tokens come back too: only
+ * a page that reads one asks for it, since one that does not would take it for
+ * part of the identity. The page is left here.
  */
-export function pass(door: string, view: boolean): void {
+export function pass(door: string, asks: { view: boolean; spaces: boolean }): void {
 	try {
 		sessionStorage.setItem(KEPT, location.search + location.hash);
 	} catch {
 		// storage blocked: the entry goes on, from the world's own address
 	}
-	location.replace(`${door}?host=${encodeURIComponent(location.host)}${view ? '&view=1' : ''}`);
+	location.replace(`${door}?host=${encodeURIComponent(location.host)}${asks.view ? '&view=1' : ''}${asks.spaces ? '&spaces=1' : ''}`);
 }

@@ -57,9 +57,14 @@ fn wall(blocks: i32) -> Value {
 
 /// A client with no world, a file read and seen in it.
 fn see(client: &mut Client, head: &Value) {
+    see_with(client, head, 0);
+}
+
+/// The same, of a file with so many bytes after its head.
+fn see_with(client: &mut Client, head: &Value, after: usize) {
     let text = head.as_str().unwrap();
     let length = text.len() / 4 * 3 - text.bytes().filter(|&c| c == b'=').count();
-    let read = json!({"type": "build.read", "head": head, "length": length});
+    let read = json!({"type": "build.read", "head": head, "length": length + after});
     client.command_json(&read.to_string());
     client.command_json(&json!({"type": "build.alone"}).to_string());
 }
@@ -411,25 +416,12 @@ fn a_build_names_the_cartridge_of_its_cabinet_among_the_files_it_brings() {
 /// The meshes under a build whose one part is so many blocks a side, and the
 /// eye that sees it. The part hangs by its middle, far from where it is kept.
 fn a_part_of(blocks: f64) -> (Vec<scene::VolumeMesh>, glam::DVec3, Vec<glam::DVec3>) {
-    let part = Part {
-        pose: PartPose::upright([0.0, 0.0, -blocks + 4.0], [blocks; 3]),
-        shape: Shape::Cube,
-        paint: 0,
-        solid: true,
-        shine: 0.0,
-        reach_m: 0.0,
-        name: None,
-        muted: false,
-        volume: 1.0,
-    };
-    let mut build = buildfile::Build::new(3);
-    build.take_parts(&[(client::PartId(1), part)]);
-    let head = build_client::base64(&build.write(&[]).unwrap());
+    let head = file_of(Shape::Cube, blocks);
     let mut alone = client();
     alone.stand_alone(LAND).unwrap();
     alone.update(1.0 / 60.0, &mut Input::default());
     alone.drain_volume_changes();
-    see(&mut alone, &json!(head));
+    see(&mut alone, &head);
     let (frame, said) = lived(&mut alone, &mut Input::default());
     assert_eq!(refusals(&said), 0, "{said:?}");
     let changes = alone.drain_volume_changes().into_iter();
@@ -443,6 +435,25 @@ fn a_part_of(blocks: f64) -> (Vec<scene::VolumeMesh>, glam::DVec3, Vec<glam::DVe
         stands.transform_point3(glam::DVec3::new(side(0) - 0.5, side(1) - 0.5, side(2)))
     });
     (meshes.collect(), frame.camera.position, corners.collect())
+}
+
+/// The file of one part so many blocks across, its files said to weigh a byte.
+fn file_of(shape: Shape, blocks: f64) -> Value {
+    let part = Part {
+        pose: PartPose::upright([0.0, 0.0, -blocks + 4.0], [blocks; 3]),
+        shape,
+        paint: 0,
+        solid: true,
+        shine: 0.0,
+        reach_m: 0.0,
+        name: None,
+        muted: false,
+        volume: 1.0,
+    };
+    let mut build = buildfile::Build::new(3);
+    build.take_parts(&[(client::PartId(1), part)]);
+    let lengths = vec![1; build.files().len()];
+    json!(build_client::base64(&build.write(&lengths).unwrap()))
 }
 
 #[test]
@@ -484,4 +495,81 @@ fn the_floor_is_whole_and_every_side_of_it_faces_out() {
     }
     // Its top is seen whole, by an eye over it: whole plots of 32 m.
     assert!(seen_m2 >= 32.0 * 32.0, "{seen_m2}");
+}
+
+#[test]
+fn what_is_built_from_inside_is_what_the_eye_turns_about_once_it_is_out() {
+    let mut alone = client();
+    alone.stand_alone(LAND).unwrap();
+    let mut input = Input::default();
+    lived(&mut alone, &mut input);
+    alone.walk_alone(true);
+    lived(&mut alone, &mut input);
+
+    // A tower far from the middle of the empty floor.
+    let mut host = alone.host("build");
+    let home = host.alone_over().expect("seen alone");
+    let [x, y] = [home.point.u, home.point.v].map(|n| n.floor() as i32);
+    let z = (home.height_m / topology::BLOCK_M).round() as i32;
+    let span = Span::between([x + 14, y, z], [x + 15, y + 1, z + 5]);
+    let tower = Gesture::Create { span, paint: 7 };
+    assert_eq!(host.apply(home.seat, &[tower]), Ok(true));
+    let [low, high] = [span.min, span.max.map(|n| n + 1)].map(|p| host.corner(home.seat, p));
+    let middle = (low + high) / 2.0;
+    let end = span.max.map(|n| n + 1);
+    let corners = [0, 1, 2, 3, 4, 5, 6, 7].map(|corner| {
+        let side = |axis: usize| [span.min, end][corner >> axis & 1][axis];
+        host.corner(home.seat, [side(0), side(1), side(2)])
+    });
+
+    // Its picture is of all of it from out of it, though a body walks it yet.
+    let picture = alone.portrait().expect("a picture");
+    assert!(picture.skinned.is_empty() && picture.boxes.is_empty());
+    let (walked, _) = lived(&mut alone, &mut input);
+    assert!(!walked.boxes.is_empty() || !walked.skinned.is_empty());
+
+    alone.walk_alone(false);
+    let (seen, _) = lived(&mut alone, &mut input);
+    let away = |eye: glam::DVec3| (middle - eye).normalize();
+    let side = away(picture.camera.position).dot(away(seen.camera.position));
+    assert!(side > 0.9999, "from the side it is seen from");
+    for corner in corners {
+        let at = picture.camera.rotation.inverse() * (corner - picture.camera.position);
+        let up = (at.y / -at.z).abs() / (f64::from(picture.camera.fov_y) / 2.0).tan();
+        assert!(up < 1.0, "a corner out of the picture: {up}");
+    }
+    let toward = middle - seen.camera.position;
+    let ahead = seen.camera.rotation * -glam::DVec3::Z;
+    assert!(toward.normalize().dot(ahead) > 0.9999, "in the middle");
+    assert!(toward.length() < 8.0, "as near as a tower asks: {toward}");
+}
+
+#[test]
+fn a_build_stands_once_the_files_its_parts_show_came() {
+    let mut alone = client();
+    alone.stand_alone(LAND).unwrap();
+    let mut input = Input::default();
+    let mut settles = |alone: &mut Client| {
+        let mut asked = Vec::new();
+        for _ in 0..30 {
+            alone.update(1.0 / 60.0, &mut input);
+            asked.extend(alone.drain_asset_requests());
+        }
+        let said = alone.drain_events();
+        let settled = said.iter().any(|event| matches!(event, Event::Settled));
+        (settled, asked)
+    };
+    let (_, asked) = settles(&mut alone);
+    for request in asked {
+        alone.asset_loaded(request.id, Err("no such file".into()));
+    }
+    assert!(settles(&mut alone).0, "an empty floor is all there is");
+    // The byte its model weighs follows the head.
+    let head = file_of(Shape::Vox([7; 32]), 6.0);
+    see_with(&mut alone, &head, 1);
+    let (settled, asked) = settles(&mut alone);
+    assert!(!settled, "its model is on its way");
+    let model = asked.iter().find(|request| request.path.ends_with(".vox"));
+    alone.asset_loaded(model.expect("asked for").id, Err("unread".into()));
+    assert!(settles(&mut alone).0, "no file is awaited");
 }

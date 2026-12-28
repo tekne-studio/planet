@@ -50,7 +50,7 @@ use scene::{
 };
 use seat::Seat;
 use topology::{BLOCK_M, SurfacePoint};
-use voxel::{Finish, Paint};
+use voxel::{Finish, Paint, Span};
 use worldgen::Generator;
 
 use crate::asks::Asker;
@@ -468,6 +468,24 @@ impl Bound {
     /// body it stands on: as [`within`] measures it.
     fn within(&self, body: (Body, DVec3), reach_m: f64) -> bool {
         self.body == body.0 && self.frame.translation.distance(body.1) <= reach_m
+    }
+}
+
+/// The cells the box of a part reaches into, along its seat.
+pub fn part_box(part: &Part) -> Span {
+    let stands = part.placed();
+    let corners = (0..8).map(|n| {
+        let side = |bit: u32| f64::from(n >> bit & 1);
+        stands.transform_point3(DVec3::new(side(0) - 0.5, side(1) - 0.5, side(2)))
+    });
+    let (low, high) = corners.fold(
+        (DVec3::INFINITY, DVec3::NEG_INFINITY),
+        |(low, high), corner| (low.min(corner), high.max(corner)),
+    );
+    let low = low.floor().as_ivec3();
+    Span {
+        min: low.to_array(),
+        max: (high.ceil().as_ivec3() - 1).max(low).to_array(),
     }
 }
 
@@ -2020,6 +2038,11 @@ impl Parts {
         }
         self.files.insert(key, File::Asked);
         self.wanted.push(shape);
+    }
+
+    /// Whether a model's file is owed an asking for.
+    pub(crate) fn wants(&self) -> bool {
+        !self.wanted.is_empty()
     }
 
     /// The files asked for since last taken.

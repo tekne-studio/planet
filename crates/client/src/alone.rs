@@ -29,6 +29,10 @@ const HIGHEST: f64 = 1.5;
 const START: f64 = 0.75;
 const NEAREST: f64 = 0.08;
 const FARTHEST: f64 = 3.0;
+/// How wide a picture of it is for its height, and how much farther than the
+/// nearest that takes it all in its eye is.
+const PICTURE: f64 = 16.0 / 9.0;
+const ROOM: f64 = 1.08;
 /// How much of the distance a line of zoom keeps.
 const LINE: f64 = 0.9;
 /// How far the sun has gone from noon, radians: a morning, with shadows.
@@ -47,7 +51,8 @@ const CLEAR: f64 = 8.0;
 /// The view of what is built alone.
 pub(crate) struct Alone {
     seat: Seat,
-    /// Whether the floor under it is laid.
+    /// The floor under it, as it was opened, and whether it is laid.
+    floor: Span,
     laid: bool,
     /// The box of what is built, and the ways its `u` and `v` run, unit.
     span: Span,
@@ -90,37 +95,81 @@ impl Alone {
 
     /// The view of a box of a seat's cells, its floor under them.
     pub fn of(home: Feet, span: Span, cells: &Cells, generator: &Generator) -> Alone {
-        let seat = home.seat;
+        let mut alone = Alone {
+            seat: home.seat,
+            floor: floor_under(span),
+            laid: false,
+            span,
+            ways: [DVec3::X, DVec3::Y],
+            home,
+            walks: false,
+            fresh: true,
+            middle: DVec3::ZERO,
+            basis: DMat3::IDENTITY,
+            whole_m: 0.0,
+            turn: 0.6,
+            tilt: TILT,
+            away: START,
+        };
+        alone.look_at(span, cells, generator);
+        alone
+    }
+
+    /// Turns about another box of the seat's cells from here on, from the
+    /// side and as near as the eye was to the one before, over the same floor.
+    pub fn look_at(&mut self, span: Span, cells: &Cells, generator: &Generator) {
         let size = span.size().map(f64::from);
-        let corner = |p: [i32; 3]| cells.corner(generator, seat, p);
+        let corner = |p: [i32; 3]| cells.corner(generator, self.seat, p);
         let end = span.max.map(|n| n + 1);
-        let middle = (corner(span.min) + corner(end)) / 2.0;
         let up = (corner([span.min[0], span.min[1], end[2]]) - corner(span.min)).normalize();
         let east = corner([end[0], span.min[1], span.min[2]]) - corner(span.min);
         let east = (east - up * east.dot(up)).normalize();
         let north = corner([span.min[0], end[1], span.min[2]]) - corner(span.min);
         let radius_m = (size.iter().map(|n| n * n).sum::<f64>()).sqrt() * BLOCK_M / 2.0;
-        Alone {
-            seat,
-            laid: false,
-            span,
-            ways: [east, north.normalize()],
-            home,
-            walks: false,
-            fresh: true,
-            middle,
-            basis: DMat3::from_cols(east, up, east.cross(up)),
-            whole_m: radius_m.max(2.0) / (f64::from(FOV_Y) / 2.0).sin(),
-            turn: 0.6,
-            tilt: TILT,
-            away: START,
-        }
+        self.middle = (corner(span.min) + corner(end)) / 2.0;
+        self.basis = DMat3::from_cols(east, up, east.cross(up));
+        self.whole_m = radius_m.max(2.0) / (f64::from(FOV_Y) / 2.0).sin();
+        self.ways = [east, north.normalize()];
+        self.span = span;
+    }
+
+    /// The eye a picture of a box of the seat's cells is taken from: the side
+    /// one just opened is seen from, as near as leaves every corner of it in
+    /// a picture as wide as [`PICTURE`], whoever walks it and wherever the
+    /// eye went.
+    pub fn portrait(
+        &self,
+        span: Span,
+        cells: &Cells,
+        generator: &Generator,
+        aspect: f32,
+    ) -> Camera {
+        let seen = Alone::of(self.home, span, cells, generator);
+        let mut camera = seen.camera(aspect);
+        let turned = camera.rotation.inverse();
+        let high = (f64::from(FOV_Y) / 2.0).tan();
+        // The picture is cut out of the middle of a view wider than it, and
+        // out of a narrower one across all of it.
+        let wide = high * f64::from(aspect).min(PICTURE);
+        let high = wide / PICTURE;
+        let far = (0..8).map(|corner| {
+            let side = |axis: usize| match corner >> axis & 1 {
+                0 => span.min[axis],
+                _ => span.max[axis] + 1,
+            };
+            let at = cells.corner(generator, self.seat, [side(0), side(1), side(2)]);
+            let at = turned * (at - seen.middle);
+            at.z + f64::max(at.x.abs() / wide, at.y.abs() / high)
+        });
+        let far = far.fold(2.0, f64::max) * ROOM;
+        camera.position = seen.middle + camera.rotation * DVec3::Z * far;
+        camera
     }
 
     /// A column of each plot the floor is under: whole ones, so wherever
     /// there is floor there is a volume to build in.
     pub fn plots(&self) -> Vec<SurfacePoint> {
-        let floor = floor_under(self.span);
+        let floor = self.floor;
         let along = |axis: usize| (floor.min[axis]..=floor.max[axis]).step_by(1 << PLOT_BITS);
         let at = |x: i32, y: i32| {
             let middle = |n: i32| f64::from(n + (1 << PLOT_BITS) / 2);
@@ -150,7 +199,7 @@ impl Alone {
 
     /// How high the top of the floor is over the datum, metres.
     pub fn floor_m(&self) -> f64 {
-        f64::from(self.span.min[2]) * BLOCK_M
+        f64::from(self.floor.max[2] + 1) * BLOCK_M
     }
 
     /// Where a body begins to walk it: on the floor, on the side the eye is
@@ -201,7 +250,7 @@ impl Alone {
     /// The floor, laid the first time it is drawn.
     pub fn draw(&mut self, cells: &mut Cells, generator: &Generator) -> VolumeDraw {
         if !self.laid {
-            cells.lay_floor(self.seat, generator, floor_under(self.span));
+            cells.lay_floor(self.seat, generator, self.floor);
             self.laid = true;
         }
         cells.floor_drawn(self.seat)

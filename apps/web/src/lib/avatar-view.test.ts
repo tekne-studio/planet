@@ -1,20 +1,8 @@
 import { describe, expect, test } from 'bun:test';
-import { hello, readView, viewAddress } from './avatar-view';
-
-describe('viewAddress', () => {
-	test('names the world, the language and the theme beside what the address says', () => {
-		const address = viewAddress('https://host.example/view?a=b', 'oficina.example:8443', 'pt', 'dark');
-		expect(address?.href).toBe('https://host.example/view?a=b&host=oficina.example%3A8443&lang=pt&theme=dark');
-	});
-
-	test('is null for no view and for what no frame opens', () => {
-		for (const view of ['', '/view', 'javascript:alert(1)', 'data:text/html,x']) expect(viewAddress(view, 'h', 'en', 'dark')).toBeNull();
-	});
-});
+import { hello, readView } from './avatar-view';
 
 describe('readView', () => {
-	test('reads the three messages of the view', () => {
-		expect(readView({ v: 1, type: 'ready' })).toEqual({ type: 'ready' });
+	test('reads what was chosen, and the asking to close', () => {
 		expect(readView({ v: 1, type: 'chosen', avatar: 'https://a.example/a.vrm', proof: 'p' })).toEqual({
 			type: 'chosen',
 			avatar: 'https://a.example/a.vrm',

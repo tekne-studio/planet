@@ -358,3 +358,43 @@ fn a_build_as_full_as_one_may_be_is_read() {
     let whole = (head.len() + FILES) as u64;
     assert_eq!(open(&head, whole).unwrap().files.len(), FILES);
 }
+
+/// What `tests/sample.build` holds, as whoever reads the format outside the
+/// engine checks itself against: a line a fact.
+fn sample() -> (Vec<u8>, String) {
+    let mut build = build();
+    for part in &mut build.parts {
+        // a turn every machine writes the same
+        part.pose.rotation = DQuat::from_xyzw(0.5, 0.5, 0.5, 0.5);
+    }
+    let bytes = file(&build);
+    let opened = read(&bytes).unwrap();
+    let mut said = format!(
+        "format {FORMAT}\nlength {}\ncells {}\nparts {}\n",
+        needs(&bytes[..HEAD]).unwrap(),
+        opened.build.solid(),
+        opened.build.parts().len()
+    );
+    for file in &opened.files {
+        said += &format!("file {} {}\n", file.name, file.bytes.end - file.bytes.start);
+    }
+    (bytes, said)
+}
+
+/// The sample is what the engine writes today. A format that changes on
+/// purpose writes it again: `SAMPLE=write cargo test -p buildfile sample`.
+#[test]
+fn the_sample_is_what_the_engine_writes() {
+    let dir = concat!(env!("CARGO_MANIFEST_DIR"), "/tests");
+    let (bytes, said) = sample();
+    if std::env::var("SAMPLE").is_ok_and(|v| v == "write") {
+        std::fs::create_dir_all(dir).unwrap();
+        std::fs::write(format!("{dir}/sample.build"), &bytes).unwrap();
+        std::fs::write(format!("{dir}/sample.txt"), &said).unwrap();
+    }
+    assert!(std::fs::read(format!("{dir}/sample.build")).unwrap() == bytes);
+    assert_eq!(
+        std::fs::read_to_string(format!("{dir}/sample.txt")).unwrap(),
+        said
+    );
+}

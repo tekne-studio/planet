@@ -32,6 +32,9 @@ type Config struct {
 	// AvatarView is the full URL of the page people choose or make an avatar
 	// in, which the world's page frames. Empty when there is none.
 	AvatarView string
+	// SpacesView is the full URL of the page people bring a space of their own
+	// from, which the world's page frames. Empty when there is none.
+	SpacesView string
 	// PublicKey checks mundos's tokens. Nil for a world that runs alone, where
 	// every session has DevLevel.
 	PublicKey ed25519.PublicKey
@@ -131,6 +134,9 @@ type description struct {
 	// The page an avatar is chosen in, to frame. Empty when there is none:
 	// the version's own avatars are then what is offered.
 	AvatarView string `json:"avatar_view"`
+	// The page a space of one's own is brought from, to frame. Empty when
+	// there is none, and nothing offers it.
+	SpacesView string `json:"spaces_view"`
 	// Where the world's files are read from: `asset://x` is `<files>/x`.
 	Files string `json:"files"`
 }
@@ -143,7 +149,7 @@ type recipe struct {
 }
 
 func (s *Server) describe(w http.ResponseWriter, r *http.Request) {
-	about := description{Name: s.cfg.Name, Protocol: int(world.Protocol), Version: s.cfg.Version, Plugins: s.hub.Speaks(), Files: filesRoute, AvatarView: s.cfg.AvatarView}
+	about := description{Name: s.cfg.Name, Protocol: int(world.Protocol), Version: s.cfg.Version, Plugins: s.hub.Speaks(), Files: filesRoute, AvatarView: s.cfg.AvatarView, SpacesView: s.cfg.SpacesView}
 	if s.cfg.MundosURL != "" {
 		about.Door = s.cfg.MundosURL + "/enter"
 	}

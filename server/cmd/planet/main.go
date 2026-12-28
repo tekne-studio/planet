@@ -1,4 +1,4 @@
-// Command planet is one instance: one world. It serves the world socket, the
+// Command planet is one instance: one world, or the page of people's spaces. A world serves the world socket, the
 // routes a page asks and the front end's files, and keeps the world in its
 // folder. mundos starts it, with who it is in the environment.
 package main
@@ -40,6 +40,12 @@ func main() {
 		if err := serve(); err != nil {
 			log.Fatal(err)
 		}
+	case "spaces":
+		// The page of people's spaces, which another service keeps: no world
+		// is opened here, and none can be founded.
+		if err := serveSpaces(); err != nil {
+			log.Fatal(err)
+		}
 	case "copy":
 		// What mundos runs, from the source's own image, to fill the folder of
 		// a world's next generation before it first starts.
@@ -53,7 +59,7 @@ func main() {
 	case "version":
 		fmt.Println(version)
 	default:
-		fmt.Fprintln(os.Stderr, "usage: planet [serve | copy <from> <to> | version]")
+		fmt.Fprintln(os.Stderr, "usage: planet [serve | spaces | copy <from> <to> | version]")
 		os.Exit(2)
 	}
 }
@@ -105,13 +111,34 @@ func serve() error {
 	if err != nil {
 		return err
 	}
+	if cfg.PublicKey == nil {
+		log.Printf("planet %s, alone: every session is %s", version, cfg.DevLevel)
+	} else {
+		log.Printf("planet %s, the world %q of %s", version, cfg.Name, cfg.MundosURL)
+	}
+	return listen(instance.Handler())
+}
+
+// serveSpaces serves the page that opens a space, and nothing of a world.
+func serveSpaces() error {
+	mundos := strings.TrimRight(os.Getenv("PUBLIC_MUNDOS_URL"), "/")
+	web := os.Getenv("WEB_DIR")
+	if mundos == "" {
+		return errors.New("PUBLIC_MUNDOS_URL says where the spaces are kept, and it is not set")
+	}
+	log.Printf("planet %s, the spaces of %s", version, mundos)
+	return listen(api.Spaces(mundos, web))
+}
+
+// listen serves until mundos stops the instance, which it does with SIGTERM:
+// stop listening, let the requests in flight answer, and go. The sockets end
+// with the process.
+func listen(handler http.Handler) error {
 	server := &http.Server{
 		Addr:              net.JoinHostPort(envOr("HOST", "127.0.0.1"), envOr("PORT", "8090")),
-		Handler:           instance.Handler(),
+		Handler:           handler,
 		ReadHeaderTimeout: 10 * time.Second,
 	}
-	// mundos stops a world with SIGTERM: stop listening, let the requests in
-	// flight answer, and go. The sockets end with the process.
 	stop, cancel := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 	defer cancel()
 	go func() {
@@ -120,12 +147,7 @@ func serve() error {
 		defer done()
 		_ = server.Shutdown(wait)
 	}()
-
-	if cfg.PublicKey == nil {
-		log.Printf("planet %s on %s, alone: every session is %s", version, server.Addr, cfg.DevLevel)
-	} else {
-		log.Printf("planet %s on %s, the world %q of %s", version, server.Addr, cfg.Name, cfg.MundosURL)
-	}
+	log.Printf("listening on %s", server.Addr)
 	if err := server.ListenAndServe(); !errors.Is(err, http.ErrServerClosed) {
 		return err
 	}
@@ -140,6 +162,7 @@ func configFromEnv() (api.Config, error) {
 		Name:       os.Getenv("PUBLIC_MUNDOS_WORLD"),
 		MundosURL:  strings.TrimRight(os.Getenv("PUBLIC_MUNDOS_URL"), "/"),
 		AvatarView: os.Getenv("PUBLIC_AVATAR_VIEW"),
+		SpacesView: os.Getenv("PUBLIC_SPACES_VIEW"),
 		WebDir:     os.Getenv("WEB_DIR"),
 		Version:    version,
 	}

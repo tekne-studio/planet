@@ -86,6 +86,9 @@ export interface Copied {
 	inside: [number, number][];
 }
 
+/** What is under way with a copy or a build, for its button to wait on: a copy made, one saved, a file opened, a space chosen, a build stood. */
+export type Busy = 'copy' | 'save' | 'open' | 'space' | 'keep' | 'stand' | null;
+
 /** `build.brought`: a build in hand to be stood, seen where it would stand. */
 export interface Brought {
 	/** Quarters it is turned. */

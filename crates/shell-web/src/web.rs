@@ -163,6 +163,8 @@ pub(crate) struct State {
     /// the page's clock; 0 before the first. What the page reads of the
     /// engine's own frames.
     presented_ms: f64,
+    /// The frame last drawn, for the canvas to be given back to it.
+    shown: Option<client::Frame>,
     /// The socket to a world server, while the page wants one.
     link: Option<Link>,
     /// Building, the right button is held: the pointer turns the camera.
@@ -308,6 +310,7 @@ impl Engine {
             on_event,
             last_frame_ms: now_ms(),
             presented_ms: 0.0,
+            shown: None,
             link: None,
             looking: false,
             files: Files::default(),
@@ -491,6 +494,26 @@ impl Engine {
     /// to turning about it.
     pub fn walk_alone(&self, on: bool) {
         self.state.borrow_mut().client.walk_alone(on);
+    }
+
+    /// Draws what is built alone as a picture of it shows it, from out of it
+    /// and whole, and calls `copy` while the canvas holds that; what was
+    /// shown is drawn again before the page is, so nobody sees it pass.
+    /// Asked in an animation frame, after this engine's own.
+    pub fn portrait(&self, copy: &js_sys::Function) {
+        let mut state = self.state.borrow_mut();
+        let state = &mut *state;
+        let Some(frame) = state.client.portrait() else {
+            return;
+        };
+        let copied = state.draw(&frame).is_some();
+        if copied {
+            let _ = copy.call0(&JsValue::NULL);
+        }
+        if let Some(shown) = state.shown.take() {
+            state.draw(&shown);
+            state.shown = Some(shown);
+        }
     }
 
     /// How loud each group of what is heard is, as JSON (`audio::Loudness`):
@@ -840,27 +863,13 @@ impl State {
         if self.covered && now - self.presented_ms < COVERED_MS {
             return events;
         }
-        use wgpu::CurrentSurfaceTexture::{Lost, Outdated, Suboptimal, Success};
-        let texture = match self.surface.get_current_texture() {
-            Success(texture) | Suboptimal(texture) => texture,
-            // No picture this frame, but the world still moved and still has
-            // things to say, so the events go out either way.
-            Outdated | Lost => {
-                self.surface.configure(&self.gpu.device, &self.config);
-                return events;
-            }
-            _ => return events,
-        };
-        let target = texture
-            .texture
-            .create_view(&wgpu::TextureViewDescriptor::default());
-        let view = View {
-            camera: frame.camera,
-            target: &target,
-            size: [width, height],
-        };
-        self.renderer.render(&frame, &[view]);
-        self.gpu.queue.present(texture);
+        // No picture this frame, but the world still moved and still has
+        // things to say, so the events go out either way.
+        let drawn = self.draw(&frame);
+        self.shown = Some(frame);
+        if drawn.is_none() {
+            return events;
+        }
         self.presented_ms = now;
         if let Some(steps) = &mut self.steps {
             steps.said(&self.gpu.queue, [width, height], ratio, &mut events);
@@ -869,6 +878,30 @@ impl State {
             }
         }
         events
+    }
+
+    /// Draws a frame on the canvas. `None` when it gave nothing to draw on.
+    fn draw(&mut self, frame: &client::Frame) -> Option<()> {
+        use wgpu::CurrentSurfaceTexture::{Lost, Outdated, Suboptimal, Success};
+        let texture = match self.surface.get_current_texture() {
+            Success(texture) | Suboptimal(texture) => texture,
+            Outdated | Lost => {
+                self.surface.configure(&self.gpu.device, &self.config);
+                return None;
+            }
+            _ => return None,
+        };
+        let target = texture
+            .texture
+            .create_view(&wgpu::TextureViewDescriptor::default());
+        let view = View {
+            camera: frame.camera,
+            target: &target,
+            size: [self.config.width, self.config.height],
+        };
+        self.renderer.render(frame, &[view]);
+        self.gpu.queue.present(texture);
+        Some(())
     }
 }
 

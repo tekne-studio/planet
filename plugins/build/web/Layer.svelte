@@ -3,7 +3,7 @@
 	import { Refused } from '$lib/instance';
 	import type { LayerProps } from '$lib/plugins/plugin';
 	import Panel from './Panel.svelte';
-	import { buildFile, download, nameOf, openFile, send, type Along } from './file';
+	import { buildFile, download, FORMAT, nameOf, openFile, send, type Along } from './file';
 	import {
 		parseBrought,
 		parseCopied,
@@ -14,6 +14,7 @@
 		parseStroke,
 		type Base,
 		type Brought,
+		type Busy,
 		type Copied,
 		type Edge,
 		type Finish,
@@ -27,7 +28,7 @@
 	// take back. A front end only: it shows
 	// those and asks for others, and what a tool, a stroke and a platform do
 	// is the plugin's crate's.
-	let { seam, builds, palette, dropped, alone }: LayerProps = $props();
+	let { seam, builds, palette, dropped, alone, spaces }: LayerProps = $props();
 
 	let tool = $state<Tool | null>(null);
 	let paint = $state(0);
@@ -46,7 +47,7 @@
 	// The build in hand to be stood, null when there is none.
 	let brought = $state<Brought | null>(null);
 	// What is under way with the copy or the build, for its button to wait on.
-	let busy = $state<'copy' | 'save' | 'open' | 'stand' | null>(null);
+	let busy = $state<Busy>(null);
 	let failed = $state<'unread' | 'unsent' | null>(null);
 
 	$effect(() => {
@@ -107,17 +108,25 @@
 	}
 
 	async function save() {
-		await write(async (file) => download(await file, nameOf(new Date())));
+		await write('save', async (file) => download(await file, nameOf(new Date())));
+	}
+
+	/** Keeps the copy as a new space of the person's, or gives them the file they would have instead. */
+	function keep() {
+		return write('keep', async (building) => {
+			const file = await building;
+			if (await seam.keep(file, FORMAT)) download(file, nameOf(new Date()));
+		});
 	}
 
 	function seeAlone() {
-		return write((file) => openAlone(() => file));
+		return write('save', (file) => openAlone(() => file));
 	}
 
 	/** Hands on the file of what was copied, the button waiting on it. */
-	async function write(hand: (file: Promise<Blob>) => Promise<void>) {
+	async function write(what: 'save' | 'keep', hand: (file: Promise<Blob>) => Promise<void>) {
 		if (!copied) return;
-		[refused, failed, busy] = [null, null, 'save'];
+		[refused, failed, busy] = [null, null, what];
 		try {
 			await hand(buildFile(seam, copied));
 		} catch {
@@ -129,7 +138,15 @@
 		}
 	}
 
-	async function openBuild(file: File) {
+	/** Brings a space of the person's: its build is opened as one from the disk is. */
+	async function openSpace() {
+		[refused, failed, busy] = [null, null, 'space'];
+		const brought = await seam.space(FORMAT);
+		if (brought) await openBuild(brought.file);
+		else busy = null;
+	}
+
+	async function openBuild(file: Blob) {
 		[refused, failed, busy] = [null, null, 'open'];
 		try {
 			const opened = await openFile(seam, file);
@@ -204,8 +221,10 @@
 		onreach={setReach}
 		oncopy={copy}
 		onsave={save}
+		onkeep={spaces ? keep : undefined}
 		onalone={seeAlone}
 		onopenfile={openBuild}
+		onspace={spaces ? openSpace : undefined}
 		onbring={() => change('bring', {})}
 		onturn={(quarters) => change('turn', { quarters })}
 		onshift={(by) => change('shift', { by })}

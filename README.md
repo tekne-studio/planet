@@ -82,6 +82,7 @@ mundos hosts Planet worlds: it runs the image, mounts the world folder at
 | `PUBLIC_MUNDOS_URL` | mundos's origin, where people sign in |
 | `PUBLIC_MUNDOS_WORLD` | the world's name, the token's audience |
 | `PUBLIC_AVATAR_VIEW` | the page of mundos's an avatar is chosen in, framed in the world. Unset, the choice is among the version's own |
+| `PUBLIC_SPACES_VIEW` | the page of mundos's a space of one's own is brought from, framed in the world. Unset, nothing offers it |
 
 - The three `MUNDOS` variables are set together or not at all. With them,
   people arrive signed and mundos says each one's level.

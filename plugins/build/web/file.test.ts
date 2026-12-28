@@ -1,6 +1,7 @@
 import { describe, expect, test } from 'bun:test';
+import { readFileSync } from 'node:fs';
 import type { Seam } from '$lib/plugins/plugin';
-import { aloneFile, buildFile, nameOf, openFile, send } from './file';
+import { FORMAT, aloneFile, buildFile, nameOf, openFile, send } from './file';
 import type { Copied } from './protocol';
 
 const copied: Copied = { cells: 9, parts: 2, astray: 0, cut: false, files: ['aa.webp', 'bb.png'], inside: [] };
@@ -103,4 +104,9 @@ describe('a build opened from a file', () => {
 		await send(reading(sent).seam, along);
 		expect(sent).toEqual([name]);
 	});
+});
+
+test('the format said to be read is the one the crate reads', () => {
+	const crate = readFileSync(new URL('../../../crates/buildfile/src/lib.rs', import.meta.url), 'utf8');
+	expect(FORMAT).toBe(Number(/pub const FORMAT: u32 = (\d+);/.exec(crate)?.[1]));
 });

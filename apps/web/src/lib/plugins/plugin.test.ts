@@ -23,6 +23,7 @@ const readings: Readings = {
 	alone: false,
 	me: 7,
 	builds: false,
+	spaces: false,
 	touch: false,
 	palette: ['#ffffff'],
 	peers: [],

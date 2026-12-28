@@ -9,6 +9,7 @@
 	import { isPluginEvent, loadEngine, type Anchor, type Engine, type EngineEvent, type Mode } from '$lib/engine';
 	import { Acting } from '$lib/engine/acts.svelte';
 	import { ended } from '$lib/engine/ended.svelte';
+	import Exchange from '$lib/engine/Exchange.svelte';
 	import Gone from '$lib/engine/Gone.svelte';
 	import ActingDrawn from '$lib/engine/Acting.svelte';
 	import Buttons from '$lib/engine/Buttons.svelte';
@@ -18,8 +19,10 @@
 	import { t } from '$lib/i18n';
 	import { Keep } from '$lib/keep';
 	import { kept } from '$lib/kept';
+	import { Refused } from '$lib/instance';
+	import { addressOf, asked, doorOf, mundosOf, pictureOf, Space, type Choice } from '$lib/space';
 	import { plugins } from '$lib/plugins';
-	import { layerProps, type AloneProps, type LayerProps, type Reads, type Seam } from '$lib/plugins/plugin';
+	import { layerProps, type AloneProps, type AloneSpace, type LayerProps, type Reads, type Seam } from '$lib/plugins/plugin';
 	import { touch } from '$lib/touch.svelte';
 
 	// A file seen alone: the engine of a world with no world, no server and
@@ -30,7 +33,7 @@
 	// that turns about it, and one's own body.
 
 	type Hear = Parameters<Seam['listen']>[0];
-	type Status = 'loading' | 'missing' | 'failed' | 'running';
+	type Status = 'loading' | 'missing' | 'failed' | 'gone' | 'unreached' | 'running';
 
 	let canvas: HTMLCanvasElement | undefined = $state();
 	let status = $state<Status>('loading');
@@ -59,6 +62,8 @@
 	function onKey(event: KeyboardEvent) {
 		// A game played has its keys, this one among them.
 		if (event.code !== 'KeyV' || event.repeat || event.metaKey || event.ctrlKey || event.altKey || acting.lent || status !== 'running') return;
+		// A field being typed in has it too, and so does whatever a dialog asks.
+		if (event.target instanceof Element && event.target.closest('input, textarea, select, dialog')) return;
 		walk(!walks);
 	}
 
@@ -75,6 +80,7 @@
 		online: () => false,
 		dropped: () => false,
 		alone: () => true,
+		spaces: () => false,
 		me: () => null,
 		builds: () => !touch.current,
 		touch: () => touch.current,
@@ -103,12 +109,78 @@
 		);
 	}
 
+	/**
+	 * The space the address asks for, where this instance serves spaces. A
+	 * page with no pass, or one mundos no longer takes, goes back to it for
+	 * another: null then too, with the page on its way out.
+	 */
+	async function spaceAsked(): Promise<{ space: Space; file: Blob | null } | 'leaving' | null> {
+		const wanted = asked(location);
+		const mundos = wanted && (await mundosOf());
+		if (!wanted || !mundos) return null;
+		const { id, pass } = wanted;
+		// What the door left in the address stays here alone.
+		replaceState(addressOf(id), {});
+		if (!pass) {
+			location.replace(doorOf(mundos, id));
+			return 'leaving';
+		}
+		const space = await Space.open(mundos, id, pass);
+		return { space, file: await space.file() };
+	}
+
+	/** A save that met the account's limit, while the person says what leaves for it. */
+	let meeting = $state.raw<{ space: Space; full: object; answer: (choice: Choice) => void } | null>(null);
+
+	function choose(space: Space, full: object): Promise<Choice> {
+		return new Promise((done) => {
+			meeting = {
+				space,
+				full,
+				answer(choice) {
+					meeting = null;
+					canvas?.focus();
+					done(choice);
+				}
+			};
+		});
+	}
+
+	/** A space that stands with no picture on the list: brought from a file, nobody has seen it yet. */
+	let unpictured: Space | null = null;
+
+	/** What is built, whole and from out of it, wherever the person is in it. */
+	const portrait = async () => (canvas ? pictureOf(canvas, (copy) => engine?.portrait(copy)) : null);
+
+	async function picture() {
+		const space = unpictured;
+		unpictured = null;
+		const seen = space && (await portrait());
+		if (seen) await space.cover(seen).catch(() => {});
+	}
+
+	/** A space as the view of it is handed it: a save leaves its picture on the list too. */
+	const aloneSpace = (space: Space): AloneSpace => ({
+		name: space.name,
+		list: space.list,
+		rename: (name) => space.rename(name),
+		async save(saving) {
+			const picture = await portrait();
+			await space.save(saving, (full) => choose(space, full));
+			// The space is saved: one with yesterday's picture is no failure to say.
+			if (picture) await space.cover(picture).catch(() => {});
+		},
+		stands: () => (unpictured = space.pictured ? null : space)
+	});
+
 	onMount(() => {
 		let gone = false;
 		const hearing = new Map<string, Set<Hear>>();
 
 		(async () => {
-			const file = await handedOver();
+			const opened = await spaceAsked();
+			if (opened === 'leaving') return;
+			const file = opened ? opened.file : await handedOver();
 			const plugin = plugins.find((plugin) => plugin.alone);
 			const [module, View, shipped] = await Promise.all([loadEngine(), plugin?.alone?.(), games()]);
 			if (gone) return;
@@ -128,6 +200,7 @@
 						walks = event.on;
 						if (walks) dress();
 					} else if (event.type === 'mode_changed') mode = event.mode;
+					else if (event.type === 'settled') void picture();
 					else if (event.type === 'palette') palette = event.colors;
 					else if (event.type === 'stats') stats = event;
 					else if (event.type === 'anchors') anchors = event.anchors;
@@ -160,14 +233,20 @@
 				holds: async (asset) => keep.holds(asset),
 				weigh,
 				cabinetTemplate: async () => module.cabinetTemplate(),
-				cover
+				cover,
+				// No world names a page to bring one from: `spaces` says so.
+				space: async () => null,
+				keep: () => Promise.reject(new Refused('unreachable'))
 			});
 			const layers = plugins.flatMap(({ name, Layer, alters }) => (Layer && alters ? [{ name, Layer, props: layerProps(seamOf(name), reads) }] : []));
-			shown = { View, props: { seam: seamOf(plugin.name), give: (name, held) => keep.give(name, held), file }, layers };
+			shown = { View, props: { seam: seamOf(plugin.name), give: (name, held) => keep.give(name, held), walk, file, space: opened && aloneSpace(opened.space) }, layers };
 			status = 'running';
 			// Its keys work with no click before them.
 			canvas.focus();
-		})().catch(() => (status = 'failed'));
+		})().catch((error) => {
+			const code = error instanceof Refused ? error.code : null;
+			status = code === null ? 'failed' : code === 'not_found' ? 'gone' : 'unreached';
+		});
 
 		return () => {
 			gone = true;
@@ -178,7 +257,7 @@
 </script>
 
 <svelte:head>
-	<title>{t('alone.title')} · {t('common.appName')}</title>
+	<title>{shown?.props.space ? shown.props.space.name || t('alone.space') : t('alone.title')} · {t('common.appName')}</title>
 </svelte:head>
 
 <svelte:window onkeydown={onKey} />
@@ -199,7 +278,8 @@
 			<Touch flying={mode === 'fly'} onkey={(code, down) => engine?.key(code, down)} />
 		{/if}
 	{/if}
-	{#if ended.is}<Gone body={t('alone.gone')} />{/if}
+	{#if meeting}<Exchange space={meeting.space} full={meeting.full} onchoose={meeting.answer} />{/if}
+	{#if ended.is}<Gone body={t(shown?.props.space ? 'alone.gone.space' : 'alone.gone')} />{/if}
 	<ActingDrawn {acting} {plugins} touch={touch.current} onkey={(code, down) => engine?.key(code, down)} />
 	<Veil lifted={status === 'running'} busy word={status === 'loading' ? t('engine.loading') : undefined} children={status === 'loading' ? undefined : alerts} />
 </main>
@@ -207,6 +287,10 @@
 {#snippet alerts()}
 	{#if status === 'missing'}
 		<Alert title={t('engine.missing.title')}>{t('engine.missing.body')} <code>bun run wasm</code></Alert>
+	{:else if status === 'gone'}
+		<Alert variant="danger" title={t('alone.missing.title')}>{t('alone.missing.body')}</Alert>
+	{:else if status === 'unreached'}
+		<Alert variant="danger" title={t('alone.unreached.title')}>{t('alone.unreached.body')}</Alert>
 	{:else if status === 'failed'}
 		<Alert variant="danger" title={t('engine.failed.title')}>{t('engine.failed.body')}</Alert>
 	{/if}

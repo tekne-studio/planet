@@ -52,10 +52,56 @@ export interface Seam {
 	 * Null with no engine built or a file that cannot be read.
 	 */
 	cover(cart: string): Promise<CartridgeCover | null>;
+	/**
+	 * Opens the page the world names for it, for the person to choose a
+	 * space of their own, and resolves to its build: null when they leave
+	 * with none. `format` is the latest a build read here may have, so one
+	 * later than it is shown as such and not chosen. Only where the reading
+	 * `spaces` says so.
+	 */
+	space(format: number): Promise<Brought | null>;
+	/**
+	 * Keeps a build of this world's as a new space of the person's, in the
+	 * same page, which says how it went. True when they would have a file in
+	 * its place. Only where the reading `spaces` says so.
+	 */
+	keep(file: Blob, format: number): Promise<boolean>;
+}
+
+/** A build to keep as a space: the whole of it as a file, and a picture of it. */
+export interface Keeping {
+	file: Blob;
+	cover: Blob | null;
+}
+
+/** A space of the person's, brought to be placed here. */
+export interface Brought {
+	/** Empty for one its owner has not named. */
+	name: string;
+	/** Its whole build, as a file. */
+	file: Blob;
 }
 
 /** The seam of a plugin's view of a file alone: no world to ask, so what it reads is the files the page keeps. */
 export type AloneSeam = Pick<Seam, 'command' | 'listen' | 'read'>;
+
+/** A space as a view of it knows it. Each throws a `Refused` with mundos's code. */
+export interface AloneSpace {
+	/** Empty until its owner names it. */
+	name: string;
+	/** Where its owner's spaces are listed. */
+	list: string;
+	/** Names it, and answers the name as it is kept. */
+	rename(name: string): Promise<string>;
+	/**
+	 * Saves it: the head of its file, and each file it shows by its name. Past
+	 * the account's limit the page asks what leaves for it, and it throws
+	 * `file` when the person would have a file, `back` when they go on building.
+	 */
+	save(saving: { head: Blob; files: ReadonlyMap<string, Blob> }): Promise<void>;
+	/** Its build stands here: one with no picture yet is given one, as soon as all of it is seen. */
+	stands(): void;
+}
 
 /** What a plugin's view of a file alone is mounted with (`routes/alone`): the engine runs with no world, and the plugin is on. */
 export interface AloneProps {
@@ -64,10 +110,14 @@ export interface AloneProps {
 	give(name: string, file: Blob): void;
 	/** Whether the person walks it with a body of their own; else an eye turns about it. */
 	walks: boolean;
+	/** Goes in with one's own body, or back out. */
+	walk(on: boolean): void;
 	/** Whether the screen is touched, where there are no keys and nothing is built. */
 	touch: boolean;
 	/** The file the page was opened with, null when a person is to choose one. */
 	file: Blob | null;
+	/** The space it is, kept by its owner: the file is its own, and what changes is saved there. Null for a file seen alone. */
+	space: AloneSpace | null;
 }
 
 /** What a plugin's layer is mounted with, while its plugin is on in this world. */
@@ -86,6 +136,8 @@ export interface LayerProps {
 	 * the screen is no touch screen, which walks a world and builds nothing.
 	 */
 	builds: boolean;
+	/** Whether this person may bring a space of their own here (`Seam.space`). */
+	spaces: boolean;
 	/** A touch screen: fingers and no keys, a small screen held in the hand. */
 	touch: boolean;
 	/** The paints a cell can take, as `#rrggbb`, in order: the world's palette. */

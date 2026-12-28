@@ -756,6 +756,16 @@ impl Cells {
         })
     }
 
+    /// The box of all that is built on a seat. `None` with nothing there.
+    pub fn filled(&self, seat: Seat) -> Option<Span> {
+        let volumes = &self.sites[self.site(seat)?].volumes;
+        let chunks = volumes.plots().flat_map(|plot| volumes.stored(plot));
+        let spans = chunks.map(Volumes::chunk_span);
+        spans
+            .filter_map(|span| span.filled(&volumes.cells(span)))
+            .reduce(Span::joined)
+    }
+
     /// Whether a volume over a box of a seat is held as it is seen from
     /// afar and not whole: some of what stands there is yet to come.
     pub fn wanting(&self, seat: Seat, span: Span) -> bool {

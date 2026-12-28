@@ -124,6 +124,11 @@ impl Requests {
         core::mem::take(&mut self.outbox)
     }
 
+    /// Whether all that was asked for was answered.
+    pub fn settled(&self) -> bool {
+        self.pending.is_empty()
+    }
+
     /// Resolves an answer. `None` when the request was superseded.
     pub fn answer(&mut self, id: u64) -> Option<Purpose> {
         let index = self

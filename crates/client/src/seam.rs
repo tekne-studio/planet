@@ -364,7 +364,8 @@ pub enum Event {
     /// The streamer has nothing left to build for this view: what is on
     /// screen is the world at the detail it is meant to have. Sent each time
     /// that becomes true again, after a new recipe or a walk, and after
-    /// every leap, even to ground already drawn.
+    /// every leap, even to ground already drawn. Of a build seen alone, all
+    /// of it is there: its cells, and the files its parts show.
     Settled,
     /// Whether this client's own body walks what is built alone, or an eye
     /// turns about it: whenever that changes.

@@ -2,7 +2,7 @@
 	import { Alert, Button, Checkbox, IconButton, Palette, Panel, Segmented, Spinner } from '$lib/ds';
 	import { t as core } from '$lib/i18n';
 	import Placing from './Placing.svelte';
-	import { bases, edges, finishes, platforms, reaches, stairDepths, stairSteps, stairWidths, tools, ways, type Base, type Brought, type Copied, type Edge, type Finish, type Footing, type Refusal, type Stairs, type Tool } from './protocol';
+	import { bases, edges, finishes, platforms, reaches, stairDepths, stairSteps, stairWidths, tools, ways, type Base, type Brought, type Busy, type Copied, type Edge, type Finish, type Footing, type Refusal, type Stairs, type Tool } from './protocol';
 	import { t } from './words';
 
 	// Building: a button in the bottom right corner, and the panel it opens
@@ -12,8 +12,8 @@
 	// what the tool in hand works with. The platform tool: the size of the
 	// platform and the bases it is laid on. The stairs tool: the way they go,
 	// their measures, and the two ways they are made. The volume tool: a copy of what
-	// stands around the body, to place again or save to a file, a build opened
-	// from one, and the volume under the body, to open with nothing in it or
+	// stands around the body, to place again, save to a file or see alone; a
+	// build brought from one's own spaces or from a file; and the volume under the body, to open with nothing in it or
 	// to delete. A build in hand to be placed takes the panel until it stands
 	// or is let go. Then the material a stroke or a platform lays: the palette
 	// shows every colour in the finish and with the edge picked, as it will be
@@ -47,7 +47,7 @@
 		/** The build in hand to be placed, null when there is none. */
 		brought: Brought | null;
 		/** What is under way with the copy or the build. */
-		busy: 'copy' | 'save' | 'open' | 'stand' | null;
+		busy: Busy;
 		/** Whether the world did not give a file the copy shows, or take one the build brings. */
 		failed: 'unread' | 'unsent' | null;
 		/** Whether the link to the world dropped: nothing is asked of it until it is back. */
@@ -69,10 +69,14 @@
 		oncopy: (parts: boolean) => void;
 		/** Save what was copied to a file. */
 		onsave: () => void;
+		/** Keep what was copied as a new space of the person's. Absent where none can be. */
+		onkeep?: () => void;
 		/** See what was copied alone, in a page of its own. */
 		onalone: () => void;
 		/** Open a build saved to a file. */
 		onopenfile: (file: File) => void;
+		/** Choose a space of the person's to bring. Absent where none can be. */
+		onspace?: () => void;
 		/** Take what was copied in hand, to place it. */
 		onbring: () => void;
 		onturn: (quarters: number) => void;
@@ -121,8 +125,10 @@
 		onreach,
 		oncopy,
 		onsave,
+		onkeep,
 		onalone,
 		onopenfile,
+		onspace,
 		onbring,
 		onturn,
 		onshift,
@@ -237,9 +243,16 @@
 					<Segmented options={reachOptions} value={String(reach ?? '')} label={t('copy.around')} onselect={(value) => onreach(Number(value))} />
 					<Checkbox checked={withItems} onchange={setItems}>{t('copy.items')}</Checkbox>
 					<div class="pair">
-						<Button variant="ghost" type="button" disabled={reach === null || busy === 'save'} loading={busy === 'copy'} onclick={() => oncopy(withItems)}>{t('copy')}</Button>
+						<Button variant="ghost" type="button" disabled={reach === null || busy === 'save' || busy === 'keep'} loading={busy === 'copy'} onclick={() => oncopy(withItems)}>{t('copy')}</Button>
 						<Button variant="ghost" type="button" disabled={!copied || busy !== null} onclick={onbring}>{t('copy.bring')}</Button>
 					</div>
+					{#if onkeep}
+						<Button variant="ghost" type="button" disabled={!copied || (busy !== null && busy !== 'keep')} loading={busy === 'keep'} onclick={onkeep}>{t('copy.keep')}</Button>
+					{/if}
+					<Button variant="ghost" type="button" disabled={!copied || busy === 'keep'} loading={busy === 'save'} onclick={onsave}>{t('copy.save')}</Button>
+					{#if !alone}
+						<Button variant="ghost" type="button" disabled={!copied || busy !== null} onclick={onalone}>{t('alone.open')}</Button>
+					{/if}
 					{#if copied}
 						<p role="status">{t('copy.holds', { cells: copied.cells, parts: copied.parts })}</p>
 						{#if copied.cut}<Alert variant="info">{t('copy.cut')}</Alert>{/if}
@@ -247,12 +260,11 @@
 					{/if}
 				</section>
 				<section>
-					<h3>{t('bring.file')}</h3>
-					<Button variant="ghost" type="button" disabled={busy !== null && busy !== 'open'} loading={busy === 'open'} onclick={() => picker?.click()}>{t('bring.open')}</Button>
-					<Button variant="ghost" type="button" disabled={!copied} loading={busy === 'save'} onclick={onsave}>{t('copy.save')}</Button>
-					{#if !alone}
-						<Button variant="ghost" type="button" disabled={!copied || busy !== null} onclick={onalone}>{t('alone.open')}</Button>
+					<h3>{t('bring')}</h3>
+					{#if onspace}
+						<Button variant="ghost" type="button" disabled={busy !== null && busy !== 'space'} loading={busy === 'space'} onclick={onspace}>{t('bring.space')}</Button>
 					{/if}
+					<Button variant="ghost" type="button" disabled={busy !== null && busy !== 'open'} loading={busy === 'open'} onclick={() => picker?.click()}>{t('bring.file')}</Button>
 					<input bind:this={picker} type="file" accept=".build" hidden onchange={chosen} />
 				</section>
 				<section>
