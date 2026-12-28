@@ -1186,18 +1186,6 @@ impl Host<'_> {
         self.lent.history.did(Owner::Cells, ask);
     }
 
-    /// Closes the volume over a column of a seat: what was built in it goes
-    /// with it, and its plot is nature again. A change like any other, taken
-    /// back as one. `Ok(false)` where no volume stands.
-    pub fn close(&mut self, seat: Seat, point: SurfacePoint) -> Result<bool, Refusal> {
-        self.permitted()?;
-        let closed = self.lent.cells.close(seat, point);
-        if closed {
-            self.did_cells();
-        }
-        Ok(closed)
-    }
-
     /// Whether a part may stand on a seat as its pose says.
     pub fn fits(&self, seat: Seat, part: &Part) -> bool {
         self.sound(seat, part).is_ok()
@@ -1283,28 +1271,26 @@ impl Host<'_> {
         self.lent.alone.as_ref().is_none_or(Alone::walks)
     }
 
-    /// Closes the volume over a column of a seat with all the parts whose
-    /// middle is in it, as one change: how it ended is said as a build's
-    /// is, by [`Host::take_brought`]. False when none stands there.
-    pub fn clear(&mut self, seat: Seat, point: SurfacePoint) -> Result<bool, Refusal> {
+    /// Empties every cell over a box of columns of a seat, at any height, if
+    /// one is given, and takes away some parts, whoever made them, as one
+    /// change. A volume left with nothing in it is closed, and its plot is
+    /// nature again. How it ended is said as a build's is, by
+    /// [`Host::take_brought`].
+    pub fn raze(
+        &mut self,
+        seat: Seat,
+        cells: Option<Span>,
+        parts: &[PartId],
+    ) -> Result<(), Refusal> {
         self.permitted()?;
-        let Some(room) = self.lent.cells.bounds_over(seat, point) else {
-            return Ok(false);
-        };
-        let within = |part: &Part| room.contains(part.pose.at.map(|n| n.floor() as i32));
-        let parts = self.lent.parts.all();
-        let parts: Vec<PartId> = parts
-            .filter(|(_, on, part)| *on == seat && within(part))
-            .map(|(id, _, _)| id)
-            .collect();
         let on = bring::Ground {
             generator: self.lent.generator,
             cells: self.lent.cells,
             parts: self.lent.parts,
             history: self.lent.history,
         };
-        self.lent.bringing.clear(seat, point, &parts, on);
-        Ok(true)
+        self.lent.bringing.raze(seat, cells, parts, on);
+        Ok(())
     }
 
     /// Takes away all of a build seen alone that stands under a height, its

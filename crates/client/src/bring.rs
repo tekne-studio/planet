@@ -3,8 +3,8 @@
 //! Landed whole, it is one change of the one history. Refused on the way,
 //! what landed of it is taken back, and the world is as it was.
 //!
-//! A volume closed with all that stands in it goes the same way: the volume,
-//! then its parts, as one change.
+//! What stands over a box of columns is razed the same way: the cells, then
+//! the parts, as one change.
 //!
 //! Nothing else is changed by this hand meanwhile, so what the world joins to
 //! the last op is always the op before.
@@ -12,8 +12,7 @@
 use std::collections::VecDeque;
 
 use part::{Part, PartId};
-use topology::SurfacePoint;
-use voxel::{Cell, pack};
+use voxel::{Cell, Span, pack};
 use worldgen::Generator;
 
 use crate::cells::{Cells, Seat};
@@ -41,14 +40,14 @@ const LAY_PLOTS: usize = 4;
 enum Step {
     Lay(Vec<([i32; 3], Vec<Cell>)>),
     Place(Vec<Part>),
-    Close(SurfacePoint),
+    Raze(Span),
     Remove(Vec<PartId>),
 }
 
 impl Step {
     fn owner(&self) -> Owner {
         match self {
-            Step::Lay(_) | Step::Close(_) => Owner::Cells,
+            Step::Lay(_) | Step::Raze(_) => Owner::Cells,
             Step::Place(_) | Step::Remove(_) => Owner::Parts,
         }
     }
@@ -87,11 +86,13 @@ impl Bringing {
         self.start(seat, steps(build), on);
     }
 
-    /// Starts to close the volume over a column of a seat, with some parts.
-    pub fn clear(&mut self, seat: Seat, over: SurfacePoint, parts: &[PartId], on: Ground<'_>) {
+    /// Starts to raze the cells over a box of columns of a seat, if one is
+    /// given, and some parts.
+    pub fn raze(&mut self, seat: Seat, cells: Option<Span>, parts: &[PartId], on: Ground<'_>) {
         let parts = parts.chunks(seat::PLACE_PARTS);
         let parts = parts.map(|some| Step::Remove(some.to_vec()));
-        let steps = core::iter::once(Step::Close(over)).chain(parts).collect();
+        let cells = cells.map_or_else(Vec::new, |span| razes(seat, span, on.cells));
+        let steps = cells.into_iter().map(Step::Raze).chain(parts).collect();
         self.start(seat, steps, on);
     }
 
@@ -119,10 +120,7 @@ impl Bringing {
             self.waiting = match step {
                 Step::Lay(chunks) => on.cells.lay(on.generator, seat, chunks, joins),
                 Step::Place(parts) => on.parts.place_all(on.generator, seat, &parts, joins),
-                Step::Close(over) => {
-                    on.cells.close(seat, over);
-                    on.cells.last_ask()
-                }
+                Step::Raze(span) => on.cells.raze(seat, span, joins),
                 Step::Remove(parts) => on.parts.remove_all(&parts, joins),
             };
             self.landed.push(owner);
@@ -208,9 +206,100 @@ fn steps(build: Brought) -> VecDeque<Step> {
     steps
 }
 
+/// The boxes of columns a raze of one is asked in, each with no more chunks
+/// than an op carries.
+fn razes(seat: Seat, span: Span, cells: &Cells) -> Vec<Span> {
+    let solid = cells.stored(seat, span);
+    let solid = solid.filter(|(_, cells)| cells.iter().any(|cell| !cell.is_air()));
+    let held: Vec<(Span, usize)> = solid
+        .map(|(held, cells)| (held, pack(&cells).len()))
+        .collect();
+    if held.is_empty() {
+        return vec![span];
+    }
+    let mut boxes = Vec::new();
+    halve(span, held, &mut boxes);
+    // A volume with nothing in it goes with the box it is in, and there may
+    // be one where no box is left.
+    let bare = |empty: &Span| boxes.iter().all(|span| span.meet(*empty).is_none());
+    let bare: Vec<Span> = cells.empties(seat, span).filter(bare).collect();
+    boxes.extend(bare);
+    boxes
+}
+
+/// Cuts a box of columns along the edges of chunks until no piece has more of
+/// some chunks, each with the bytes it packs to, than an op carries, and keeps
+/// those that have any.
+fn halve(span: Span, held: Vec<(Span, usize)>, boxes: &mut Vec<Span>) {
+    const SIDE: i32 = voxel::CHUNK as i32;
+    if held.is_empty() {
+        return;
+    }
+    let chunks = [0, 1].map(|axis| {
+        let [low, high] = [span.min[axis], span.max[axis]].map(|n| n.div_euclid(SIDE));
+        [low, high - low + 1]
+    });
+    let axis = usize::from(chunks[1][1] > chunks[0][1]);
+    let [low, wide] = chunks[axis];
+    // One column of chunks is as high as a volume is, which an op carries.
+    let bytes: usize = held.iter().map(|(_, bytes)| bytes).sum();
+    if wide == 1 || (held.len() <= seat::LAY_CHUNKS && bytes <= LAY_BYTES) {
+        return boxes.push(span);
+    }
+    let edge = (low + wide / 2) * SIDE;
+    let (mut near, mut far) = (span, span);
+    (near.max[axis], far.min[axis]) = (edge - 1, edge);
+    let (before, after) = held
+        .into_iter()
+        .partition(|(held, _)| held.max[axis] < edge);
+    halve(near, before, boxes);
+    halve(far, after, boxes);
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_raze_goes_in_boxes_an_op_carries_that_miss_no_chunk_and_share_none() {
+        // A floor of chunks ten high under one end of a box that starts and
+        // ends inside a chunk.
+        let span = Span::between([-120, 8, 0], [135, 263, 0]);
+        let chunk = |x: i32, y: i32, z: i32| {
+            Span::between(
+                [x * 16, y * 16, z * 16],
+                [x * 16 + 15, y * 16 + 15, z * 16 + 15],
+            )
+        };
+        let held: Vec<Span> = (-8..4)
+            .flat_map(|x| (0..17).flat_map(move |y| (0..10).map(move |z| chunk(x, y, z))))
+            .collect();
+        let mut boxes = Vec::new();
+        let weighed = held.iter().map(|&held| (held, 100)).collect();
+        halve(span, weighed, &mut boxes);
+        assert!(boxes.len() > 1);
+        let over = |span: &Span, chunk: &Span| {
+            let on = |axis: usize| {
+                span.min[axis] <= chunk.max[axis] && chunk.min[axis] <= span.max[axis]
+            };
+            on(0) && on(1)
+        };
+        for held in &held {
+            assert_eq!(boxes.iter().filter(|span| over(span, held)).count(), 1);
+        }
+        for span in &boxes {
+            let chunks = held.iter().filter(|held| over(span, held)).count();
+            assert!((1..=seat::LAY_CHUNKS).contains(&chunks), "{chunks}");
+        }
+        // Heavy ones go fewer at a time.
+        let mut heavy = Vec::new();
+        let weighed = held.iter().map(|&held| (held, LAY_BYTES / 64)).collect();
+        halve(span, weighed, &mut heavy);
+        assert!(heavy.len() > boxes.len());
+        for span in &heavy {
+            assert!(held.iter().filter(|held| over(span, held)).count() <= 64);
+        }
+    }
 
     #[test]
     fn a_build_goes_plot_by_plot_a_few_at_a_time() {

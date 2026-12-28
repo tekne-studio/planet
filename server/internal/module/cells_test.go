@@ -193,8 +193,10 @@ func TestAVolumeIsClosedAndStandsAgainWhenThatIsTakenBack(t *testing.T) {
 	web := founded(t, dir, world.LevelAdmin)
 	a, _ := dial(t, web)
 	a.stands(0)
-	shut := &cells.Close{Seat: seat()}
-	a.asks(1, "close", shut)
+	plotOf := func(n float64) int32 { return int32(n) >> 6 << 6 }
+	x0, y0 := plotOf(atU), plotOf(atV)
+	raze := &cells.Raze{Seat: seat(), X0: x0, Y0: y0, X1: x0 + 63, Y1: y0 + 63}
+	a.asks(1, "raze", raze)
 	if code := a.answered(1); code != "volume" {
 		t.Fatalf("there is no volume to close yet: %q", code)
 	}
@@ -210,21 +212,22 @@ func TestAVolumeIsClosedAndStandsAgainWhenThatIsTakenBack(t *testing.T) {
 	}
 
 	// Closed, whoever is near is told it is gone, and a look finds nothing.
-	shut.PlotX, shut.PlotY = stood.PlotX, stood.PlotY
-	a.asks(4, "close", shut)
+	a.asks(4, "raze", raze)
 	var seen cells.Seen
 	a.told("seen", &seen)
 	if code := a.answered(4); code != "" || len(seen.Gone) != 1 || len(seen.Volumes) != 0 {
 		t.Fatalf("the volume is closed: %q %v", code, &seen)
 	}
 
-	// Taken back, it stands again as it was, and is shown whole.
+	// Taken back, it stands again as it was, and what it held is told.
 	a.asks(5, "take_back", &cells.TakeBack{})
-	a.told("seen", &seen)
-	if code := a.answered(5); code != "" || len(seen.Volumes) != 1 || len(seen.Volumes[0].Chunks) != 1 {
-		t.Fatalf("the volume stands again: %q %v", code, &seen)
+	a.told("opened", &opened)
+	var laid cells.Laid
+	a.told("laid", &laid)
+	if code := a.answered(5); code != "" || len(laid.Chunks) != 1 {
+		t.Fatalf("the volume stands again: %q %v", code, &laid)
 	}
-	if again := seen.Volumes[0].Stood; again.Low != stood.Low || again.Height != stood.Height || again.Version != 2 {
+	if again := opened.Stood; again.Low != stood.Low || again.Height != stood.Height || again.Version <= seen.Gone[0].Version {
 		t.Fatalf("where it stood, at a version nobody holds: %v", again)
 	}
 
@@ -237,7 +240,7 @@ func TestAVolumeIsClosedAndStandsAgainWhenThatIsTakenBack(t *testing.T) {
 	if len(seen.Volumes) != 1 || len(seen.Volumes[0].Chunks) != 1 {
 		t.Fatalf("it is kept: %v", &seen)
 	}
-	b.asks(2, "close", shut)
+	b.asks(2, "raze", raze)
 	if code := b.answered(2); code != "level" {
 		t.Fatalf("a visitor closes nothing: %q", code)
 	}

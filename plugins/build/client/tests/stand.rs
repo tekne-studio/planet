@@ -673,15 +673,21 @@ fn a_build_of_many_ops_is_one_change_or_none() {
     assert_eq!(solid(world.client(a), seat).len(), cells);
 }
 
+/// What was last said to stand within reach of a client.
+fn within(world: &mut World, at: usize) -> Value {
+    let said = heard(world, at, "within");
+    said.last().expect("said")["now"].clone()
+}
+
 #[test]
-fn a_volume_is_closed_with_what_stands_in_it_and_comes_back_whole() {
+fn what_a_copy_would_take_is_counted_deleted_and_comes_back_whole() {
     let mut world = World::found();
     let a = world.enter(Level::Builder, LAND);
     let b = world.enter(Level::Builder, LAND);
     world.live(0.5);
     build_there(&mut world, a);
     let feet = host(&mut world, a).feet();
-    // One more, out of the volume: it stays whatever goes.
+    // One more, past the reach: it stays whatever goes.
     let mut out = *host(&mut world, a).parts().all().next().unwrap().2;
     out.pose.at[0] += 64.0;
     out.shape = Shape::Image(PICTURE);
@@ -689,28 +695,71 @@ fn a_volume_is_closed_with_what_stands_in_it_and_comes_back_whole() {
     world.live(0.3);
     let count = |world: &mut World, at| host(world, at).parts().all().count();
     let cells = solid(world.client(b), feet.seat);
-    assert_eq!(count(&mut world, b), 4);
+    let left = |world: &mut World, at| {
+        let cells = solid(world.client(at), feet.seat).len();
+        (cells, count(world, at))
+    };
+    let whole = (cells.len(), 4);
+    assert_eq!(left(&mut world, b), whole);
 
-    // Alone, the volume leaves its parts where they are.
-    ask(&mut world, a, json!({"type": "build.close"}));
-    world.live(0.3);
-    assert_eq!(
-        (
-            solid(world.client(b), feet.seat).len(),
-            count(&mut world, b)
-        ),
-        (0, 4)
+    ask(
+        &mut world,
+        a,
+        json!({"type": "build.take", "tool": "volume"}),
     );
-    ask(&mut world, a, json!({"type": "build.undo"}));
-    world.live(1.5);
+    ask(&mut world, a, json!({"type": "build.reach", "reach": 32}));
+    world.live(0.3);
+    let stands = json!({
+        "cells": cells.len(), "parts": 1, "landmarks": 1, "portals": 1, "empty": 0
+    });
+    assert_eq!(within(&mut world, a), stands);
+    ask(&mut world, a, json!({"type": "build.copy"}));
+    world.live(0.3);
+    let copied = heard(&mut world, a, "copied");
+    assert_eq!(
+        (&copied[0]["cells"], &copied[0]["parts"]),
+        (&stands["cells"], &stands["parts"]),
+        "a copy with that reach takes the same"
+    );
 
-    ask(&mut world, a, json!({"type": "build.close", "parts": true}));
+    // The cells alone leave the parts where they are, and their volume goes.
+    let raze =
+        |cells: bool, parts: bool| json!({"type": "build.raze", "cells": cells, "parts": parts});
+    let undo = json!({"type": "build.undo"});
+    ask(&mut world, a, raze(true, false));
     world.live(0.5);
-    for at in [a, b] {
-        assert!(solid(world.client(at), feet.seat).is_empty());
-        assert_eq!(count(&mut world, at), 1);
+    assert_eq!(left(&mut world, b), (0, 4));
+    assert!(!world.client(b).cells().covers(feet.seat, feet.point));
+    // With no cell near, the parts are found all the same.
+    let now = within(&mut world, a);
+    assert_eq!((&now["cells"], &now["landmarks"]), (&json!(0), &json!(1)));
+    ask(&mut world, a, raze(true, true));
+    world.live(0.5);
+    assert_eq!(left(&mut world, b), (0, 1));
+    ask(&mut world, a, raze(true, true));
+    assert_eq!(heard(&mut world, a, "refused")[0]["reason"], "empty");
+    for _ in 0..2 {
+        ask(&mut world, a, undo.clone());
+        world.live(1.5);
     }
-    ask(&mut world, a, json!({"type": "build.undo"}));
+    assert_eq!(left(&mut world, b), whole);
+
+    // The parts alone leave the cells.
+    ask(&mut world, a, raze(false, true));
+    world.live(0.5);
+    assert_eq!(left(&mut world, b), (cells.len(), 1));
+    ask(&mut world, a, undo.clone());
+    world.live(1.5);
+    world.client(a).drain_events();
+
+    // Both at once are one change, taken back and put back as one.
+    ask(&mut world, a, raze(true, true));
+    world.live(0.5);
+    assert_eq!(heard(&mut world, a, "razed").len(), 1);
+    for at in [a, b] {
+        assert_eq!(left(&mut world, at), (0, 1));
+    }
+    ask(&mut world, a, undo.clone());
     world.live(1.5);
     for at in [a, b] {
         assert_eq!(solid(world.client(at), feet.seat), cells);
@@ -718,21 +767,41 @@ fn a_volume_is_closed_with_what_stands_in_it_and_comes_back_whole() {
     }
     ask(&mut world, a, json!({"type": "build.redo"}));
     world.live(1.5);
-    assert_eq!(
-        (
-            solid(world.client(b), feet.seat).len(),
-            count(&mut world, b)
-        ),
-        (0, 1)
-    );
+    assert_eq!(left(&mut world, b), (0, 1));
 
     // Refused half way, all of it stands.
-    ask(&mut world, a, json!({"type": "build.undo"}));
+    ask(&mut world, a, undo);
     world.live(1.5);
     world.refuses = Some("remove_all");
-    ask(&mut world, a, json!({"type": "build.close", "parts": true}));
+    ask(&mut world, a, raze(true, true));
     world.live(1.5);
     assert_eq!(heard(&mut world, a, "refused").len(), 1);
     assert_eq!(solid(world.client(a), feet.seat), cells);
     assert_eq!(count(&mut world, a), 4);
+}
+
+#[test]
+fn a_reach_cuts_through_a_volume_and_leaves_what_is_past_it() {
+    let mut world = World::found();
+    let a = world.enter(Level::Builder, LAND);
+    world.live(0.5);
+    let seat = host(&mut world, a).feet().seat;
+    let cells = slab(&mut world, a);
+    world.live(1.0);
+    host(&mut world, a).take_brought();
+    ask(
+        &mut world,
+        a,
+        json!({"type": "build.take", "tool": "volume"}),
+    );
+    ask(&mut world, a, json!({"type": "build.reach", "reach": 32}));
+    world.live(0.5);
+    let reached = within(&mut world, a)["cells"].as_u64().unwrap() as usize;
+    assert!(reached > 0 && reached < cells, "{reached} of {cells}");
+    ask(&mut world, a, json!({"type": "build.raze"}));
+    world.live(1.0);
+    assert_eq!(solid(world.client(a), seat).len(), cells - reached);
+    ask(&mut world, a, json!({"type": "build.undo"}));
+    world.live(1.0);
+    assert_eq!(solid(world.client(a), seat).len(), cells);
 }

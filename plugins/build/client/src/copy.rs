@@ -11,6 +11,7 @@ use part::Part;
 use topology::SurfacePoint;
 use voxel::{Cell, Span};
 
+use crate::raze::parts_over;
 use crate::stand::Stood;
 use crate::{Refusal, level};
 
@@ -131,13 +132,9 @@ impl Copying {
             }
         }
         // A part goes when its anchor is in the box: a part is never cut.
-        let taken: Vec<(PartId, Part)> = parts
-            .all()
-            .filter(|(_, on, part)| {
-                let [u, v, _] = part.pose.at;
-                goes(part) && *on == seat && span.contains([span_floor(u), span_floor(v), 0])
-            })
-            .map(|(id, _, part)| {
+        let taken: Vec<(PartId, Part)> = parts_over(seat, span, host)
+            .filter(|(_, part)| goes(part))
+            .map(|(id, part)| {
                 let mut part = *part;
                 part.pose.at = [0, 1, 2].map(|i| part.pose.at[i] - f64::from(origin[i]));
                 // A portal says its landmark by the name everyone knows it

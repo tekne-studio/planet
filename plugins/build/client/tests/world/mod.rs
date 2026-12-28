@@ -191,7 +191,7 @@ impl World {
             "open",
             "change",
             "lay",
-            "close",
+            "raze",
             "take_back",
             "put_back",
             "place",

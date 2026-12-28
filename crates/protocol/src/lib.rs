@@ -57,7 +57,7 @@ pub mod cells {
     pub const OPEN: &str = "open";
     pub const CHANGE: &str = "change";
     pub const LAY: &str = "lay";
-    pub const CLOSE: &str = "close";
+    pub const RAZE: &str = "raze";
     pub const TAKE_BACK: &str = "take_back";
     pub const PUT_BACK: &str = "put_back";
     pub const LOOK: &str = "look";

@@ -488,14 +488,172 @@ fn taking_back_leaves_what_someone_else_changed_since() {
     assert_eq!(stage.refused.as_deref(), Some("none"));
 }
 
-fn close(cells: &mut Cells, stage: &mut Stage, session: u32, point: SurfacePoint) {
-    let [plot_x, plot_y] = seat::plot_of(point);
-    let close = wire::Close {
-        seat: seat_of(point),
-        plot_x,
-        plot_y,
+/// Razes the plot a point is on, whole.
+fn raze(cells: &mut Cells, stage: &mut Stage, session: u32, point: SurfacePoint) {
+    let [x, y] = seat::plot_of(point).map(|n| n << PLOT_BITS);
+    let side = (1 << PLOT_BITS) - 1;
+    raze_over(cells, stage, session, point, [x, y], [x + side, y + side]);
+}
+
+fn raze_over(
+    cells: &mut Cells,
+    stage: &mut Stage,
+    session: u32,
+    point: SurfacePoint,
+    [x0, y0]: [i32; 2],
+    [x1, y1]: [i32; 2],
+) {
+    let seat = seat_of(point);
+    let raze = wire::Raze {
+        seat,
+        x0,
+        y0,
+        x1,
+        y1,
+        joins: false,
     };
-    ask(cells, stage, session, wire::CLOSE, &close);
+    ask(cells, stage, session, wire::RAZE, &raze);
+}
+
+#[test]
+fn a_raze_empties_a_box_of_columns_across_volumes_and_closes_those_left_with_nothing() {
+    let (mut stage, point) = stage();
+    let mut cells = Cells::default();
+    let (span, chunks) = bar(&stage, point, 9);
+    lay(&mut cells, &mut stage, point, &chunks, false);
+    assert_eq!(stage.refused, None);
+    let volumes = |stage: &Stage| {
+        let kept = stage.store.keys().filter(|key| key[0] == b'v');
+        kept.count()
+    };
+    let stood = volumes(&stage);
+    assert!(stood >= 2, "over several plots: {stood}");
+    let whole = stage.store.clone();
+    let solid = |cells: &mut Cells, stage: &mut Stage| {
+        let shown = shown(cells, stage, 1, span);
+        let columns = span.cells().zip(shown);
+        columns
+            .filter(|(_, cell)| !cell.is_air())
+            .map(|(at, _)| at[0])
+            .collect::<BTreeSet<i32>>()
+    };
+    let all = solid(&mut cells, &mut stage);
+
+    // Its last columns stay, and nothing else does.
+    let (low, high) = (span.min, span.max);
+    let last = [high[0] - 5, high[1]];
+    raze_over(&mut cells, &mut stage, 1, point, [low[0], low[1]], last);
+    assert_eq!(stage.refused, None);
+    let left = solid(&mut cells, &mut stage);
+    assert_eq!(left, (high[0] - 4..=high[0]).collect());
+    assert_eq!(volumes(&stage), 1, "the one that still holds some");
+
+    // One change, taken back whole and put back whole.
+    take_back(&mut cells, &mut stage);
+    assert_eq!(solid(&mut cells, &mut stage), all);
+    assert_eq!(volumes(&stage), stood);
+    let chunks_of = |store: &BTreeMap<Vec<u8>, Vec<u8>>| {
+        let kept = store.iter().filter(|(key, _)| key[0] == b'c');
+        kept.map(|(key, cells)| (key.clone(), cells.clone()))
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(chunks_of(&stage.store), chunks_of(&whole));
+    ask(&mut cells, &mut stage, 1, wire::PUT_BACK, &wire::PutBack {});
+    assert_eq!(solid(&mut cells, &mut stage), left);
+    assert_eq!(volumes(&stage), 1);
+
+    // Two that join are one weight, and a part that finds nothing lands.
+    take_back(&mut cells, &mut stage);
+    let half = [low[0] + 10, high[1]];
+    raze_over(&mut cells, &mut stage, 1, point, [low[0], low[1]], half);
+    let rest = wire::Raze {
+        seat: seat_of(point),
+        x0: half[0] + 1,
+        y0: low[1],
+        x1: last[0],
+        y1: last[1],
+        joins: true,
+    };
+    for _ in 0..2 {
+        ask(&mut cells, &mut stage, 1, wire::RAZE, &rest);
+        assert_eq!(stage.refused, None);
+    }
+    assert_eq!(solid(&mut cells, &mut stage), left);
+    let history = &cells.histories[&1];
+    assert!(history.laid().is_some_and(|bytes| bytes > 0));
+
+    // Turned about, or wider than a raze goes, it is refused.
+    raze_over(&mut cells, &mut stage, 1, point, last, [low[0], low[1]]);
+    assert_eq!(stage.refused.as_deref(), Some("message"));
+    let far = [low[0] + RAZE as i32, low[1]];
+    raze_over(&mut cells, &mut stage, 1, point, [low[0], low[1]], far);
+    assert_eq!(stage.refused.as_deref(), Some("reach"));
+    assert_eq!(solid(&mut cells, &mut stage), left);
+}
+
+#[test]
+fn a_raze_that_no_undo_could_bring_back_is_refused_whole() {
+    let (mut stage, point) = stage();
+    let mut cells = Cells::default();
+    // Slabs of every colour at once, which pack to more bytes than the cells
+    // of a building do.
+    let (span, _) = bar(&stage, point, 1);
+    let [x, y] = seat::plot_of(point).map(|n| n << PLOT_BITS);
+    let z = span.min[2].div_euclid(CHUNK as i32) * CHUNK as i32 + CHUNK as i32;
+    let side = CHUNK as i32;
+    let mixed: Vec<Cell> = (0..CHUNK_CELLS)
+        .map(|n| Cell::solid((n * 7 % 31) as u8))
+        .collect();
+    let packed = pack(&mixed);
+    let layers = (HISTORY_BYTES / packed.len()).div_ceil(64) as i32 + 1;
+    for layer in 0..layers {
+        let chunks = (0..64).map(|n| wire::Chunk {
+            x: x + n % 8 * side,
+            y: y + n / 8 * side,
+            z: z + layer * side,
+            cells: packed.clone(),
+        });
+        lay(
+            &mut cells,
+            &mut stage,
+            point,
+            &chunks.collect::<Vec<_>>(),
+            false,
+        );
+        assert_eq!(stage.refused, None);
+    }
+    let whole = stage.store.clone();
+    // All at once is more chunks than an op carries, and in parts that join
+    // it is more than is kept of one change.
+    stage.told.clear();
+    raze_over(&mut cells, &mut stage, 1, point, [x, y], [x + 127, y + 127]);
+    assert_eq!(stage.refused.as_deref(), Some("size"));
+    assert!(stage.store == whole && stage.told.is_empty());
+    let part = |column: i32| wire::Raze {
+        seat: seat_of(point),
+        x0: x + column * side,
+        y0: y,
+        x1: x + column * side + side - 1,
+        y1: y + 127,
+        joins: column > 0,
+    };
+    let landed = (0..8).take_while(|&column| {
+        ask(&mut cells, &mut stage, 1, wire::RAZE, &part(column));
+        stage.refused.is_none()
+    });
+    let landed = landed.count();
+    assert_eq!(stage.refused.as_deref(), Some("size"));
+    assert!((1..8).contains(&landed), "{landed}");
+    for _ in 0..landed {
+        take_back(&mut cells, &mut stage);
+        assert_eq!(stage.refused, None);
+    }
+    let chunks = |store: &BTreeMap<Vec<u8>, Vec<u8>>| {
+        let kept = store.iter().filter(|(key, _)| key[0] == b'c');
+        kept.map(|(key, cells)| (key.clone(), cells.clone()))
+            .collect::<Vec<_>>()
+    };
+    assert!(chunks(&stage.store) == chunks(&whole));
 }
 
 #[test]
@@ -503,7 +661,7 @@ fn a_volume_is_closed_and_stands_again_when_that_is_taken_back() {
     let (mut stage, point) = stage();
     let mut cells = Cells::default();
     // Where no volume stands there is none to close.
-    close(&mut cells, &mut stage, 1, point);
+    raze(&mut cells, &mut stage, 1, point);
     assert_eq!(stage.refused.as_deref(), Some("volume"));
 
     open(&mut cells, &mut stage, 1, point);
@@ -518,7 +676,7 @@ fn a_volume_is_closed_and_stands_again_when_that_is_taken_back() {
     // Closed, the store holds nothing of it, and who is near is told it is
     // gone: the one far along the sector hears nothing.
     stage.told.clear();
-    close(&mut cells, &mut stage, 1, point);
+    raze(&mut cells, &mut stage, 1, point);
     assert_eq!(stage.refused, None);
     assert!(stage.store.is_empty());
     let (kind, payload, to) = stage.told.last().unwrap();
@@ -530,8 +688,8 @@ fn a_volume_is_closed_and_stands_again_when_that_is_taken_back() {
     let told = seen(&mut cells, &mut stage, 1, gone.clone());
     assert_eq!(told[0].gone, gone);
 
-    // Taken back, it stands as it was, shown whole to who is near, at a
-    // version no client holds.
+    // Taken back, it stands as it was, shown to who is near, at a version
+    // no client holds.
     stage.told.clear();
     ask(
         &mut cells,
@@ -541,11 +699,12 @@ fn a_volume_is_closed_and_stands_again_when_that_is_taken_back() {
         &wire::TakeBack {},
     );
     assert_eq!(stage.refused, None);
-    let (kind, payload, to) = stage.told.last().unwrap();
-    assert_eq!((kind.as_str(), to.as_slice()), (wire::SEEN, &[1][..]));
-    let back = wire::Seen::decode(payload.as_slice()).unwrap();
-    let stood = back.volumes[0].stood.as_ref().unwrap();
-    assert_eq!(stood.version, gone[0].version + 1);
+    let kinds: Vec<&str> = stage.told.iter().map(|(kind, ..)| kind.as_str()).collect();
+    assert_eq!(kinds, [wire::OPENED, wire::LAID]);
+    let (_, payload, to) = &stage.told[0];
+    assert_eq!(to.as_slice(), &[1][..]);
+    let back = wire::Opened::decode(payload.as_slice()).unwrap();
+    assert_eq!(back.stood.unwrap().version, gone[0].version + 1);
     let paints = |cells: Vec<Cell>| cells.iter().map(|cell| cell.paint()).collect::<Vec<_>>();
     assert_eq!(paints(shown(&mut cells, &mut stage, 1, row)), [Some(1); 6]);
 
@@ -564,8 +723,15 @@ fn a_volume_is_closed_and_stands_again_when_that_is_taken_back() {
     assert_eq!(stage.refused, None);
     assert!(stage.store.is_empty());
 
-    // Where someone opened another since, taking it back leaves theirs.
-    open(&mut cells, &mut stage, 1, point);
+    // Where someone opened another since and built in it, taking it back
+    // leaves theirs, and brings the rest back round it.
+    open(&mut cells, &mut stage, 2, point);
+    let theirs = [Gesture::Create {
+        span: Span::cell(row.min),
+        paint: 9,
+    }];
+    change(&mut cells, &mut stage, 2, point, &theirs);
+    assert_eq!(stage.refused, None);
     ask(
         &mut cells,
         &mut stage,
@@ -573,7 +739,9 @@ fn a_volume_is_closed_and_stands_again_when_that_is_taken_back() {
         wire::TAKE_BACK,
         &wire::TakeBack {},
     );
-    assert_eq!(paints(shown(&mut cells, &mut stage, 1, row)), [None; 6]);
+    let mut back = [Some(1); 6];
+    back[0] = Some(9);
+    assert_eq!(paints(shown(&mut cells, &mut stage, 1, row)), back);
 }
 
 #[test]
@@ -583,7 +751,7 @@ fn the_cells_are_a_builders_to_change_and_anyones_to_look_at() {
     let builder = [
         wire::OPEN,
         wire::CHANGE,
-        wire::CLOSE,
+        wire::RAZE,
         wire::TAKE_BACK,
         wire::PUT_BACK,
     ];
@@ -808,6 +976,7 @@ fn a_build_laid_by_several_is_joined_or_refused_whole() {
         joins,
         chunks: Vec::new(),
         opened: Vec::new(),
+        closed: Vec::new(),
     };
     for _ in 0..HISTORY / 2 {
         history.did(kept(false));

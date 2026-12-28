@@ -13,6 +13,7 @@
 		parseOver,
 		parseRefused,
 		parseStroke,
+		parseWithin,
 		type Base,
 		type Brought,
 		type Busy,
@@ -22,7 +23,8 @@
 		type Finish,
 		type Refusal,
 		type Stairs,
-		type Tool
+		type Tool,
+		type Within
 	} from './protocol';
 
 	// Building over the world: what the plugin says is in hand, whether a
@@ -46,6 +48,8 @@
 	let refused = $state<Refusal | null>(null);
 	let history = $state({ undo: false, redo: false });
 	let reach = $state<number | null>(null);
+	// What stands within the reach shown, null while none is.
+	let within = $state.raw<Within | null>(null);
 	let copied = $state<Copied | null>(null);
 	// The cut set across what is seen alone, null while none is.
 	let cuts = $state.raw<Cuts | null>(null);
@@ -69,7 +73,10 @@
 			else if (kind === 'stroke') stroke = parseStroke(event);
 			else if (kind === 'refused') {
 				refused = parseRefused(event);
-				if (busy === 'copy' || busy === 'stand') busy = null;
+				if (busy === 'copy' || busy === 'stand' || busy === 'raze') busy = null;
+			} else if (kind === 'within') within = parseWithin(event);
+			else if (kind === 'razed') {
+				if (busy === 'raze') busy = null;
 			} else if (kind === 'cuts') cuts = parseCuts(event);
 			else if (kind === 'copied') {
 				copied = parseCopied(event);
@@ -88,7 +95,7 @@
 
 	// What was asked of the world and not answered went with the link.
 	$effect(() => {
-		if (dropped && (busy === 'copy' || busy === 'stand')) busy = null;
+		if (dropped && (busy === 'copy' || busy === 'stand' || busy === 'raze')) busy = null;
 	});
 
 	function take(next: Tool | null) {
@@ -106,8 +113,14 @@
 		seam.command('climb', { solid });
 	}
 
+	/** Shows how far around the body, and lets go of what an earlier copy held. */
 	function setReach(next: number) {
-		[refused, failed, copied, reach] = [null, null, null, next];
+		copied = null;
+		showReach(next);
+	}
+
+	function showReach(next: number) {
+		[refused, failed, reach] = [null, null, next];
 		seam.command('reach', { reach: next });
 	}
 
@@ -202,9 +215,9 @@
 		seam.command('open');
 	}
 
-	function closeVolume(parts: boolean) {
-		refused = null;
-		seam.command('close', { parts });
+	function raze(what: { cells: boolean; parts: boolean }) {
+		[refused, failed, busy] = [null, null, 'raze'];
+		seam.command('raze', what);
 	}
 </script>
 
@@ -223,6 +236,7 @@
 		{refused}
 		{history}
 		{reach}
+		{within}
 		{copied}
 		{cuts}
 		{busy}
@@ -236,6 +250,7 @@
 		onedge={(next) => seam.command('edge', { edge: next })}
 		onplatform={(side) => seam.command('platform', { side })}
 		onreach={setReach}
+		onrazereach={showReach}
 		oncopy={copy}
 		onsave={save}
 		onkeep={spaces ? keep : undefined}
@@ -256,7 +271,7 @@
 		onclimb={climb}
 		onopenvolume={openVolume}
 		onoutline={(on) => seam.command('outline', { on })}
-		onclosevolume={closeVolume}
+		onraze={raze}
 		onundo={() => seam.command('undo')}
 		onredo={() => seam.command('redo')}
 	/>

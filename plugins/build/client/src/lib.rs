@@ -20,7 +20,7 @@
 //! {"type":"build.climb","solid":false}
 //! {"type":"build.lay","base":"deck"}
 //! {"type":"build.open"}
-//! {"type":"build.close","parts":true}
+//! {"type":"build.raze","cells":true,"parts":true}
 //! {"type":"build.outline","on":true}
 //! {"type":"build.undo"}
 //! {"type":"build.redo"}
@@ -46,6 +46,8 @@
 //! {"type":"build.hand","tool":"create","paint":4,"finish":"glass","edge":"black","platform":32}
 //! {"type":"build.over","volume":true}
 //! {"type":"build.stroke","size":[12,1,5]}
+//! {"type":"build.within","now":{"cells":9120,"parts":3,"landmarks":2,"portals":1,"empty":0}}
+//! {"type":"build.razed"}
 //! {"type":"build.refused","reason":"sea"}
 //! {"type":"build.history","undo":true,"redo":false}
 //! {"type":"build.copied","cells":9120,"parts":3,"cut":false,"files":["<sha256>.webp"]}
@@ -59,12 +61,13 @@
 
 mod copy;
 mod cut;
+mod raze;
 mod stairs;
 mod stand;
 mod stroke;
 
 use build_world::Platform;
-use client::{Aim, Feet, Guide, Host, KeyAsk, Plugin, Seat, Turn};
+use client::{Aim, Feet, Guide, Host, KeyAsk, PartId, Plugin, Seat, Turn};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use topology::{BLOCK_M, SurfacePoint};
@@ -76,6 +79,7 @@ pub use voxel::{Edge, Finish};
 use copy::{Copied, Copying, REACHES};
 pub use copy::{base64, from_base64};
 use cut::{Cuts, Cutting};
+use raze::{Counting, Within};
 use stairs::{Flight, Stairs};
 pub use stand::Footing;
 use stand::{Standing, Stands, Stood};
@@ -91,8 +95,8 @@ pub use build_world::{NAME, PLATFORMS, VERSION};
 /// cells it covers. The fourth shows the slab a platform would lay where the
 /// body stands until a base is asked for, and the fifth a flight of stairs
 /// ahead of the body until it is asked for. The sixth works with what stands
-/// whole: it opens a volume and closes it, and copies what is built and
-/// stands it again.
+/// whole: it opens a volume, copies what is built and stands it again, and
+/// deletes it.
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Tool {
@@ -141,8 +145,10 @@ pub enum Refusal {
     /// Building is a builder's and an admin's, and the world named this
     /// session a lower level.
     Level,
-    /// No volume stands under the body: there is none to close.
+    /// Nothing asked to be deleted stands within reach of the body.
     Empty,
+    /// More stands within reach than one undo could bring back.
+    Much,
     /// Nothing built stands within reach of the body.
     Nothing,
     /// No flight of stairs fits ahead of the body that way.
@@ -230,11 +236,12 @@ pub const LAY: &str = "lay";
 /// `build.open`: opens the volume of the plot the body is over, where none
 /// stands, with nothing built in it: room to build in from the ground up.
 pub const OPEN: &str = "open";
-/// `build.close`: closes the volume the body is over. What was built in it
-/// goes with it and its plot is nature again: one change, taken back as one.
-/// With `parts`, every part whose middle is in it goes too, whoever placed
-/// it, in the same change; without, they stay where they are.
-pub const CLOSE: &str = "close";
+/// `build.raze`: deletes what stands within reach of the body, as far as
+/// [`REACH`] shows and at any height, whoever made it: the `cells`, the
+/// `parts`, landmarks and portals among them, or both, as one change taken
+/// back as one. A volume left with nothing in it closes, and its plot is
+/// nature again. Answered with [`RAZED`], or refused, and then all stands.
+pub const RAZE: &str = "raze";
 /// `build.undo`: takes back the last change that landed.
 pub const UNDO: &str = "undo";
 /// `build.redo`: puts back the last change taken back.
@@ -242,9 +249,10 @@ pub const REDO: &str = "redo";
 /// `build.outline`: shows the volume that would open under the body, or shows
 /// it no more. With the volume tool in hand, and where none stands.
 pub const OUTLINE: &str = "outline";
-/// `build.reach`: shows what a copy would take around the body, this many
-/// blocks each way along the ground, or with `null` shows it no more. The
-/// reach on offer nearest to it is taken, and the copy uses it.
+/// `build.reach`: shows what a copy or a raze would take around the body,
+/// this many blocks each way along the ground, or with `null` shows it no
+/// more. The reach on offer nearest to it is taken, and both use it. While it
+/// is shown, [`WITHIN`] says what stands in it.
 pub const REACH: &str = "reach";
 /// `build.copy`: copies every cell within reach of the body, and unless asked
 /// for the cells alone every part but the landmarks and the portals, which
@@ -314,8 +322,15 @@ pub const OVER: &str = "over";
 /// its seat, across, along and up, and `null` when none is drawn: what a hand
 /// counts by. Whenever that changes.
 pub const STROKE: &str = "stroke";
-/// `build.refused`: a tool, a platform, or the opening or closing of a
-/// volume was asked for and not given.
+/// `build.within`: what stands within the reach shown, as `now`: how many
+/// cells, `null` while they are counted, how many parts, landmarks and
+/// portals, and how many volumes with nothing in them. Whenever that changes,
+/// and `null` once no reach is shown.
+pub const WITHIN: &str = "within";
+/// `build.razed`: what was asked to be deleted is gone.
+pub const RAZED: &str = "razed";
+/// `build.refused`: a tool, a platform, the opening of a volume or a raze was
+/// asked for and not given.
 pub const REFUSED: &str = "refused";
 /// `build.history`: whether there is a change to take back and one to put
 /// back, whenever that changes.
@@ -402,8 +417,10 @@ fn yes() -> bool {
 }
 
 #[derive(Deserialize)]
-struct Close {
-    #[serde(default)]
+struct Raze {
+    #[serde(default = "yes")]
+    cells: bool,
+    #[serde(default = "yes")]
     parts: bool,
 }
 
@@ -521,6 +538,11 @@ struct Hand {
 #[derive(Serialize)]
 struct Over {
     volume: bool,
+}
+
+#[derive(Serialize)]
+struct Reached {
+    now: Option<Within>,
 }
 
 #[derive(Serialize)]
@@ -709,8 +731,11 @@ pub struct Build {
     lays: Option<(Span, u64, bool)>,
     /// How far around the body a copy takes, in blocks.
     reach: u32,
-    /// Whether what a copy would take is shown.
+    /// Whether what a copy or a raze would take is shown, what of it is
+    /// counted, and what was last said of it.
     reaching: bool,
+    counting: Option<Counting>,
+    within: Option<Within>,
     /// Whether the volume that would open is shown.
     outlining: bool,
     /// The cut set across what is seen alone, and what was last said of it.
@@ -737,9 +762,11 @@ pub struct Build {
     /// How the next flight of stairs is made, and the one ahead of the body.
     stairs: Stairs,
     flight: Option<Flight>,
-    /// Whether the world is doing what was asked as several ops: closing a
-    /// volume with the parts in it, or a flight of stairs.
+    /// Whether the world is doing what was asked as several ops: a raze, or
+    /// a flight of stairs.
     asked: bool,
+    /// Whether that is a raze.
+    razing: bool,
     /// The clock at the last turn, seconds.
     now_s: f64,
     /// Whether a volume stood under the body, as last said.
@@ -770,6 +797,8 @@ impl Default for Build {
             lays: None,
             reach: REACHES[1],
             reaching: false,
+            counting: None,
+            within: None,
             outlining: false,
             cutting: None,
             cuts: None,
@@ -779,6 +808,7 @@ impl Default for Build {
             stands: None,
             landing: false,
             asked: false,
+            razing: false,
             stairs: Stairs::default(),
             stood: None,
             whole: None,
@@ -939,24 +969,36 @@ impl Build {
         Ok(())
     }
 
-    /// Closes the volume the body is over, with the parts in it if asked.
-    fn close(&mut self, parts: bool, host: &mut Host<'_>) -> Result<(), Refusal> {
+    /// Deletes what stands within reach of the body: the cells, the parts, or
+    /// both.
+    fn raze(&mut self, cells: bool, parts: bool, host: &mut Host<'_>) -> Result<(), Refusal> {
         if !host.may_change() {
             return Err(Refusal::Level);
         }
+        if self.asked || self.landing {
+            return Err(Refusal::Busy);
+        }
         let feet = host.feet();
-        // What was half done in it goes with it.
+        let (seat, span) = (feet.seat, copy::around(feet, self.reach));
+        if !host.cells().come() || host.cells().wanting(seat, span) {
+            return Err(Refusal::Far);
+        }
+        let stands =
+            raze::any_cell(seat, span, host) || host.cells().empties(seat, span).next().is_some();
+        let cells = (cells && stands).then_some(span);
+        let parts: Vec<PartId> = raze::parts_over(seat, span, host)
+            .filter(|_| parts)
+            .map(|(id, _)| id)
+            .collect();
+        if cells.is_none() && parts.is_empty() {
+            return Err(Refusal::Empty);
+        }
+        // What was half done there goes with it.
         self.cancel();
         self.laying = None;
-        let closed = match parts {
-            true => host.clear(feet.seat, feet.point)?,
-            false => host.close(feet.seat, feet.point)?,
-        };
-        self.asked = parts && closed;
-        match closed {
-            true => Ok(()),
-            false => Err(Refusal::Empty),
-        }
+        host.raze(seat, cells, &parts)?;
+        (self.asked, self.razing) = (true, true);
+        Ok(())
     }
 
     /// Opens the volume of the plot the body is over, with nothing built in
@@ -1064,6 +1106,24 @@ impl Build {
         if let Some(reach) = reach {
             let nearest = REACHES.into_iter().min_by_key(|on| on.abs_diff(reach));
             self.reach = nearest.unwrap_or(REACHES[0]);
+        }
+    }
+
+    /// Counts what stands within the reach shown, up to so many chunks now,
+    /// and says it when that changed.
+    fn say_within(&mut self, host: &mut Host<'_>, chunks: Option<usize>) {
+        let shown = self.reaching && self.tool.is_some() && self.standing.is_none();
+        let within = shown.then(|| {
+            let feet = host.feet();
+            let span = copy::around(feet, self.reach);
+            raze::count(&mut self.counting, feet.seat, span, host, chunks)
+        });
+        if within.is_none() {
+            self.counting = None;
+        }
+        if within != self.within {
+            self.within = within;
+            host.emit(WITHIN, &Reached { now: within });
         }
     }
 
@@ -1286,8 +1346,12 @@ impl Build {
             && let Some(ended) = host.take_brought()
         {
             self.asked = false;
-            if let Err(code) = ended {
-                refuse(host, refused_by(&code));
+            match (core::mem::take(&mut self.razing), ended) {
+                (true, Ok(())) => host.emit(RAZED, &Empty {}),
+                (false, Ok(())) => {}
+                // One change is kept to be taken back up to a weight.
+                (true, Err(code)) if code == "size" => refuse(host, Refusal::Much),
+                (_, Err(code)) => refuse(host, refused_by(&code)),
             }
         }
         let ended = self.landing.then(|| host.take_brought()).flatten();
@@ -1510,9 +1574,9 @@ impl Plugin for Build {
                     refuse(host, reason);
                 }
             }
-            CLOSE => {
-                if let Some(Close { parts }) = read(body, host)
-                    && let Err(reason) = self.close(parts, host)
+            RAZE => {
+                if let Some(Raze { cells, parts }) = read(body, host)
+                    && let Err(reason) = self.raze(cells, parts, host)
                 {
                     refuse(host, reason);
                 }
@@ -1686,6 +1750,7 @@ impl Plugin for Build {
         self.read_ground(host, GROUND_ROWS_PER_TURN);
         self.read_copy(host, GROUND_COLUMNS_PER_TURN);
         self.guide(host, GROUND_ROWS_PER_TURN);
+        self.say_within(host, None);
         if self.tool.is_some() {
             self.say_over(host);
         }
@@ -1701,6 +1766,7 @@ impl Plugin for Build {
             || self.asked
             || self.laying.is_some()
             || self.copying.is_some()
+            || self.counting.as_ref().is_some_and(Counting::working)
             || self.survey.as_ref().is_some_and(reading)
     }
 
@@ -1713,6 +1779,7 @@ impl Plugin for Build {
         self.read_copy(host, usize::MAX);
         self.stand(host, f64::INFINITY, usize::MAX);
         self.guide(host, usize::MAX);
+        self.say_within(host, Some(usize::MAX));
         self.say_history(host);
     }
 
@@ -1720,7 +1787,7 @@ impl Plugin for Build {
         self.laying = None;
         self.copying = None;
         self.landing = false;
-        self.asked = false;
+        (self.asked, self.razing) = (false, false);
         self.put_down(host);
         self.using = false;
         self.over = false;
@@ -1736,7 +1803,7 @@ impl Plugin for Build {
         self.laying = None;
         self.copying = None;
         self.landing = false;
-        self.asked = false;
+        (self.asked, self.razing) = (false, false);
         self.using = false;
         self.over = false;
         self.cancel();

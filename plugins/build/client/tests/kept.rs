@@ -118,11 +118,10 @@ fn what_is_built_is_the_worlds() {
         .apply(seat, &[Gesture::Delete { span }]);
     assert_eq!(refused, Err(client::Refusal::Level));
 
-    // One closes the volume, and it is gone for everyone near, cells and
+    // One deletes what is built, and it is gone for everyone near, volume and
     // all. It is a change of theirs: taken back, the volume stands again for
     // everyone as it was, and put back, it is gone again.
-    world.client(a).command_json(r#"{"type":"build.close"}"#);
-    assert!(!world.client(a).cells().covers(point.sector.into(), point));
+    world.client(a).command_json(r#"{"type":"build.raze"}"#);
     world.live(0.2);
     for who in [a, b, far] {
         assert!(
@@ -149,8 +148,8 @@ fn what_is_built_is_the_worlds() {
         same(&world.here[a].client, &world.here[b].client, point),
         Some(slab + 3)
     );
-    // A visitor closes none.
-    world.client(far).command_json(r#"{"type":"build.close"}"#);
+    // A visitor deletes nothing.
+    world.client(far).command_json(r#"{"type":"build.raze"}"#);
     world.live(0.2);
     assert!(world.client(a).cells().covers(point.sector.into(), point));
 
@@ -281,7 +280,10 @@ fn what_was_seen_stands_while_the_world_is_away_and_is_put_right_when_it_is_back
     // Meanwhile one volume changes and another is closed.
     let made = world.client(a).host("build").apply(seat, &[gesture]);
     assert_eq!(made, Ok(true));
-    assert_eq!(world.client(a).host("build").close(seat, doomed), Ok(true));
+    let plot = [doomed.u, doomed.v].map(|n| (n as i32) & !63);
+    let all = Span::between([plot[0], plot[1], 0], [plot[0] + 63, plot[1] + 63, 0]);
+    let razed = world.client(a).host("build").raze(seat, Some(all), &[]);
+    assert_eq!(razed, Ok(()));
     world.live(0.5);
     assert!(world.client(b).cells().covers(seat, doomed));
 

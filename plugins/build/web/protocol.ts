@@ -1,11 +1,11 @@
 /**
  * Building's own part of the seam: the commands `build.take`, `build.paint`,
- * `build.finish`, `build.edge`, `build.platform`, `build.lay`, `build.stairs`, `build.climb`, `build.open`, `build.close`, `build.outline`,
+ * `build.finish`, `build.edge`, `build.platform`, `build.lay`, `build.stairs`, `build.climb`, `build.open`, `build.raze`, `build.outline`,
  * `build.undo`, `build.redo`, `build.reach`, `build.copy`, `build.write`, `build.read`,
  * `build.bring`, `build.turn`, `build.shift`, `build.meet`, `build.hold`,
  * `build.stand`, `build.drop` and `build.state`, and the events `build.hand`, `build.over`, `build.stroke`,
  * `build.refused`, `build.history`, `build.copied`, `build.written`,
- * `build.needs`, `build.brought` and `build.stood`, as the plugin's crate
+ * `build.needs`, `build.brought`, `build.stood`, `build.within` and `build.razed`, as the plugin's crate
  * writes them. Pure: no WASM, no DOM.
  */
 
@@ -44,7 +44,7 @@ export const stairWidths = [2, 4, 8, 16] as const;
 export const stairDepths = [1, 2, 3] as const;
 export const stairSteps = [4, 8, 16, 32] as const;
 
-/** How far around the body a copy takes, in cells of half a metre. The engine takes the nearest. */
+/** How far around the body a copy or a delete takes, in cells of half a metre. The engine takes the nearest. */
 export const reaches = [32, 64, 128, 256] as const;
 
 /** How a build brought meets the ground: on it, as low as it goes with no more ground showing in it than there was, or at the height of the feet. */
@@ -52,7 +52,7 @@ export type Footing = 'as_is' | 'pillars';
 export const footings = ['as_is', 'pillars'] as const satisfies readonly Footing[];
 
 /** Why what was asked for was not done: where the body stands, who it is, what is there, or what a file holds. */
-const refusals = ['sea', 'seam', 'high', 'low', 'level', 'empty', 'nothing', 'steps', 'far', 'size', 'busy', 'format', 'newer', 'damaged', 'world'] as const;
+const refusals = ['sea', 'seam', 'high', 'low', 'level', 'empty', 'nothing', 'steps', 'far', 'size', 'much', 'busy', 'format', 'newer', 'damaged', 'world'] as const;
 export type Refusal = (typeof refusals)[number];
 
 /** `build.hand`: the tool in hand, null when not building, the colour it lays, in which finish and with which edge, the side of the next platform, and how the next stairs are made. */
@@ -84,8 +84,8 @@ export interface Copied {
 	inside: [number, number][];
 }
 
-/** What is under way with a copy or a build, for its button to wait on: a copy made, one saved, a file opened, a space chosen, a build stood. */
-export type Busy = 'copy' | 'save' | 'open' | 'space' | 'keep' | 'stand' | null;
+/** What is under way with a copy or a build, for its button to wait on: a copy made, one saved, a file opened, a space chosen, a build stood, what stands around deleted. */
+export type Busy = 'copy' | 'save' | 'open' | 'space' | 'keep' | 'stand' | 'raze' | null;
 
 /** `build.brought`: a build in hand to be stood, seen where it would stand. */
 export interface Brought {
@@ -163,6 +163,26 @@ export function parseCuts(event: Record<string, unknown>): Cuts | null {
 	const { height, most, cells, parts } = (event.now ?? {}) as Record<string, unknown>;
 	if (typeof height !== 'number' || typeof most !== 'number' || typeof cells !== 'number' || typeof parts !== 'number') return null;
 	return { height, most, cells, parts };
+}
+
+/** `build.within`: what stands within the reach shown. */
+export interface Within {
+	/** Null while they are being counted. */
+	cells: number | null;
+	/** The items that are no landmark and no portal. */
+	parts: number;
+	landmarks: number;
+	portals: number;
+	/** Volumes with nothing in them. */
+	empty: number;
+}
+
+/** Reads a `within` event: what stands within the reach shown, null with none shown. */
+export function parseWithin(event: Record<string, unknown>): Within | null {
+	const { cells, parts, landmarks, portals, empty } = (event.now ?? {}) as Record<string, unknown>;
+	if (cells !== null && typeof cells !== 'number') return null;
+	if (typeof parts !== 'number' || typeof landmarks !== 'number' || typeof portals !== 'number' || typeof empty !== 'number') return null;
+	return { cells, parts, landmarks, portals, empty };
 }
 
 /** Reads a `copied` event. Null for one that does not say what was copied. */

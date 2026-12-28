@@ -477,8 +477,8 @@ fn a_tool_in_hand_shows_where_cells_are() {
 fn a_volume_is_closed_with_all_built_in_it_and_stands_again() {
     let mut client = rehearsed();
     let feet = client.host("build").feet();
-    // With nothing built there is none to close.
-    client.command_json(r#"{"type":"build.close"}"#);
+    // With nothing built there is nothing to delete.
+    client.command_json(r#"{"type":"build.raze"}"#);
     assert_eq!(refusals(&mut client), ["empty"]);
 
     client.command_json(LAY);
@@ -498,7 +498,7 @@ fn a_volume_is_closed_with_all_built_in_it_and_stands_again() {
     ];
     assert!(!client.cells().cell(feet.point.sector, under).is_air());
 
-    client.command_json(r#"{"type":"build.close"}"#);
+    client.command_json(r#"{"type":"build.raze"}"#);
     assert!(refusals(&mut client).is_empty());
     assert!(!client.cells().covers(feet.seat, feet.point));
     assert!(client.cells().cell(feet.point.sector, under).is_air());
@@ -520,12 +520,12 @@ fn a_volume_is_closed_with_all_built_in_it_and_stands_again() {
     assert!(!client.cells().covers(feet.seat, feet.point));
     assert_eq!(client.cells().history(), (true, false));
 
-    // A visitor closes nothing.
+    // A visitor deletes nothing.
     let mut client = alone();
     client.link_opened();
     client.receive(&welcome(&client, protocol::Level::Anonymous));
     client.drain_events();
-    client.command_json(r#"{"type":"build.close"}"#);
+    client.command_json(r#"{"type":"build.raze"}"#);
     assert_eq!(refusals(&mut client), ["level"]);
 }
 

@@ -3,7 +3,8 @@
 	import { n, t as core } from '$lib/i18n';
 	import Cut from './Cut.svelte';
 	import Placing from './Placing.svelte';
-	import { bases, edges, finishes, platforms, reaches, stairDepths, stairSteps, stairWidths, tools, ways, type Base, type Brought, type Busy, type Copied, type Cuts, type Edge, type Finish, type Footing, type Refusal, type Stairs, type Tool } from './protocol';
+	import Raze from './Raze.svelte';
+	import { bases, edges, finishes, platforms, reaches, stairDepths, stairSteps, stairWidths, tools, ways, type Base, type Brought, type Busy, type Copied, type Cuts, type Edge, type Finish, type Footing, type Refusal, type Stairs, type Tool, type Within } from './protocol';
 	import { t } from './words';
 
 	// Building: the panel that is open while a tool is in hand. It shows what its layer says is picked and asks
@@ -14,9 +15,10 @@
 	// their measures, and the two ways they are made. The volume tool, in
 	// folds, one open at a time: a copy of what stands around the body, to
 	// place again; a build brought from one's own spaces or from a file; what
-	// was copied kept, in a world; or, seen alone, a cut from under; and the
-	// volume under the body, to open with nothing in it or to delete. A build in hand to be placed takes the panel until it stands
-	// or is let go. Then the material a stroke or a platform lays: the palette
+	// was copied kept, in a world; or, seen alone, a cut from under; what
+	// stands around the body, deleted; and, where none stands, a volume to
+	// open with nothing in it. A build in hand to be placed takes the panel
+	// until it stands or is let go. Then the material a stroke or a platform lays: the palette
 	// shows every colour in the finish and with the edge picked, as it will be
 	// laid. The foot says how many cells
 	// the stroke being drawn covers.
@@ -35,7 +37,7 @@
 		stairs: Stairs;
 		/** The paints a cell can take, as `#rrggbb`, in order. */
 		palette: string[];
-		/** Whether a volume stands under the body: one to delete, or none and one to open. */
+		/** Whether a volume stands under the body: with none, one can be opened. */
 		volume: boolean;
 		/** Cells the stroke being drawn covers across, along and up. */
 		stroke: [number, number, number] | null;
@@ -43,8 +45,10 @@
 		refused: Refusal | null;
 		/** Whether there is a change to take back, and one to put back. */
 		history: { undo: boolean; redo: boolean };
-		/** How far around the body a copy takes, in cells, null while none is shown. */
+		/** How far around the body a copy or a delete takes, in cells, null while none is shown. */
 		reach: number | null;
+		/** What stands within it. */
+		within: Within | null;
 		/** What was copied last, null until something is. */
 		copied: Copied | null;
 		/** The cut set across what is seen alone, null while none is. */
@@ -70,6 +74,8 @@
 		/** Stand the stairs shown ahead of the body, solid or open under the steps. */
 		onclimb: (solid: boolean) => void;
 		onreach: (reach: number) => void;
+		/** The same reach, picked for a delete: what was copied is still there to place. */
+		onrazereach: (reach: number) => void;
 		/** Copy what stands within reach of the body, with the items in it or the blocks alone. */
 		oncopy: (parts: boolean) => void;
 		/** Save what was copied to a file. */
@@ -98,8 +104,8 @@
 		onopenvolume: () => void;
 		/** Show the volume that would open, while its button is pointed at. */
 		onoutline: (on: boolean) => void;
-		/** Delete the volume the body is in, with all built in it, and with the items in it when asked. */
-		onclosevolume: (parts: boolean) => void;
+		/** Delete what stands within reach of the body: the blocks, the items, or both. */
+		onraze: (what: { cells: boolean; parts: boolean }) => void;
 		onundo: () => void;
 		onredo: () => void;
 	}
@@ -118,6 +124,7 @@
 		refused,
 		history,
 		reach,
+		within,
 		copied,
 		cuts,
 		brought,
@@ -134,6 +141,7 @@
 		onstairs,
 		onclimb,
 		onreach,
+		onrazereach,
 		oncopy,
 		onsave,
 		onkeep,
@@ -151,7 +159,7 @@
 		ondrop,
 		onopenvolume,
 		onoutline,
-		onclosevolume,
+		onraze,
 		onundo,
 		onredo
 	}: Props = $props();
@@ -167,9 +175,6 @@
 	const stepOptions = $derived([{ value: '', label: t('stairs.way.auto') }, ...numbers(stairSteps)]);
 
 	const reachOptions = reaches.map((cells) => ({ value: String(cells), label: `${cells / 2} m` }));
-
-	// Whether the items in a volume are deleted with it.
-	let itemsToo = $state(false);
 
 	// Whether a copy takes the items with the blocks.
 	let withItems = $state(true);
@@ -258,7 +263,7 @@
 						<Segmented options={reachOptions} value={String(reach ?? '')} label={t('copy.around')} onselect={(value) => onreach(Number(value))} />
 						<Checkbox checked={withItems} onchange={setItems}>{t('copy.items')}</Checkbox>
 						<div class="pair">
-							<Button variant="ghost" type="button" disabled={reach === null || busy === 'save' || busy === 'keep'} loading={busy === 'copy'} onclick={() => oncopy(withItems)}>{t('copy')}</Button>
+							<Button variant="ghost" type="button" disabled={reach === null || busy === 'save' || busy === 'keep' || busy === 'raze'} loading={busy === 'copy'} onclick={() => oncopy(withItems)}>{t('copy')}</Button>
 							<Button variant="ghost" type="button" disabled={!copied || busy !== null} onclick={onbring}>{t('copy.bring')}</Button>
 						</div>
 						{@render holds()}
@@ -282,11 +287,9 @@
 							<Button variant="ghost" type="button" disabled={!copied || busy !== null} onclick={onalone}>{t('alone.open')}</Button>
 						</Fold>
 					{/if}
-					<Fold title={t(volume ? 'close' : 'volume.open')} group={FOLDS}>
-						{#if volume}
-							<Checkbox checked={itemsToo} onchange={(on) => (itemsToo = on)}>{t('close.items')}</Checkbox>
-							<Button variant="danger" type="button" onclick={() => onclosevolume(itemsToo)}>{t('close')}</Button>
-						{:else}
+					<Raze {reach} {within} waits={busy !== null && busy !== 'raze'} going={busy === 'raze'} group={FOLDS} onreach={onrazereach} {onraze} />
+					{#if !volume}
+						<Fold title={t('volume.open')} group={FOLDS}>
 							<Button
 								variant="ghost"
 								type="button"
@@ -298,8 +301,8 @@
 							>
 								{t('open')}
 							</Button>
-						{/if}
-					</Fold>
+						</Fold>
+					{/if}
 				</section>
 			{/if}
 			{#if failed}

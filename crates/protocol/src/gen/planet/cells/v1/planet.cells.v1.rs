@@ -93,17 +93,27 @@ pub struct Lay {
     #[prost(bool, tag="3")]
     pub joins: bool,
 }
-/// `close`: closes the volume over a plot. What was built in it goes with it
-/// and the plot is nature again: a change of this session's, taken back as
-/// one. Everyone near is told with `seen`, the volume gone.
+/// `raze`: empties every cell over a box of columns, both corners in it, at
+/// any height and in whatever volumes, as one change. A volume it reaches and
+/// leaves with nothing in it is closed, and its plot is nature again: taking
+/// the change back stands it again. The chunks go to everyone near with
+/// `laid`, and the volumes closed with `seen`, gone.
 #[derive(Clone, Copy, PartialEq, Eq, Hash, ::prost::Message)]
-pub struct Close {
+pub struct Raze {
     #[prost(message, optional, tag="1")]
     pub seat: ::core::option::Option<Seat>,
     #[prost(sint32, tag="2")]
-    pub plot_x: i32,
+    pub x0: i32,
     #[prost(sint32, tag="3")]
-    pub plot_y: i32,
+    pub y0: i32,
+    #[prost(sint32, tag="4")]
+    pub x1: i32,
+    #[prost(sint32, tag="5")]
+    pub y1: i32,
+    /// Whether it is one change with the `lay` or `raze` just before it, as what
+    /// stands in more chunks than one carries is razed.
+    #[prost(bool, tag="6")]
+    pub joins: bool,
 }
 /// `take_back`: takes back the last change of this session that landed.
 #[derive(Clone, Copy, PartialEq, Eq, Hash, ::prost::Message)]

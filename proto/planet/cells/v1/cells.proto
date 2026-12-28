@@ -2,7 +2,7 @@
 // world says of them, each the payload of an Envelope whose owner is
 // `cells`.
 //
-// Up, the ops: `open`, `change`, `lay`, `close`, `take_back`, `put_back`,
+// Up, the ops: `open`, `change`, `lay`, `raze`, `take_back`, `put_back`,
 // `look`. Down, the events: `opened`, `changed`, `laid`, `restored`, `seen`.
 syntax = "proto3";
 
@@ -84,13 +84,20 @@ message Lay {
   bool joins = 3;
 }
 
-// `close`: closes the volume over a plot. What was built in it goes with it
-// and the plot is nature again: a change of this session's, taken back as
-// one. Everyone near is told with `seen`, the volume gone.
-message Close {
+// `raze`: empties every cell over a box of columns, both corners in it, at
+// any height and in whatever volumes, as one change. A volume it reaches and
+// leaves with nothing in it is closed, and its plot is nature again: taking
+// the change back stands it again. The chunks go to everyone near with
+// `laid`, and the volumes closed with `seen`, gone.
+message Raze {
   Seat seat = 1;
-  sint32 plot_x = 2;
-  sint32 plot_y = 3;
+  sint32 x0 = 2;
+  sint32 y0 = 3;
+  sint32 x1 = 4;
+  sint32 y1 = 5;
+  // Whether it is one change with the `lay` or `raze` just before it, as what
+  // stands in more chunks than one carries is razed.
+  bool joins = 6;
 }
 
 // `take_back`: takes back the last change of this session that landed.

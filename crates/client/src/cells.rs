@@ -435,20 +435,14 @@ enum Change {
         before: Vec<Cell>,
         after: Vec<Cell>,
     },
-    /// A volume was closed: the cells it held, and every chunk of them that
-    /// held something.
-    Closed {
-        seat: Seat,
-        plot: [i32; 2],
-        span: Span,
-        chunks: Vec<([i32; 3], Vec<Cell>)>,
-    },
-    /// Chunks of a build were laid: the cells of each before and after, and
-    /// the volumes opened for them.
+    /// Chunks of a build were laid, or what stood was razed: the cells of
+    /// each before and after, the volumes opened for them, and those left
+    /// with nothing in them and closed.
     Laid {
         seat: Seat,
         chunks: Vec<LaidChunk>,
         opened: Vec<([i32; 2], Stand)>,
+        closed: Vec<([i32; 2], Stand)>,
     },
     /// What stood under a height was cut away: the cells of each chunk it
     /// reached before and after, and how high the floor lay then, and lies.
@@ -459,7 +453,8 @@ enum Change {
     },
 }
 
-/// A chunk that a build was laid in or a cut reached, by its lowest corner.
+/// A chunk that a build was laid in, or a raze or a cut reached, by its
+/// lowest corner.
 struct LaidChunk {
     at: [i32; 3],
     before: Vec<Cell>,
@@ -489,8 +484,8 @@ struct Gathering {
 /// What else was asked of the world and waits for its answer.
 enum Waiting {
     Open(Seat, [i32; 2]),
-    Lay,
-    Close,
+    /// Chunks laid or razed: the world says what the cells are then.
+    Chunks,
     TakeBack,
     PutBack,
 }
@@ -783,18 +778,44 @@ impl Cells {
     /// Every chunk of a seat's cells that holds something in a box: the part
     /// of it in the box, and its cells in [`Span::cells`] order.
     pub fn stored(&self, seat: Seat, span: Span) -> impl Iterator<Item = (Span, Vec<Cell>)> {
+        let chunks = self.stored_in(seat, span);
+        chunks.map(move |held| (held, self.read(seat, held)))
+    }
+
+    /// The same boxes, with no cell read.
+    pub fn stored_in(&self, seat: Seat, span: Span) -> impl Iterator<Item = Span> {
         let volumes = self.site(seat).map(|site| &self.sites[site].volumes);
+        let chunks = volumes.into_iter().flat_map(move |volumes| {
+            let within = Cells::reached(volumes, span);
+            within.flat_map(|plot| volumes.stored(plot))
+        });
+        chunks.filter_map(move |chunk| Volumes::chunk_span(chunk).meet(span))
+    }
+
+    /// The cells of a box of a seat, in [`Span::cells`] order.
+    pub fn read(&self, seat: Seat, span: Span) -> Vec<Cell> {
+        let volumes = self.site(seat).map(|site| &self.sites[site].volumes);
+        volumes.map_or_else(Vec::new, |volumes| volumes.cells(span))
+    }
+
+    /// The plots of the volumes that have some of a box.
+    fn reached(volumes: &Volumes, span: Span) -> impl Iterator<Item = [i32; 2]> {
+        volumes.plots().filter(move |&plot| {
+            let bounds = volumes.bounds(plot);
+            bounds.is_some_and(|bounds| bounds.meet(span).is_some())
+        })
+    }
+
+    /// The volumes that have some of a box of a seat and hold nothing, each by
+    /// what of the box it has: a raze of the box closes them. None of those
+    /// over the floor of what is seen alone, which is room to build in.
+    pub fn empties(&self, seat: Seat, span: Span) -> impl Iterator<Item = Span> {
+        let site = self.site(seat).filter(|_| self.floor.is_none());
+        let volumes = site.map(|site| &self.sites[site].volumes);
         volumes.into_iter().flat_map(move |volumes| {
-            let within = move |plot: &[i32; 2]| {
-                let bounds = volumes.bounds(*plot);
-                bounds.is_some_and(|bounds| bounds.meet(span).is_some())
-            };
-            let chunks = volumes.plots().filter(within);
-            let chunks = chunks.flat_map(|plot| volumes.stored(plot));
-            chunks.filter_map(move |chunk| {
-                let held = Volumes::chunk_span(chunk).meet(span)?;
-                Some((held, volumes.cells(held)))
-            })
+            let reached = Cells::reached(volumes, span);
+            let empty = reached.filter(|&plot| volumes.is_empty(plot) == Some(true));
+            empty.filter_map(move |plot| volumes.bounds(plot)?.meet(span))
         })
     }
 
@@ -897,50 +918,6 @@ impl Cells {
         site
     }
 
-    /// Closes the volume over a column of a seat: what was built in it goes
-    /// with it, and its plot is nature again. A change like any other, taken
-    /// back as one. False where no volume stands. In a world, the world is
-    /// asked to.
-    pub(crate) fn close(&mut self, seat: Seat, point: SurfacePoint) -> bool {
-        let plot = plot_of(point);
-        let Some(span) = self.bounds_over(seat, point) else {
-            return false;
-        };
-        match &mut self.keeper {
-            Keeper::World(link) => {
-                let close = wire::Close {
-                    seat: Some(seat.wire()),
-                    plot_x: plot[0],
-                    plot_y: plot[1],
-                };
-                link.ask(wire::CLOSE, &close, Some(Waiting::Close));
-            }
-            Keeper::Away => {}
-            Keeper::Alone => {
-                let held = self.site(seat).map(|site| {
-                    let volumes = &self.sites[site].volumes;
-                    let stored = volumes.stored(plot).into_iter();
-                    stored
-                        .map(|chunk| (chunk, volumes.cells(Volumes::chunk_span(chunk))))
-                        .collect()
-                });
-                self.done.push(Change::Closed {
-                    seat,
-                    plot,
-                    span,
-                    chunks: held.unwrap_or_default(),
-                });
-                if self.done.len() > HISTORY {
-                    self.done.remove(0);
-                }
-                self.undone.clear();
-            }
-        }
-        self.remove(seat, plot);
-        self.remove_afar_all(seat, plot);
-        true
-    }
-
     /// Lays whole chunks of a build, each by its lowest corner: what is
     /// solid in them over what stands, in the volumes of their plots, opened
     /// where none stands. In a world the world lays them, and says what the
@@ -965,7 +942,7 @@ impl Cells {
                 chunks: chunks.collect(),
                 joins,
             };
-            return Some(link.ask(wire::LAY, &lay, Some(Waiting::Lay)));
+            return Some(link.ask(wire::LAY, &lay, Some(Waiting::Chunks)));
         }
         if self.keeper.is_away() {
             return None;
@@ -998,6 +975,76 @@ impl Cells {
             seat,
             chunks: laid,
             opened,
+            closed: Vec::new(),
+        });
+        if self.done.len() > HISTORY {
+            self.done.remove(0);
+        }
+        self.undone.clear();
+        None
+    }
+
+    /// Empties every cell of a box of a seat's columns, at any height, as one
+    /// change, and closes the volumes that leaves with nothing in them, but
+    /// those over the floor of what is seen alone. In a world the world does
+    /// it, and says what the cells are then: the number it was asked under.
+    /// One that `joins` is one change with the ask just before it.
+    pub(crate) fn raze(&mut self, seat: Seat, span: Span, joins: bool) -> Option<u32> {
+        if let Some(link) = self.keeper.world_mut() {
+            let raze = wire::Raze {
+                seat: Some(seat.wire()),
+                x0: span.min[0],
+                y0: span.min[1],
+                x1: span.max[0],
+                y1: span.max[1],
+                joins,
+            };
+            return Some(link.ask(wire::RAZE, &raze, Some(Waiting::Chunks)));
+        }
+        if self.keeper.is_away() {
+            return None;
+        }
+        let site = self.site(seat)?;
+        let span = Span {
+            min: [span.min[0], span.min[1], i32::MIN / 2],
+            max: [span.max[0], span.max[1], i32::MAX / 2],
+        };
+        let mut chunks = Vec::new();
+        for held in self.stored_in(seat, span).collect::<Vec<_>>() {
+            let at = self.sites[site].volumes.chunk_of(held.min);
+            let whole = Volumes::chunk_span(at);
+            let before = self.sites[site].volumes.cells(whole);
+            let stays = |(at, &cell): ([i32; 3], &Cell)| match held.contains(at) {
+                true => Cell::default(),
+                false => cell,
+            };
+            let after: Vec<Cell> = whole.cells().zip(&before).map(stays).collect();
+            if after != before {
+                self.put(site, whole, &after);
+                chunks.push(LaidChunk { at, before, after });
+            }
+        }
+        let volumes = &self.sites[site].volumes;
+        let closed: Vec<([i32; 2], Stand)> = Cells::reached(volumes, span)
+            .filter(|&plot| self.floor.is_none() && volumes.is_empty(plot) == Some(true))
+            .filter_map(|plot| {
+                let bounds = volumes.bounds(plot)?;
+                let stand = Stand {
+                    low: bounds.min[2],
+                    height: bounds.size()[2],
+                };
+                Some((plot, stand))
+            })
+            .collect();
+        for &(plot, _) in &closed {
+            self.remove(seat, plot);
+        }
+        self.landed = true;
+        self.done.push(Change::Laid {
+            seat,
+            chunks,
+            opened: Vec::new(),
+            closed,
         });
         if self.done.len() > HISTORY {
             self.done.remove(0);
@@ -1225,27 +1272,15 @@ impl Cells {
                 Change::Cells {
                     site, span, before, ..
                 } => self.put(*site, *span, before),
-                // The volume stands again where it stood, as it was.
-                Change::Closed {
-                    seat,
-                    plot,
-                    span,
-                    chunks,
-                } => {
-                    let stand = Stand {
-                        low: span.min[2],
-                        height: span.size()[2],
-                    };
-                    let site = self.stand(generator, *seat, *plot, stand);
-                    for (chunk, cells) in chunks {
-                        self.put(site, Volumes::chunk_span(*chunk), cells);
-                    }
-                }
                 Change::Laid {
                     seat,
                     chunks,
                     opened,
+                    closed,
                 } => {
+                    for &(plot, stand) in closed {
+                        self.stand(generator, *seat, plot, stand);
+                    }
                     self.put_laid(*seat, chunks, |laid| &laid.before);
                     for (plot, _) in opened {
                         self.remove(*seat, *plot);
@@ -1294,16 +1329,19 @@ impl Cells {
                 Change::Cells {
                     site, span, after, ..
                 } => self.put(*site, *span, after),
-                Change::Closed { seat, plot, .. } => self.remove(*seat, *plot),
                 Change::Laid {
                     seat,
                     chunks,
                     opened,
+                    closed,
                 } => {
                     for &(plot, stand) in opened {
                         self.stand(generator, *seat, plot, stand);
                     }
                     self.put_laid(*seat, chunks, |laid| &laid.after);
+                    for (plot, _) in closed {
+                        self.remove(*seat, *plot);
+                    }
                 }
                 Change::Cut {
                     seat,
@@ -2634,16 +2672,11 @@ impl Cells {
                     self.remove(seat, plot);
                 }
             }
-            Some(Waiting::Lay) => {
+            Some(Waiting::Chunks) => {
                 if landed {
                     link.history = (link.history.0 + 1, 0);
                 }
             }
-            // A volume the world kept is asked for again at once.
-            Some(Waiting::Close) => match landed {
-                true => link.history = (link.history.0 + 1, 0),
-                false => link.since_look_s = LOOK_S,
-            },
             Some(Waiting::TakeBack) => {
                 link.history = match landed {
                     true => (link.history.0.saturating_sub(1), link.history.1 + 1),
@@ -3889,7 +3922,9 @@ mod tests {
         // Where no volume stands the ground is nothing to aim at, and hides
         // what is behind it all the same.
         let seat = Seat::Sector(point.sector);
-        cells.close(seat, along(point, 1));
+        let plot = plot_of(along(point, 1)).map(|n| n << PLOT_BITS);
+        let whole = Span::between([plot[0], plot[1], 0], [plot[0] + 63, plot[1] + 63, 0]);
+        cells.raze(seat, whole, false);
         assert_eq!(cells.sight(&generator, over, down, None).aim(), None);
         // The floor beside it is in plain sight.
         let seen = at(origin, [30, 20, -1]);
