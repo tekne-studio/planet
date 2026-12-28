@@ -120,6 +120,8 @@
 	let choosing = $state(false);
 	let coming = $state(false);
 	let framing = $state(false);
+	let fitting = $state(false);
+	let fit = $state.raw({ height: 96, wide: false });
 	let outcome = $state('');
 	const pictures = [
 		{ value: 'light', label: 'Light' },
@@ -552,6 +554,7 @@
 				<Button variant="ghost" onclick={() => (choosing = true)}>One way</Button>
 				<Button variant="ghost" onclick={() => (coming = true)}>Unasked</Button>
 				<Button variant="ghost" onclick={() => (framing = true)}>Large</Button>
+				<Button variant="ghost" onclick={() => (fitting = true)}>Fitted</Button>
 				{#if outcome}<span class="muted">{outcome}</span>{/if}
 			</div>
 			<Dialog bind:open={coming} unasked title="The world has stopped." confirmLabel="Reload" onconfirm={() => { outcome = 'Reloaded.'; }}>
@@ -559,6 +562,13 @@
 			</Dialog>
 			<Dialog bind:open={framing} title="Avatar" large>
 				<p>Nothing to confirm: the content answers and fills the box. Only the close and Esc leave it. On a phone it is the whole screen.</p>
+			</Dialog>
+			<Dialog bind:open={fitting} title="Your spaces" large flush {fit}>
+				<div class="row">
+					<Button variant="ghost" type="button" onclick={() => (fit = { height: 96, wide: false })}>A line</Button>
+					<Button variant="ghost" type="button" onclick={() => (fit = { height: 360, wide: true })}>A list</Button>
+				</div>
+				<p>As tall as what is framed says it needs, small or a page wide, easing from one to the next.</p>
 			</Dialog>
 			<Dialog
 				bind:open={confirming}

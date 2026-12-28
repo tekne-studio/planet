@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test';
-import { closeOf, saidBy, viewAddress } from './framed';
+import { closeOf, fitOf, saidBy, viewAddress } from './framed';
 
 describe('viewAddress', () => {
 	test('names the world, the language and the theme beside what the address says', () => {
@@ -17,4 +17,11 @@ test('only a message of this version is heard, and only a close with a known rea
 	expect(closeOf({ v: 1, type: 'close', reason: 'done' })).toEqual({ type: 'close', reason: 'done' });
 	expect(closeOf({ v: 1, type: 'close', reason: 'bored' })).toBeNull();
 	expect(closeOf({ v: 1, type: 'ready' })).toBeNull();
+});
+
+test('a view says how much it needs in a height and whether it is wide, and nothing else sizes the window', () => {
+	expect(fitOf({ v: 1, type: 'fits', height: 180, wide: false })).toEqual({ height: 180, wide: false });
+	for (const height of [0, -1, Infinity, NaN, '180', undefined]) expect(fitOf({ v: 1, type: 'fits', height, wide: true })).toBeNull();
+	expect(fitOf({ v: 1, type: 'fits', height: 180 })).toBeNull();
+	expect(fitOf({ v: 1, type: 'ready', height: 180, wide: true })).toBeNull();
 });

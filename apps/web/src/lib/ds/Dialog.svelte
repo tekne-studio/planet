@@ -28,6 +28,12 @@
 		confirmLabel?: string;
 		/** A page wide and as tall as the view lets it, the whole screen on a phone; its content fills it. */
 		large?: boolean;
+		/**
+		 * With `large` and `flush`: how much what is framed says it needs. The
+		 * dialog stands as tall as that, up to its own height, and only as wide
+		 * as a small one when it is not `wide`; it eases from one to the next.
+		 */
+		fit?: { height: number; wide: boolean } | null;
 		/** Opened from the row of buttons across the top: under it, on its side (`Side`). */
 		side?: boolean;
 		/** Its content runs to the edges under the title: a page framed, with bars of its own. */
@@ -50,7 +56,7 @@
 		children: Snippet;
 	}
 
-	let { open = $bindable(false), title, confirmLabel, danger = false, action, onresult, onconfirm, oneWay = false, unasked = false, large = false, side = false, flush = false, children }: Props = $props();
+	let { open = $bindable(false), title, confirmLabel, danger = false, action, onresult, onconfirm, oneWay = false, unasked = false, large = false, fit = null, side = false, flush = false, children }: Props = $props();
 
 	const { at } = sideHere();
 
@@ -107,6 +113,9 @@
 <dialog
 	bind:this={el}
 	class:large
+	class:fitted={large && fit}
+	class:small={large && fit && !fit.wide}
+	style:--fit={fit && `${fit.height}px`}
 	class:flush
 	class:side
 	class:left={side && at === 'left'}
@@ -179,11 +188,36 @@
 		border: var(--bw) solid var(--border-strong);
 		background: var(--bg);
 	}
-	/* The size is the dialog's and never its content's: a frame has none. */
+	/* The size is the dialog's and never its content's: a frame has none, and
+	   may say what it needs. */
 	.large {
-		width: min(var(--page-wide), calc(100vw - 2 * var(--sp-5)));
-		height: min(var(--dialog-large-h), calc(100dvh - 2 * var(--sp-5)));
+		--room-h: calc(100dvh - 2 * var(--sp-5));
+		--w: min(var(--page-wide), calc(100vw - 2 * var(--sp-5)));
+		--h: min(var(--dialog-large-h), var(--room-h));
+		--edge: var(--bw);
+		/* What stands around a frame: the title's row, as `flush` has it, and the box's edges. */
+		--around-h: calc(var(--control-h) + 2 * var(--sp-2) + 2 * var(--edge));
+		/* What is left for a frame, at the size the dialog is going to. */
+		--frame-w: calc(var(--w) - 2 * var(--edge));
+		--frame-h: calc(var(--h) - var(--around-h));
+		width: var(--w);
+		height: var(--h);
 		max-height: none;
+		overflow: hidden;
+		transition:
+			width var(--dur-size) var(--ease-out),
+			height var(--dur-size) var(--ease-out);
+	}
+	.fitted {
+		--h: min(calc(var(--fit) + var(--around-h)), var(--dialog-large-h), var(--room-h));
+	}
+	.small {
+		--w: min(var(--page-narrow), calc(100vw - 2 * var(--sp-5)));
+	}
+	@media (prefers-reduced-motion: reduce) {
+		.large {
+			transition: none;
+		}
 	}
 	/* Under the row, as a panel is: the row's own measures. */
 	.side {
@@ -195,7 +229,7 @@
 		margin: var(--top) auto auto var(--sp-4);
 	}
 	.side.large {
-		height: min(var(--dialog-large-h), calc(100dvh - var(--top) - var(--sp-4)));
+		--room-h: calc(100dvh - var(--top) - var(--sp-4));
 	}
 	.large .box {
 		height: 100%;
@@ -206,13 +240,14 @@
 		overflow-y: auto;
 	}
 	@media (max-width: 640px) {
-		.large.large {
+		.large.large:not(.small) {
+			--edge: 0px;
+			--w: 100vw;
+			--h: 100dvh;
 			margin: 0;
-			width: 100vw;
 			max-width: none;
-			height: 100dvh;
 		}
-		.large .box {
+		.large:where(:not(.small)) .box {
 			padding: var(--sp-4);
 			border: none;
 		}

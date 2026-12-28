@@ -1,16 +1,20 @@
 <script lang="ts">
 	import { onMount, tick } from 'svelte';
 	import { Spinner } from '$lib/ds';
-	import { saidBy } from '$lib/framed';
+	import { fitOf, saidBy, type Fit } from '$lib/framed';
 	import { t } from '$lib/i18n';
 
 	// A view of another origin in a dialog of the world's (`$lib/framed`): it
 	// waits for the view to say it is there, answers it, and hands on what it
-	// says from then on. It lives as long as the dialog: closed, nothing of it
+	// says from then on. What the view says of its size is the dialog's to take
+	// (`fit`); one that is ready and said none is given the dialog's own. It
+	// lives as long as the dialog: closed, nothing of it
 	// runs.
 	interface Props {
 		address: URL;
 		title: string;
+		/** How much the view needs, as it last said; null for one that says none. */
+		fit?: Fit | null;
 		/** What the view is told once it is ready: what it may do in the person's name, and what it needs to know. */
 		hello: () => object;
 		/** A message of the view's, from its own window and origin. */
@@ -19,13 +23,15 @@
 		onsilent: () => void;
 	}
 
-	let { address, title, hello, onsay, onsilent }: Props = $props();
+	let { address, title, fit = $bindable(null), hello, onsay, onsilent }: Props = $props();
 
 	/** How long a view has to say it is there. */
 	const READY_MS = 15_000;
 
 	let frame: HTMLIFrameElement | undefined = $state();
 	let ready = $state(false);
+	/** Whether the view says its size: it does before it is ready. */
+	let fits = false;
 
 	onMount(() => {
 		const late = setTimeout(() => {
@@ -36,7 +42,11 @@
 
 	function hear(event: MessageEvent) {
 		if (!frame?.contentWindow || event.source !== frame.contentWindow || event.origin !== address.origin) return;
-		if (saidBy(event.data)?.type !== 'ready') return onsay(event.data);
+		const said = saidBy(event.data);
+		const asked = said && fitOf(said);
+		if (asked) return void ([fit, fits] = [asked, true]);
+		if (said?.type !== 'ready') return onsay(event.data);
+		if (!fits) fit = null;
 		frame.contentWindow.postMessage(hello(), address.origin);
 		ready = true;
 		// Hidden, it takes no focus: it is shown first.
@@ -64,11 +74,14 @@
 		display: grid;
 		place-items: center;
 	}
+	/* Laid out at the size the dialog is going to, so nothing in it moves while the dialog eases there. */
 	iframe {
 		position: absolute;
-		inset: 0;
-		width: 100%;
-		height: 100%;
+		top: 0;
+		left: 50%;
+		translate: -50%;
+		width: var(--frame-w);
+		height: var(--frame-h);
 		border: none;
 		visibility: hidden;
 	}

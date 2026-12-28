@@ -113,6 +113,8 @@
 	--radius-round: 999px;
 	/* What eases in and out over the world: fast, never a bounce. */
 	--dur-fast: 120ms;
+	/* A window that changes its size: long enough for the eye to follow. */
+	--dur-size: 240ms;
 	--ease-out: cubic-bezier(0.2, 0.8, 0.2, 1);
 
 	/* ---- Layers ---- */

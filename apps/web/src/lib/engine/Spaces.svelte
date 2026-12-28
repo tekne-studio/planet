@@ -2,7 +2,7 @@
 	import { page } from '$app/state';
 	import { Alert, Dialog } from '$lib/ds';
 	import { theme } from '$lib/ds/theme.svelte';
-	import { viewAddress } from '$lib/framed';
+	import { viewAddress, WAITS, type Fit } from '$lib/framed';
 	import { t } from '$lib/i18n';
 	import type { Brought, Keeping } from '$lib/plugins/plugin';
 	import { helloSpaces, readSpaces } from '$lib/spaces-view';
@@ -30,12 +30,14 @@
 
 	let open = $state(true);
 	let silent = $state(false);
+	let fit = $state.raw<Fit | null>(WAITS);
 	$effect(() => {
 		if (!open) onleave(null);
 	});
 
 	// svelte-ignore state_referenced_locally
 	const address = viewAddress(view, location.host, page.data.locale, theme.value);
+	const framed = $derived(address !== null && !silent);
 
 	function hear(data: unknown) {
 		const said = readSpaces(data);
@@ -46,9 +48,9 @@
 	}
 </script>
 
-<Dialog bind:open title={t('engine.spaces')} large flush={!silent && address !== null}>
-	{#if address && !silent}
-		<Framed {address} title={t('engine.spaces')} hello={() => helloSpaces(token, format, keep)} onsay={hear} onsilent={() => (silent = true)} />
+<Dialog bind:open title={t('engine.spaces')} large={framed} flush={framed} {fit}>
+	{#if framed && address}
+		<Framed {address} bind:fit title={t('engine.spaces')} hello={() => helloSpaces(token, format, keep)} onsay={hear} onsilent={() => (silent = true)} />
 	{:else}
 		<Alert title={t('engine.spaces.failed.title')}>{t('engine.spaces.failed.body')}</Alert>
 	{/if}
