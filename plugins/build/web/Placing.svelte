@@ -1,5 +1,6 @@
 <script lang="ts">
-	import { Alert, Button, Checkbox, Segmented, Stepper, VectorInput } from '$lib/ds';
+	import { Alert, Button, Checkbox, Segmented, VectorInput } from '$lib/ds';
+	import { n } from '$lib/i18n';
 	import { footings, type Brought, type Footing } from './protocol';
 	import { t } from './words';
 
@@ -26,27 +27,36 @@
 	/** How far it is moved at most, in blocks. */
 	const FAR = 1024;
 
-	function moved([toU, toV]: number[]) {
-		const [u, v] = brought.by;
-		onshift([Math.round(toU) - u, Math.round(toV) - v, 0]);
+	/** Moves it to so many blocks from the body: along the two ways, and up. */
+	function moved([toU, toV, toUp]: number[]) {
+		const [u, v, up] = brought.by;
+		onshift([Math.round(toU) - u, Math.round(toV) - v, Math.round(toUp) - up]);
 	}
+
+	/** The height in words: which way it went, and how far. */
+	const height = $derived.by(() => {
+		const up = brought.by[2];
+		if (up === 0) return t('bring.level');
+		const [blocks, metres] = [Math.abs(up), Math.abs(up) / 2];
+		return t(up > 0 ? 'bring.up' : 'bring.down', { blocks: n(blocks), metres: n(metres) });
+	});
 </script>
 
 <section>
 	<Button variant="ghost" type="button" disabled={standing} onclick={() => onturn(1)}>{t('bring.turn')}</Button>
 	<VectorInput
 		label={t('bring.by')}
-		axes={['X', 'Y']}
-		values={brought.by.slice(0, 2)}
+		axes={['X', 'Y', t('bring.height')]}
+		values={brought.by}
 		step={1}
 		decimals={0}
 		min={-FAR}
 		max={FAR}
 		onchange={moved}
-		onreset={() => moved([0, 0])}
+		onreset={() => moved([0, 0, 0])}
 		resetLabel={t('bring.by.reset')}
 	/>
-	<Stepper label={t('bring.height')} value={brought.by[2]} min={-FAR} max={FAR} lessLabel={t('bring.lower')} moreLabel={t('bring.raise')} onchange={(to) => onshift([0, 0, to - brought.by[2]])} />
+	<p>{height}</p>
 	{#if brought.pillars}
 		<div class="row">
 			<span>{t('bring.footing')}</span>

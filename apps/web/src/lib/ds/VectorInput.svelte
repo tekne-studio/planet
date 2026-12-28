@@ -96,14 +96,20 @@
 		}
 		if (pending === axis) {
 			pending = null;
-			typing = axis;
-			draft = show(values[axis]);
-			requestAnimationFrame(() => {
-				const input = (event.target as HTMLElement).closest('.axis')?.querySelector('input');
-				input?.focus();
-				input?.select();
-			});
+			type(axis, event.currentTarget as HTMLElement);
 		}
+	}
+
+	/** Opens a field to be typed in. */
+	function type(axis: number, from: HTMLElement) {
+		const box = from.closest('.axis');
+		typing = axis;
+		draft = show(values[axis]);
+		requestAnimationFrame(() => {
+			const input = box?.querySelector('input');
+			input?.focus();
+			input?.select();
+		});
 	}
 
 	function commit() {
@@ -153,6 +159,10 @@
 					onpointerdown={(event) => down(index, event)}
 					onpointermove={move}
 					onpointerup={(event) => up(index, event)}
+					onclick={(event) => {
+						// Pressed by a key: a pointer's press opened it already, or dragged.
+						if (event.detail === 0) type(index, event.currentTarget);
+					}}
 					onpointercancel={() => ((dragging = null), (pending = null))}
 				>
 					{show(values[index])}

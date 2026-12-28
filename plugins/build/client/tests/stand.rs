@@ -598,6 +598,67 @@ fn a_build_rests_on_the_ground_as_it_is_or_takes_its_feet_down_to_it() {
     let (cells, _, highest) = stood(Some(json!({"type": "build.meet", "footing": "pillars"})));
     assert!(cells > carried.build.solid(), "its feet reach down");
     assert!(highest <= 0.0, "every one of them: {highest}");
+
+    // Taken down as well, less of them is left to reach the ground.
+    ask(&mut world, a, json!({"type": "build.drop"}));
+    let mut top = |up: i32| {
+        bring(&mut world, a, &head, 60);
+        ask(
+            &mut world,
+            a,
+            json!({"type": "build.meet", "footing": "pillars"}),
+        );
+        ask(
+            &mut world,
+            a,
+            json!({"type": "build.shift", "by": [0, 0, up]}),
+        );
+        world.live(0.5);
+        ask(&mut world, a, json!({"type": "build.stand"}));
+        world.live(0.5);
+        let cells = solid(world.client(a), seat);
+        ask(&mut world, a, json!({"type": "build.undo"}));
+        world.live(1.5);
+        let top = cells.iter().map(|(at, _)| at[2]).max().unwrap();
+        (top, cells.len())
+    };
+    let ((high, more), (low, fewer)) = (top(0), top(-3));
+    assert_eq!(low, high - 3);
+    assert!(fewer < more, "{fewer} of {more}");
+}
+
+#[test]
+fn the_ground_carries_the_body_over_what_is_sunk_in_it() {
+    let (mut world, a, _) = elsewhere();
+    let feet = host(&mut world, a).feet();
+    let (seat, point) = (feet.seat, feet.point);
+    let ground = host(&mut world, a).ground(seat, point);
+    // A block under the feet, its top two metres under the ground.
+    let at = [
+        point.u.floor() as i32,
+        point.v.floor() as i32,
+        ground.floor() as i32 - 5,
+    ];
+    let corner = at.map(|n| n.div_euclid(16) * 16);
+    let span = voxel::Volumes::chunk_span(corner);
+    let mut cells = vec![Cell::AIR; 4096];
+    cells[span.index(at)] = Cell::solid(1);
+    let build = client::Brought {
+        chunks: vec![(corner, cells)],
+        parts: Vec::new(),
+    };
+    host(&mut world, a).bring(seat, build).unwrap();
+    world.live(0.5);
+    assert_eq!(solid(world.client(a), seat).len(), 1);
+    world.client(a).teleport(point);
+    world.live(1.5);
+    let feet = host(&mut world, a).feet();
+    let ground_m = ground * topology::BLOCK_M;
+    assert!(
+        (feet.height_m - ground_m).abs() < 0.3,
+        "{} {ground_m}",
+        feet.height_m
+    );
 }
 
 #[test]
