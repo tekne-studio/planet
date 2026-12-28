@@ -8,7 +8,7 @@ use glam::{DMat3, DQuat, DVec3, Vec3};
 use scene::{Camera, VolumeDraw};
 use seat::PLOT_BITS;
 use topology::{BLOCK_M, SurfacePoint};
-use voxel::{CHUNK, Cell, Span, Volumes};
+use voxel::Span;
 use worldgen::Generator;
 
 use crate::cells::Cells;
@@ -47,10 +47,8 @@ const CLEAR: f64 = 8.0;
 /// The view of what is built alone.
 pub(crate) struct Alone {
     seat: Seat,
-    /// The chunks of the floor under it.
-    floor: Volumes,
-    chunks: Vec<[i32; 3]>,
-    drawn: bool,
+    /// Whether the floor under it is laid.
+    laid: bool,
     /// The box of what is built, and the ways its `u` and `v` run, unit.
     span: Span,
     ways: [DVec3; 2],
@@ -94,7 +92,6 @@ impl Alone {
     pub fn of(home: Feet, span: Span, cells: &Cells, generator: &Generator) -> Alone {
         let seat = home.seat;
         let size = span.size().map(f64::from);
-        let (floor, chunks) = slab_of(floor_under(span));
         let corner = |p: [i32; 3]| cells.corner(generator, seat, p);
         let end = span.max.map(|n| n + 1);
         let middle = (corner(span.min) + corner(end)) / 2.0;
@@ -105,9 +102,7 @@ impl Alone {
         let radius_m = (size.iter().map(|n| n * n).sum::<f64>()).sqrt() * BLOCK_M / 2.0;
         Alone {
             seat,
-            floor,
-            chunks,
-            drawn: false,
+            laid: false,
             span,
             ways: [east, north.normalize()],
             home,
@@ -203,14 +198,11 @@ impl Alone {
         day::sun_toward(up.z.atan2(up.x) + MORNING).as_vec3()
     }
 
-    /// The floor, meshed the first time it is drawn.
+    /// The floor, laid the first time it is drawn.
     pub fn draw(&mut self, cells: &mut Cells, generator: &Generator) -> VolumeDraw {
-        if !self.drawn {
-            let sides: Vec<_> = (self.chunks.iter())
-                .flat_map(|&chunk| self.floor.faces(chunk))
-                .collect();
-            cells.lay_floor(self.seat, generator, floor_under(self.span), &sides);
-            self.drawn = true;
+        if !self.laid {
+            cells.lay_floor(self.seat, generator, floor_under(self.span));
+            self.laid = true;
         }
         cells.floor_drawn(self.seat)
     }
@@ -228,33 +220,4 @@ fn floor_under(span: Span) -> Span {
         [first(span.min[0]), first(span.min[1]), z],
         [last(span.max[0]), last(span.max[1]), z],
     )
-}
-
-/// A slab of cells one thick, and the chunks it is in.
-fn slab_of(slab: Span) -> (Volumes, Vec<[i32; 3]>) {
-    let bits = PLOT_BITS;
-    let side = CHUNK as i32;
-    let mut floor = Volumes::new(bits);
-    let mut chunks = Vec::new();
-    let bottom = slab.min[2].div_euclid(side) * side;
-    let along = |axis: usize, bits: u32| slab.min[axis] >> bits..=slab.max[axis] >> bits;
-    for x in along(0, bits) {
-        for y in along(1, bits) {
-            floor.open([x, y], bottom, CHUNK);
-        }
-    }
-    let grain = CHUNK.trailing_zeros();
-    for x in along(0, grain) {
-        for y in along(1, grain) {
-            let chunk = [x * side, y * side, bottom];
-            let span = Volumes::chunk_span(chunk);
-            let cells = span.cells().map(|at| match slab.contains(at) {
-                true => Cell::solid(0),
-                false => Cell::AIR,
-            });
-            floor.restore(span, &cells.collect::<Vec<_>>());
-            chunks.push(chunk);
-        }
-    }
-    (floor, chunks)
 }

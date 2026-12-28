@@ -397,3 +397,81 @@ fn a_build_names_the_cartridge_of_its_cabinet_among_the_files_it_brings() {
     assert_eq!(read.files[0].bytes, length..length + 5);
     assert_eq!(read.build.parts()[0].shape, cabinet);
 }
+
+/// The meshes under a build whose one part is so many blocks a side, and the
+/// eye that sees it. The part hangs by its middle, far from where it is kept.
+fn a_part_of(blocks: f64) -> (Vec<scene::VolumeMesh>, glam::DVec3, Vec<glam::DVec3>) {
+    let part = Part {
+        pose: PartPose::upright([0.0, 0.0, -blocks + 4.0], [blocks; 3]),
+        shape: Shape::Cube,
+        paint: 0,
+        solid: true,
+        shine: 0.0,
+        reach_m: 0.0,
+        name: None,
+        muted: false,
+        volume: 1.0,
+    };
+    let mut build = buildfile::Build::new(3);
+    build.take_parts(&[(client::PartId(1), part)]);
+    let head = build_client::base64(&build.write(&[]).unwrap());
+    let mut alone = client();
+    alone.stand_alone(LAND).unwrap();
+    alone.update(1.0 / 60.0, &mut Input::default());
+    alone.drain_volume_changes();
+    see(&mut alone, &json!(head));
+    let (frame, said) = lived(&mut alone, &mut Input::default());
+    assert_eq!(refusals(&said), 0, "{said:?}");
+    let changes = alone.drain_volume_changes().into_iter();
+    let meshes = changes.filter_map(|change| match change {
+        scene::VolumeChange::Add(_, mesh) => Some(mesh),
+        _ => None,
+    });
+    let stands = frame.models[0].transform;
+    let corners = (0..8).map(|n| {
+        let side = |bit: u32| f64::from(n >> bit & 1);
+        stands.transform_point3(glam::DVec3::new(side(0) - 0.5, side(1) - 0.5, side(2)))
+    });
+    (meshes.collect(), frame.camera.position, corners.collect())
+}
+
+#[test]
+fn a_part_as_large_as_one_may_be_is_seen_from_out_of_it_on_a_floor_a_phone_holds() {
+    let (meshes, eye, corners) = a_part_of(part::MAX_SCALE);
+    let middle = corners.iter().sum::<glam::DVec3>() / 8.0;
+    let round = (corners.iter()).fold(0.0, |far, at| f64::max(far, (*at - middle).length()));
+    assert!((eye - middle).length() > round, "the eye is out of it");
+    let bytes = |mesh: &scene::VolumeMesh| size_of_val(&mesh.vertices[..]);
+    let heaviest = meshes.iter().map(bytes).max().expect("a floor");
+    assert!(heaviest < 8 << 20, "{heaviest} bytes in one buffer");
+    // The floor goes on past the part on every side.
+    let across = |mesh: &scene::VolumeMesh| {
+        let at = |vertex: &scene::VolumeVertex| glam::Vec3::from(vertex.position);
+        let far = mesh
+            .vertices
+            .iter()
+            .map(|v| (at(v) - at(&mesh.vertices[0])).length());
+        far.fold(0.0, f32::max)
+    };
+    let widest = meshes.iter().map(across).fold(0.0, f32::max);
+    assert!(f64::from(widest) > part::MAX_SCALE * topology::BLOCK_M * 1.7 * 1.41);
+}
+
+#[test]
+fn the_floor_is_whole_and_every_side_of_it_faces_out() {
+    let (meshes, eye, _) = a_part_of(6.0);
+    let vast = |mesh: &&scene::VolumeMesh| mesh.vertices.len();
+    let floor = meshes.iter().max_by_key(vast).unwrap();
+    let at = |n: u32| glam::Vec3::from(floor.vertices[n as usize].position);
+    let mut seen_m2 = 0.0;
+    for corners in floor.indices.chunks(3) {
+        let [a, b, c] = [at(corners[0]), at(corners[1]), at(corners[2])];
+        let wound = (b - a).cross(c - a);
+        let normal = glam::Vec3::from(floor.vertices[corners[0] as usize].normal);
+        assert!(wound.normalize().dot(normal) > 0.999, "wound as it faces");
+        let toward = (eye - floor.origin).as_vec3() - a;
+        seen_m2 += f32::from(u8::from(normal.dot(toward) > 0.0)) * wound.length() / 2.0;
+    }
+    // Its top is seen whole, by an eye over it: whole plots of 32 m.
+    assert!(seen_m2 >= 32.0 * 32.0, "{seen_m2}");
+}

@@ -88,6 +88,9 @@ const SHOWN: u64 = GUIDES - (1 << 16);
 const FLOOR: VolumeMeshId = VolumeMeshId(SHOWN - (1 << 16));
 /// What it is drawn in, and how much it shines: not at all.
 const FLOOR_COLOR: [u8; 4] = [92, 95, 99, 0];
+/// Blocks along a tile of it: a tile is flat, and its middle is a fraction of
+/// a millimetre under the ground's own curve.
+const TILE: usize = 8;
 /// What marks the mesh of a chunk's glass, beside the mesh of its cubes.
 const GLASS: u64 = 1 << 62;
 /// Cells along a side of the quads a guide is made of, at most: few enough
@@ -1769,18 +1772,10 @@ impl Cells {
         }
     }
 
-    /// Draws the sides of the floor under a build seen alone, in place of the
-    /// floor before: one pale grey, no edge.
-    pub(crate) fn lay_floor(
-        &mut self,
-        seat: Seat,
-        generator: &Generator,
-        slab: Span,
-        sides: &[Quad],
-    ) {
+    /// Lays the floor under a build seen alone, in place of the floor before.
+    pub(crate) fn lay_floor(&mut self, seat: Seat, generator: &Generator, slab: Span) {
         self.floor = Some((seat, slab));
-        let look = |_| (FLOOR_COLOR, 0);
-        let floor = mesh(seat.sector(), seat.sphere(generator), 1, sides, look, 0.0);
+        let floor = slab_mesh(seat.sector(), seat.sphere(generator), slab);
         self.changes.push(VolumeChange::Add(FLOOR, floor));
     }
 
@@ -2719,6 +2714,70 @@ fn bar(
                 .extend([0, 1, 2, 0, 2, 3].map(|corner| base + corner));
         }
     }
+}
+
+/// A slab of a sector's cells as one plain sheet bent onto the planet: its top
+/// and the four sides round it, in one colour and with no edge. Nothing of its
+/// cells shows, so it is cut every [`TILE`] of them and not at each: a slab
+/// under something hundreds of metres long is still a small mesh. Its
+/// underside is left out: the eye that turns about a build stays over it.
+fn slab_mesh(sector: Sector, sphere: QuadSphere, slab: Span) -> VolumeMesh {
+    let end = slab.max.map(|n| n + 1);
+    let cuts = |axis: usize| -> Vec<i32> {
+        let inner = (slab.min[axis]..end[axis]).step_by(TILE);
+        inner.chain([end[axis]]).collect()
+    };
+    let at = |[x, y, z]: [i32; 3]| {
+        let point = SurfacePoint::new(sector, f64::from(x), f64::from(y));
+        let up = DVec3::from(sphere.blocks().direction(point));
+        up * (sphere.radius_m() + f64::from(z) * BLOCK_M)
+    };
+    let origin = at([slab.min[0], slab.min[1], end[2]]);
+    let mut mesh = VolumeMesh {
+        origin,
+        vertices: Vec::new(),
+        indices: Vec::new(),
+    };
+    // A sheet from its corners in rows, each row as long and going the way
+    // that keeps the sheet's face toward who sees it.
+    let mut sheet = |rows: Vec<Vec<[i32; 3]>>| {
+        let across = rows[0].len() as u32;
+        let base = mesh.vertices.len() as u32;
+        let corner = |row: usize, n: usize| (at(rows[row][n]) - origin).as_vec3();
+        let normal = (corner(0, 1) - corner(0, 0))
+            .cross(corner(1, 0) - corner(0, 0))
+            .normalize_or(Vec3::Z)
+            .to_array();
+        mesh.vertices
+            .extend(rows.iter().flatten().map(|&corner| VolumeVertex {
+                position: (at(corner) - origin).as_vec3().to_array(),
+                normal,
+                color: FLOOR_COLOR,
+                side: [u8::MAX, 0, 0, 0],
+            }));
+        for row in 0..rows.len() as u32 - 1 {
+            for n in 0..across - 1 {
+                let low = base + row * across + n;
+                let high = low + across;
+                mesh.indices
+                    .extend([low, low + 1, high + 1, low, high + 1, high]);
+            }
+        }
+    };
+    let ([xs, ys], heights) = ([cuts(0), cuts(1)], [slab.min[2], end[2]]);
+    let row = |y: i32| xs.iter().map(move |&x| [x, y, end[2]]).collect();
+    sheet(ys.iter().map(|&y| row(y)).collect());
+    let along_x = |y: i32, z: i32| xs.iter().map(move |&x| [x, y, z]);
+    let along_y = |x: i32, z: i32| ys.iter().map(move |&y| [x, y, z]);
+    sheet(heights.map(|z| along_x(slab.min[1], z).collect()).into());
+    sheet(heights.map(|z| along_x(end[1], z).rev().collect()).into());
+    sheet(heights.map(|z| along_y(end[0], z).collect()).into());
+    sheet(
+        heights
+            .map(|z| along_y(slab.min[0], z).rev().collect())
+            .into(),
+    );
+    mesh
 }
 
 /// Bends the sides of a sector's cells onto the planet: every corner goes
