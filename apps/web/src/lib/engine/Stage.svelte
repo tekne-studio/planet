@@ -106,6 +106,8 @@
 		account?: boolean;
 		/** Goes to mundos's door to sign in. Present for a visitor of a hosted world. */
 		onsignin?: () => void;
+		/** The world says this session may do more, or less, from here on. */
+		onlevel?: (level: Level) => void;
 		/** Turns a plugin on or off for this world. Present for its admin. */
 		onswitch?: (name: string, on: boolean) => Promise<void>;
 		/** Called once the engine reports which generator version it runs. */
@@ -140,6 +142,7 @@
 		key = '',
 		account = false,
 		onsignin,
+		onlevel,
 		onswitch,
 		onready,
 		version,
@@ -221,6 +224,19 @@
 			awaySaid = false;
 		};
 	});
+	/** The role this session was just given in the place of another, said for a while. */
+	let role = $state<Level | null>(null);
+	let roleGoes: ReturnType<typeof setTimeout> | undefined;
+	function nowIs(next: Level) {
+		// A change that alters nothing of what is done here is nobody's concern.
+		const says = builds(next) || builds(level);
+		onlevel?.(next);
+		if (!says) return;
+		clearTimeout(roleGoes);
+		role = next;
+		roleGoes = setTimeout(() => (role = null), 8000);
+	}
+	$effect(() => () => clearTimeout(roleGoes));
 	/** Whether the world has life: as the page read it before the start, then as the world states it, live. */
 	const lifeOn = $derived(spoken ? living(spoken) : life);
 	// What a world's admin switches: the life of a world, a system of the
@@ -491,6 +507,7 @@
 			// An ask on its way went with the link.
 			if (session !== 'online') choosing = false;
 			me = event.session;
+			if (session === 'online' && event.level && level && event.level !== level) nowIs(event.level);
 		} else if (event.type === 'peers') peers = event.peers;
 		else if (event.type === 'statement') {
 			spoken = event.plugins;
@@ -784,6 +801,10 @@
 			<WorldBar name={children ? undefined : title} at={chosen.game.place ? (frame.stats ?? null) : null} />
 			{#if awaySaid}
 				<div class="notice" role="status">{t('engine.away')}</div>
+			{:else if role}
+				<div class="notice" role="status">
+					{role === 'admin' ? t('engine.role.admin') : role === 'builder' ? t('engine.role.builder') : t('engine.role.none')}
+				</div>
 			{:else if coming}
 				<div class="notice" role="status">
 					{pet?.name ? t('engine.pet.coming', { name: pet.name }) : t('engine.pet.comingUnnamed')}
@@ -911,7 +932,7 @@
 		gap: var(--sp-2);
 	}
 	/* What the person is told in passing, under the bar: that the world does
-	   not answer, or why a whistle called nothing. */
+	   not answer, that their role changed, or why a whistle called nothing. */
 	.notice {
 		padding: var(--sp-2) var(--sp-3);
 		background: var(--bg-overlay);

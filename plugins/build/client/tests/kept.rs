@@ -161,6 +161,77 @@ fn what_is_built_is_the_worlds() {
 }
 
 #[test]
+fn a_role_taken_with_a_change_half_made_leaves_what_the_world_has() {
+    let mut world = World::found();
+    let (a, b) = (
+        world.enter(protocol::Level::Builder, "4-77AEYRG"),
+        world.enter(protocol::Level::Builder, "4-77AEYRG"),
+    );
+    let start = world.client(a).host("build").feet().point;
+    let point = SurfacePoint::new(start.sector, start.u, start.v + 12.0 * 64.0);
+    let seat = Seat::Sector(point.sector);
+    for who in [a, b] {
+        world.client(who).teleport(point);
+    }
+    world.live(0.5);
+    world
+        .client(a)
+        .command_json(r#"{"type":"build.platform","side":16}"#);
+    world
+        .client(a)
+        .command_json(r#"{"type":"build.lay","base":"deck"}"#);
+    world.live(1.5);
+    let slab = same(&world.here[a].client, &world.here[b].client, point).expect("both hold it");
+
+    // A block is on its way as the role goes. It shows at once, for whoever
+    // laid it, and a tool is in hand.
+    world
+        .client(a)
+        .command_json(r#"{"type":"build.take","tool":"create"}"#);
+    let held = world.client(a).cells().bounds_over(seat, point).unwrap();
+    let span = Span::cell([point.u as i32, point.v as i32, held.max[2]]);
+    let gesture = Gesture::Create { span, paint: 1 };
+    let made = world.client(a).host("build").apply(seat, &[gesture]);
+    assert_eq!(made, Ok(true));
+    assert!(world.client(a).host("build").pointing());
+    world.client(a).drain_events();
+    world.grant(a, protocol::Level::SignedIn);
+
+    // The tool goes at once, and whoever shows it hears the level.
+    assert!(!world.client(a).host("build").pointing());
+    let said = world.client(a).drain_events();
+    assert!(
+        said.iter().any(|event| matches!(
+            event,
+            client::Event::Session {
+                level: Some(client::Level::SignedIn),
+                ..
+            }
+        )),
+        "{said:?}"
+    );
+
+    // The world refuses the block, and it comes off: both hold the same.
+    world.live(0.5);
+    assert_eq!(
+        same(&world.here[a].client, &world.here[b].client, point),
+        Some(slab)
+    );
+    let refused = world.client(a).host("build").apply(seat, &[gesture]);
+    assert_eq!(refused, Err(client::Refusal::Level));
+
+    // Given back, it builds again with no new page.
+    world.grant(a, protocol::Level::Builder);
+    let made = world.client(a).host("build").apply(seat, &[gesture]);
+    assert_eq!(made, Ok(true));
+    world.live(0.5);
+    assert_eq!(
+        same(&world.here[a].client, &world.here[b].client, point),
+        Some(slab + 1)
+    );
+}
+
+#[test]
 fn what_was_seen_stands_while_the_world_is_away_and_is_put_right_when_it_is_back() {
     let mut world = World::found();
     let (a, b) = (

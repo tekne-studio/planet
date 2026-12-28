@@ -137,6 +137,17 @@ impl World {
         here.client.receive(&welcome);
     }
 
+    /// The world gives a session another level while it is here.
+    pub fn grant(&mut self, at: usize, level: protocol::Level) {
+        let here = &mut self.here[at];
+        here.level = level;
+        let granted = protocol::Granted {
+            level: level.into(),
+        };
+        here.client
+            .receive(&frame(server_message::Message::Granted(granted)));
+    }
+
     /// A client's link drops: what it says is lost, and it hears nothing.
     pub fn drop_link(&mut self, at: usize) {
         let here = &mut self.here[at];

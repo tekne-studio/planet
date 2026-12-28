@@ -34,13 +34,8 @@ func named(kept files.Kept) asset {
 // judge's code. A file the world holds is not judged again: it was when it
 // was kept, and refusing it now would keep it all the same.
 func (s *Server) upload(w http.ResponseWriter, r *http.Request) {
-	identity, known := s.who(bearer(r))
-	if !known {
-		fail(w, http.StatusUnauthorized, "key")
-		return
-	}
-	if identity.Level < world.LevelBuilder {
-		fail(w, http.StatusForbidden, "level")
+	identity, may := s.may(w, r, world.LevelBuilder)
+	if !may {
 		return
 	}
 	content, err := io.ReadAll(http.MaxBytesReader(w, r.Body, files.Cap))
@@ -51,6 +46,11 @@ func (s *Server) upload(w http.ResponseWriter, r *http.Request) {
 		return
 	case err != nil:
 		fail(w, http.StatusBadRequest, "body")
+		return
+	}
+	// A file takes as long to arrive as whoever sends it likes: the level is
+	// the one held now that it is here.
+	if _, may := s.may(w, r, world.LevelBuilder); !may {
 		return
 	}
 	kind, known := files.Kind(content)
@@ -89,13 +89,7 @@ func (s *Server) upload(w http.ResponseWriter, r *http.Request) {
 
 // held lists the files the world holds, to a session that may build.
 func (s *Server) held(w http.ResponseWriter, r *http.Request) {
-	identity, known := s.who(bearer(r))
-	if !known {
-		fail(w, http.StatusUnauthorized, "key")
-		return
-	}
-	if identity.Level < world.LevelBuilder {
-		fail(w, http.StatusForbidden, "level")
+	if _, may := s.may(w, r, world.LevelBuilder); !may {
 		return
 	}
 	kept, err := s.files.List()

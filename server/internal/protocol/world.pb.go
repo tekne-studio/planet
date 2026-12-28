@@ -1543,7 +1543,8 @@ type Welcome struct {
 	Session uint32                 `protobuf:"varint,1,opt,name=session,proto3" json:"session,omitempty"`
 	Recipe  *Recipe                `protobuf:"bytes,2,opt,name=recipe,proto3" json:"recipe,omitempty"`
 	Peers   []*Peer                `protobuf:"bytes,3,rep,name=peers,proto3" json:"peers,omitempty"`
-	// What this session may do, for its life. A client offers its tools by it.
+	// What this session may do, until a Granted says otherwise. A client
+	// offers its tools by it.
 	Level Level `protobuf:"varint,4,opt,name=level,proto3,enum=planet.v1.Level" json:"level,omitempty"`
 	// The plugins that are on. A client mounts what it holds of them.
 	Plugins []*Plugin `protobuf:"bytes,5,rep,name=plugins,proto3" json:"plugins,omitempty"`
@@ -1658,6 +1659,52 @@ func (x *Welcome) GetDayMinutes() uint32 {
 	return 0
 }
 
+// What this session may do from here on, said to it alone when its account's
+// role changes while it is here.
+type Granted struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Level         Level                  `protobuf:"varint,1,opt,name=level,proto3,enum=planet.v1.Level" json:"level,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *Granted) Reset() {
+	*x = Granted{}
+	mi := &file_planet_v1_world_proto_msgTypes[14]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *Granted) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*Granted) ProtoMessage() {}
+
+func (x *Granted) ProtoReflect() protoreflect.Message {
+	mi := &file_planet_v1_world_proto_msgTypes[14]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use Granted.ProtoReflect.Descriptor instead.
+func (*Granted) Descriptor() ([]byte, []int) {
+	return file_planet_v1_world_proto_rawDescGZIP(), []int{14}
+}
+
+func (x *Granted) GetLevel() Level {
+	if x != nil {
+		return x.Level
+	}
+	return Level_LEVEL_ANONYMOUS
+}
+
 // The plugins that are on, said again whenever the admin switches one.
 type Plugins struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
@@ -1668,7 +1715,7 @@ type Plugins struct {
 
 func (x *Plugins) Reset() {
 	*x = Plugins{}
-	mi := &file_planet_v1_world_proto_msgTypes[14]
+	mi := &file_planet_v1_world_proto_msgTypes[15]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1680,7 +1727,7 @@ func (x *Plugins) String() string {
 func (*Plugins) ProtoMessage() {}
 
 func (x *Plugins) ProtoReflect() protoreflect.Message {
-	mi := &file_planet_v1_world_proto_msgTypes[14]
+	mi := &file_planet_v1_world_proto_msgTypes[15]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1693,7 +1740,7 @@ func (x *Plugins) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Plugins.ProtoReflect.Descriptor instead.
 func (*Plugins) Descriptor() ([]byte, []int) {
-	return file_planet_v1_world_proto_rawDescGZIP(), []int{14}
+	return file_planet_v1_world_proto_rawDescGZIP(), []int{15}
 }
 
 func (x *Plugins) GetPlugins() []*Plugin {
@@ -1712,7 +1759,7 @@ type Joined struct {
 
 func (x *Joined) Reset() {
 	*x = Joined{}
-	mi := &file_planet_v1_world_proto_msgTypes[15]
+	mi := &file_planet_v1_world_proto_msgTypes[16]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1724,7 +1771,7 @@ func (x *Joined) String() string {
 func (*Joined) ProtoMessage() {}
 
 func (x *Joined) ProtoReflect() protoreflect.Message {
-	mi := &file_planet_v1_world_proto_msgTypes[15]
+	mi := &file_planet_v1_world_proto_msgTypes[16]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1737,7 +1784,7 @@ func (x *Joined) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Joined.ProtoReflect.Descriptor instead.
 func (*Joined) Descriptor() ([]byte, []int) {
-	return file_planet_v1_world_proto_rawDescGZIP(), []int{15}
+	return file_planet_v1_world_proto_rawDescGZIP(), []int{16}
 }
 
 func (x *Joined) GetPeer() *Peer {
@@ -1756,7 +1803,7 @@ type Left struct {
 
 func (x *Left) Reset() {
 	*x = Left{}
-	mi := &file_planet_v1_world_proto_msgTypes[16]
+	mi := &file_planet_v1_world_proto_msgTypes[17]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1768,7 +1815,7 @@ func (x *Left) String() string {
 func (*Left) ProtoMessage() {}
 
 func (x *Left) ProtoReflect() protoreflect.Message {
-	mi := &file_planet_v1_world_proto_msgTypes[16]
+	mi := &file_planet_v1_world_proto_msgTypes[17]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1781,7 +1828,7 @@ func (x *Left) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Left.ProtoReflect.Descriptor instead.
 func (*Left) Descriptor() ([]byte, []int) {
-	return file_planet_v1_world_proto_rawDescGZIP(), []int{16}
+	return file_planet_v1_world_proto_rawDescGZIP(), []int{17}
 }
 
 func (x *Left) GetSession() uint32 {
@@ -1805,7 +1852,7 @@ type Wearing struct {
 
 func (x *Wearing) Reset() {
 	*x = Wearing{}
-	mi := &file_planet_v1_world_proto_msgTypes[17]
+	mi := &file_planet_v1_world_proto_msgTypes[18]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1817,7 +1864,7 @@ func (x *Wearing) String() string {
 func (*Wearing) ProtoMessage() {}
 
 func (x *Wearing) ProtoReflect() protoreflect.Message {
-	mi := &file_planet_v1_world_proto_msgTypes[17]
+	mi := &file_planet_v1_world_proto_msgTypes[18]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1830,7 +1877,7 @@ func (x *Wearing) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Wearing.ProtoReflect.Descriptor instead.
 func (*Wearing) Descriptor() ([]byte, []int) {
-	return file_planet_v1_world_proto_rawDescGZIP(), []int{17}
+	return file_planet_v1_world_proto_rawDescGZIP(), []int{18}
 }
 
 func (x *Wearing) GetSession() uint32 {
@@ -1864,7 +1911,7 @@ type Renamed struct {
 
 func (x *Renamed) Reset() {
 	*x = Renamed{}
-	mi := &file_planet_v1_world_proto_msgTypes[18]
+	mi := &file_planet_v1_world_proto_msgTypes[19]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1876,7 +1923,7 @@ func (x *Renamed) String() string {
 func (*Renamed) ProtoMessage() {}
 
 func (x *Renamed) ProtoReflect() protoreflect.Message {
-	mi := &file_planet_v1_world_proto_msgTypes[18]
+	mi := &file_planet_v1_world_proto_msgTypes[19]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1889,7 +1936,7 @@ func (x *Renamed) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Renamed.ProtoReflect.Descriptor instead.
 func (*Renamed) Descriptor() ([]byte, []int) {
-	return file_planet_v1_world_proto_rawDescGZIP(), []int{18}
+	return file_planet_v1_world_proto_rawDescGZIP(), []int{19}
 }
 
 func (x *Renamed) GetSession() uint32 {
@@ -1919,7 +1966,7 @@ type Sounded struct {
 
 func (x *Sounded) Reset() {
 	*x = Sounded{}
-	mi := &file_planet_v1_world_proto_msgTypes[19]
+	mi := &file_planet_v1_world_proto_msgTypes[20]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1931,7 +1978,7 @@ func (x *Sounded) String() string {
 func (*Sounded) ProtoMessage() {}
 
 func (x *Sounded) ProtoReflect() protoreflect.Message {
-	mi := &file_planet_v1_world_proto_msgTypes[19]
+	mi := &file_planet_v1_world_proto_msgTypes[20]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1944,7 +1991,7 @@ func (x *Sounded) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Sounded.ProtoReflect.Descriptor instead.
 func (*Sounded) Descriptor() ([]byte, []int) {
-	return file_planet_v1_world_proto_rawDescGZIP(), []int{19}
+	return file_planet_v1_world_proto_rawDescGZIP(), []int{20}
 }
 
 func (x *Sounded) GetSession() uint32 {
@@ -1978,7 +2025,7 @@ type Moved struct {
 
 func (x *Moved) Reset() {
 	*x = Moved{}
-	mi := &file_planet_v1_world_proto_msgTypes[20]
+	mi := &file_planet_v1_world_proto_msgTypes[21]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1990,7 +2037,7 @@ func (x *Moved) String() string {
 func (*Moved) ProtoMessage() {}
 
 func (x *Moved) ProtoReflect() protoreflect.Message {
-	mi := &file_planet_v1_world_proto_msgTypes[20]
+	mi := &file_planet_v1_world_proto_msgTypes[21]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2003,7 +2050,7 @@ func (x *Moved) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Moved.ProtoReflect.Descriptor instead.
 func (*Moved) Descriptor() ([]byte, []int) {
-	return file_planet_v1_world_proto_rawDescGZIP(), []int{20}
+	return file_planet_v1_world_proto_rawDescGZIP(), []int{21}
 }
 
 func (x *Moved) GetSession() uint32 {
@@ -2032,7 +2079,7 @@ type Stances struct {
 
 func (x *Stances) Reset() {
 	*x = Stances{}
-	mi := &file_planet_v1_world_proto_msgTypes[21]
+	mi := &file_planet_v1_world_proto_msgTypes[22]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2044,7 +2091,7 @@ func (x *Stances) String() string {
 func (*Stances) ProtoMessage() {}
 
 func (x *Stances) ProtoReflect() protoreflect.Message {
-	mi := &file_planet_v1_world_proto_msgTypes[21]
+	mi := &file_planet_v1_world_proto_msgTypes[22]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2057,7 +2104,7 @@ func (x *Stances) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Stances.ProtoReflect.Descriptor instead.
 func (*Stances) Descriptor() ([]byte, []int) {
-	return file_planet_v1_world_proto_rawDescGZIP(), []int{21}
+	return file_planet_v1_world_proto_rawDescGZIP(), []int{22}
 }
 
 func (x *Stances) GetMoved() []*Moved {
@@ -2084,7 +2131,7 @@ type Relayed struct {
 
 func (x *Relayed) Reset() {
 	*x = Relayed{}
-	mi := &file_planet_v1_world_proto_msgTypes[22]
+	mi := &file_planet_v1_world_proto_msgTypes[23]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2096,7 +2143,7 @@ func (x *Relayed) String() string {
 func (*Relayed) ProtoMessage() {}
 
 func (x *Relayed) ProtoReflect() protoreflect.Message {
-	mi := &file_planet_v1_world_proto_msgTypes[22]
+	mi := &file_planet_v1_world_proto_msgTypes[23]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2109,7 +2156,7 @@ func (x *Relayed) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Relayed.ProtoReflect.Descriptor instead.
 func (*Relayed) Descriptor() ([]byte, []int) {
-	return file_planet_v1_world_proto_rawDescGZIP(), []int{22}
+	return file_planet_v1_world_proto_rawDescGZIP(), []int{23}
 }
 
 func (x *Relayed) GetPlugin() string {
@@ -2159,7 +2206,7 @@ type Refused struct {
 
 func (x *Refused) Reset() {
 	*x = Refused{}
-	mi := &file_planet_v1_world_proto_msgTypes[23]
+	mi := &file_planet_v1_world_proto_msgTypes[24]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2171,7 +2218,7 @@ func (x *Refused) String() string {
 func (*Refused) ProtoMessage() {}
 
 func (x *Refused) ProtoReflect() protoreflect.Message {
-	mi := &file_planet_v1_world_proto_msgTypes[23]
+	mi := &file_planet_v1_world_proto_msgTypes[24]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2184,7 +2231,7 @@ func (x *Refused) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Refused.ProtoReflect.Descriptor instead.
 func (*Refused) Descriptor() ([]byte, []int) {
-	return file_planet_v1_world_proto_rawDescGZIP(), []int{23}
+	return file_planet_v1_world_proto_rawDescGZIP(), []int{24}
 }
 
 func (x *Refused) GetRefusal() Refusal {
@@ -2211,6 +2258,7 @@ type ServerMessage struct {
 	//	*ServerMessage_Sounded
 	//	*ServerMessage_Relayed
 	//	*ServerMessage_Day
+	//	*ServerMessage_Granted
 	Message       isServerMessage_Message `protobuf_oneof:"message"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -2218,7 +2266,7 @@ type ServerMessage struct {
 
 func (x *ServerMessage) Reset() {
 	*x = ServerMessage{}
-	mi := &file_planet_v1_world_proto_msgTypes[24]
+	mi := &file_planet_v1_world_proto_msgTypes[25]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2230,7 +2278,7 @@ func (x *ServerMessage) String() string {
 func (*ServerMessage) ProtoMessage() {}
 
 func (x *ServerMessage) ProtoReflect() protoreflect.Message {
-	mi := &file_planet_v1_world_proto_msgTypes[24]
+	mi := &file_planet_v1_world_proto_msgTypes[25]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2243,7 +2291,7 @@ func (x *ServerMessage) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ServerMessage.ProtoReflect.Descriptor instead.
 func (*ServerMessage) Descriptor() ([]byte, []int) {
-	return file_planet_v1_world_proto_rawDescGZIP(), []int{24}
+	return file_planet_v1_world_proto_rawDescGZIP(), []int{25}
 }
 
 func (x *ServerMessage) GetMessage() isServerMessage_Message {
@@ -2370,6 +2418,15 @@ func (x *ServerMessage) GetDay() *Day {
 	return nil
 }
 
+func (x *ServerMessage) GetGranted() *Granted {
+	if x != nil {
+		if x, ok := x.Message.(*ServerMessage_Granted); ok {
+			return x.Granted
+		}
+	}
+	return nil
+}
+
 type isServerMessage_Message interface {
 	isServerMessage_Message()
 }
@@ -2426,6 +2483,10 @@ type ServerMessage_Day struct {
 	Day *Day `protobuf:"bytes,14,opt,name=day,proto3,oneof"`
 }
 
+type ServerMessage_Granted struct {
+	Granted *Granted `protobuf:"bytes,15,opt,name=granted,proto3,oneof"`
+}
+
 func (*ServerMessage_Welcome) isServerMessage_Message() {}
 
 func (*ServerMessage_Joined) isServerMessage_Message() {}
@@ -2451,6 +2512,8 @@ func (*ServerMessage_Sounded) isServerMessage_Message() {}
 func (*ServerMessage_Relayed) isServerMessage_Message() {}
 
 func (*ServerMessage_Day) isServerMessage_Message() {}
+
+func (*ServerMessage_Granted) isServerMessage_Message() {}
 
 var File_planet_v1_world_proto protoreflect.FileDescriptor
 
@@ -2535,7 +2598,9 @@ const file_planet_v1_world_proto_rawDesc = "" +
 	"\x06avatar\x18\a \x01(\tR\x06avatar\x12\x18\n" +
 	"\avisitor\x18\b \x01(\bR\avisitor\x12\x1f\n" +
 	"\vday_minutes\x18\t \x01(\rR\n" +
-	"dayMinutes\"6\n" +
+	"dayMinutes\"1\n" +
+	"\aGranted\x12&\n" +
+	"\x05level\x18\x01 \x01(\x0e2\x10.planet.v1.LevelR\x05level\"6\n" +
 	"\aPlugins\x12+\n" +
 	"\aplugins\x18\x01 \x03(\v2\x11.planet.v1.PluginR\aplugins\"-\n" +
 	"\x06Joined\x12#\n" +
@@ -2565,7 +2630,7 @@ const file_planet_v1_world_proto_rawDesc = "" +
 	"\apayload\x18\x04 \x01(\fR\apayload\x12\x19\n" +
 	"\bclock_ms\x18\x05 \x01(\x04R\aclockMs\"E\n" +
 	"\aRefused\x12,\n" +
-	"\arefusal\x18\x02 \x01(\x0e2\x12.planet.v1.RefusalR\arefusalJ\x04\b\x01\x10\x02R\x06reason\"\xf8\x04\n" +
+	"\arefusal\x18\x02 \x01(\x0e2\x12.planet.v1.RefusalR\arefusalJ\x04\b\x01\x10\x02R\x06reason\"\xa8\x05\n" +
 	"\rServerMessage\x12.\n" +
 	"\awelcome\x18\x01 \x01(\v2\x12.planet.v1.WelcomeH\x00R\awelcome\x12+\n" +
 	"\x06joined\x18\x02 \x01(\v2\x11.planet.v1.JoinedH\x00R\x06joined\x12%\n" +
@@ -2580,7 +2645,8 @@ const file_planet_v1_world_proto_rawDesc = "" +
 	"\x06answer\x18\v \x01(\v2\x11.planet.v1.AnswerH\x00R\x06answer\x12.\n" +
 	"\asounded\x18\f \x01(\v2\x12.planet.v1.SoundedH\x00R\asounded\x12.\n" +
 	"\arelayed\x18\r \x01(\v2\x12.planet.v1.RelayedH\x00R\arelayed\x12\"\n" +
-	"\x03day\x18\x0e \x01(\v2\x0e.planet.v1.DayH\x00R\x03dayB\t\n" +
+	"\x03day\x18\x0e \x01(\v2\x0e.planet.v1.DayH\x00R\x03day\x12.\n" +
+	"\agranted\x18\x0f \x01(\v2\x12.planet.v1.GrantedH\x00R\agrantedB\t\n" +
 	"\amessageJ\x04\b\a\x10\b*3\n" +
 	"\bProtocol\x12\x11\n" +
 	"\rPROTOCOL_NONE\x10\x00\x12\x14\n" +
@@ -2644,7 +2710,7 @@ func file_planet_v1_world_proto_rawDescGZIP() []byte {
 }
 
 var file_planet_v1_world_proto_enumTypes = make([]protoimpl.EnumInfo, 8)
-var file_planet_v1_world_proto_msgTypes = make([]protoimpl.MessageInfo, 25)
+var file_planet_v1_world_proto_msgTypes = make([]protoimpl.MessageInfo, 26)
 var file_planet_v1_world_proto_goTypes = []any{
 	(Protocol)(0),         // 0: planet.v1.Protocol
 	(Body)(0),             // 1: planet.v1.Body
@@ -2668,17 +2734,18 @@ var file_planet_v1_world_proto_goTypes = []any{
 	(*Peer)(nil),          // 19: planet.v1.Peer
 	(*Plugin)(nil),        // 20: planet.v1.Plugin
 	(*Welcome)(nil),       // 21: planet.v1.Welcome
-	(*Plugins)(nil),       // 22: planet.v1.Plugins
-	(*Joined)(nil),        // 23: planet.v1.Joined
-	(*Left)(nil),          // 24: planet.v1.Left
-	(*Wearing)(nil),       // 25: planet.v1.Wearing
-	(*Renamed)(nil),       // 26: planet.v1.Renamed
-	(*Sounded)(nil),       // 27: planet.v1.Sounded
-	(*Moved)(nil),         // 28: planet.v1.Moved
-	(*Stances)(nil),       // 29: planet.v1.Stances
-	(*Relayed)(nil),       // 30: planet.v1.Relayed
-	(*Refused)(nil),       // 31: planet.v1.Refused
-	(*ServerMessage)(nil), // 32: planet.v1.ServerMessage
+	(*Granted)(nil),       // 22: planet.v1.Granted
+	(*Plugins)(nil),       // 23: planet.v1.Plugins
+	(*Joined)(nil),        // 24: planet.v1.Joined
+	(*Left)(nil),          // 25: planet.v1.Left
+	(*Wearing)(nil),       // 26: planet.v1.Wearing
+	(*Renamed)(nil),       // 27: planet.v1.Renamed
+	(*Sounded)(nil),       // 28: planet.v1.Sounded
+	(*Moved)(nil),         // 29: planet.v1.Moved
+	(*Stances)(nil),       // 30: planet.v1.Stances
+	(*Relayed)(nil),       // 31: planet.v1.Relayed
+	(*Refused)(nil),       // 32: planet.v1.Refused
+	(*ServerMessage)(nil), // 33: planet.v1.ServerMessage
 }
 var file_planet_v1_world_proto_depIdxs = []int32{
 	1,  // 0: planet.v1.Stance.body:type_name -> planet.v1.Body
@@ -2697,29 +2764,31 @@ var file_planet_v1_world_proto_depIdxs = []int32{
 	19, // 13: planet.v1.Welcome.peers:type_name -> planet.v1.Peer
 	6,  // 14: planet.v1.Welcome.level:type_name -> planet.v1.Level
 	20, // 15: planet.v1.Welcome.plugins:type_name -> planet.v1.Plugin
-	20, // 16: planet.v1.Plugins.plugins:type_name -> planet.v1.Plugin
-	19, // 17: planet.v1.Joined.peer:type_name -> planet.v1.Peer
-	8,  // 18: planet.v1.Moved.stance:type_name -> planet.v1.Stance
-	28, // 19: planet.v1.Stances.moved:type_name -> planet.v1.Moved
-	7,  // 20: planet.v1.Refused.refusal:type_name -> planet.v1.Refusal
-	21, // 21: planet.v1.ServerMessage.welcome:type_name -> planet.v1.Welcome
-	23, // 22: planet.v1.ServerMessage.joined:type_name -> planet.v1.Joined
-	24, // 23: planet.v1.ServerMessage.left:type_name -> planet.v1.Left
-	29, // 24: planet.v1.ServerMessage.stances:type_name -> planet.v1.Stances
-	25, // 25: planet.v1.ServerMessage.wearing:type_name -> planet.v1.Wearing
-	31, // 26: planet.v1.ServerMessage.refused:type_name -> planet.v1.Refused
-	26, // 27: planet.v1.ServerMessage.renamed:type_name -> planet.v1.Renamed
-	14, // 28: planet.v1.ServerMessage.envelope:type_name -> planet.v1.Envelope
-	22, // 29: planet.v1.ServerMessage.plugins:type_name -> planet.v1.Plugins
-	16, // 30: planet.v1.ServerMessage.answer:type_name -> planet.v1.Answer
-	27, // 31: planet.v1.ServerMessage.sounded:type_name -> planet.v1.Sounded
-	30, // 32: planet.v1.ServerMessage.relayed:type_name -> planet.v1.Relayed
-	13, // 33: planet.v1.ServerMessage.day:type_name -> planet.v1.Day
-	34, // [34:34] is the sub-list for method output_type
-	34, // [34:34] is the sub-list for method input_type
-	34, // [34:34] is the sub-list for extension type_name
-	34, // [34:34] is the sub-list for extension extendee
-	0,  // [0:34] is the sub-list for field type_name
+	6,  // 16: planet.v1.Granted.level:type_name -> planet.v1.Level
+	20, // 17: planet.v1.Plugins.plugins:type_name -> planet.v1.Plugin
+	19, // 18: planet.v1.Joined.peer:type_name -> planet.v1.Peer
+	8,  // 19: planet.v1.Moved.stance:type_name -> planet.v1.Stance
+	29, // 20: planet.v1.Stances.moved:type_name -> planet.v1.Moved
+	7,  // 21: planet.v1.Refused.refusal:type_name -> planet.v1.Refusal
+	21, // 22: planet.v1.ServerMessage.welcome:type_name -> planet.v1.Welcome
+	24, // 23: planet.v1.ServerMessage.joined:type_name -> planet.v1.Joined
+	25, // 24: planet.v1.ServerMessage.left:type_name -> planet.v1.Left
+	30, // 25: planet.v1.ServerMessage.stances:type_name -> planet.v1.Stances
+	26, // 26: planet.v1.ServerMessage.wearing:type_name -> planet.v1.Wearing
+	32, // 27: planet.v1.ServerMessage.refused:type_name -> planet.v1.Refused
+	27, // 28: planet.v1.ServerMessage.renamed:type_name -> planet.v1.Renamed
+	14, // 29: planet.v1.ServerMessage.envelope:type_name -> planet.v1.Envelope
+	23, // 30: planet.v1.ServerMessage.plugins:type_name -> planet.v1.Plugins
+	16, // 31: planet.v1.ServerMessage.answer:type_name -> planet.v1.Answer
+	28, // 32: planet.v1.ServerMessage.sounded:type_name -> planet.v1.Sounded
+	31, // 33: planet.v1.ServerMessage.relayed:type_name -> planet.v1.Relayed
+	13, // 34: planet.v1.ServerMessage.day:type_name -> planet.v1.Day
+	22, // 35: planet.v1.ServerMessage.granted:type_name -> planet.v1.Granted
+	36, // [36:36] is the sub-list for method output_type
+	36, // [36:36] is the sub-list for method input_type
+	36, // [36:36] is the sub-list for extension type_name
+	36, // [36:36] is the sub-list for extension extendee
+	0,  // [0:36] is the sub-list for field type_name
 }
 
 func init() { file_planet_v1_world_proto_init() }
@@ -2737,7 +2806,7 @@ func file_planet_v1_world_proto_init() {
 		(*ClientMessage_Relay)(nil),
 		(*ClientMessage_Day)(nil),
 	}
-	file_planet_v1_world_proto_msgTypes[24].OneofWrappers = []any{
+	file_planet_v1_world_proto_msgTypes[25].OneofWrappers = []any{
 		(*ServerMessage_Welcome)(nil),
 		(*ServerMessage_Joined)(nil),
 		(*ServerMessage_Left)(nil),
@@ -2751,6 +2820,7 @@ func file_planet_v1_world_proto_init() {
 		(*ServerMessage_Sounded)(nil),
 		(*ServerMessage_Relayed)(nil),
 		(*ServerMessage_Day)(nil),
+		(*ServerMessage_Granted)(nil),
 	}
 	type x struct{}
 	out := protoimpl.TypeBuilder{
@@ -2758,7 +2828,7 @@ func file_planet_v1_world_proto_init() {
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_planet_v1_world_proto_rawDesc), len(file_planet_v1_world_proto_rawDesc)),
 			NumEnums:      8,
-			NumMessages:   25,
+			NumMessages:   26,
 			NumExtensions: 0,
 			NumServices:   0,
 		},

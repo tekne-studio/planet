@@ -318,7 +318,8 @@ pub enum Event {
         /// a pegasus: what rises and sinks it.
         flying: bool,
     },
-    /// The link to the world server, whenever it changes. Sent once at the
+    /// The link to the world server, whenever it changes, and again when
+    /// the world says this session may do more or less. Sent once at the
     /// start too, offline.
     Session {
         status: SessionStatus,

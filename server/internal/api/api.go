@@ -100,6 +100,9 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("POST /api/plugins", s.plugin)
 	mux.HandleFunc("POST /api/enter", s.enter)
 	mux.HandleFunc("GET /api/me", s.me)
+	if s.cfg.PublicKey != nil {
+		mux.HandleFunc("POST /api/roll", s.roll)
+	}
 	mux.HandleFunc("GET /api/socket", s.socket)
 	mux.HandleFunc("POST /api/files", s.upload)
 	mux.HandleFunc("GET /api/files", s.held)
@@ -194,6 +197,8 @@ func (s *Server) enter(w http.ResponseWriter, r *http.Request) {
 		level, known := world.ParseLevel(claims.Level)
 		if err == nil && known {
 			identity = world.Identity{UserID: claims.Sub, Name: claims.Name, Level: level, Avatar: claims.Avatar, Signed: claims.Avatar}
+			s.hub.Enter(claims.Sub, level, claims.Iat*1000)
+			identity = s.hub.Now(identity)
 		} else {
 			log.Print("enter: a token was refused, entering as a visitor")
 		}
@@ -224,25 +229,36 @@ func bearer(r *http.Request) string {
 	return key
 }
 
-// who is the identity a key stands for. A request with an empty key is a
+// who is the identity a key stands for, at the level it has now. A request with an empty key is a
 // visitor's, at the level every session has in a world that runs alone. Only a
 // key this server gave is true.
 func (s *Server) who(key string) (world.Identity, bool) {
 	if key == "" {
 		return world.Identity{Level: s.cfg.DevLevel}, true
 	}
-	return s.keys.Find(key)
+	identity, known := s.keys.Find(key)
+	return s.hub.Now(identity), known
+}
+
+// may is who asks, when the key stands and its level is `least` or over. If
+// not, the refusal is answered and it says false.
+func (s *Server) may(w http.ResponseWriter, r *http.Request, least world.Level) (world.Identity, bool) {
+	identity, known := s.who(bearer(r))
+	if !known {
+		fail(w, http.StatusUnauthorized, "key")
+		return world.Identity{}, false
+	}
+	if identity.Level < least {
+		fail(w, http.StatusForbidden, "level")
+		return world.Identity{}, false
+	}
+	return identity, true
 }
 
 // found freezes the recipe of an unfounded world. An admin's alone.
 func (s *Server) found(w http.ResponseWriter, r *http.Request) {
-	identity, known := s.who(bearer(r))
-	if !known {
-		fail(w, http.StatusUnauthorized, "key")
-		return
-	}
-	if identity.Level != world.LevelAdmin {
-		fail(w, http.StatusForbidden, "level")
+	identity, may := s.may(w, r, world.LevelAdmin)
+	if !may {
 		return
 	}
 	var asked recipe
@@ -294,13 +310,8 @@ func (s *Server) found(w http.ResponseWriter, r *http.Request) {
 // plugin turns one of the version's plugins on or off for this world, keeps
 // the choice in the world folder and tells whoever is here. An admin's alone.
 func (s *Server) plugin(w http.ResponseWriter, r *http.Request) {
-	identity, known := s.who(bearer(r))
-	if !known {
-		fail(w, http.StatusUnauthorized, "key")
-		return
-	}
-	if identity.Level != world.LevelAdmin {
-		fail(w, http.StatusForbidden, "level")
+	identity, may := s.may(w, r, world.LevelAdmin)
+	if !may {
 		return
 	}
 	var asked struct {

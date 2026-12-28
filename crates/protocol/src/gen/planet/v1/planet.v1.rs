@@ -238,7 +238,8 @@ pub struct Welcome {
     pub recipe: ::core::option::Option<Recipe>,
     #[prost(message, repeated, tag="3")]
     pub peers: ::prost::alloc::vec::Vec<Peer>,
-    /// What this session may do, for its life. A client offers its tools by it.
+    /// What this session may do, until a Granted says otherwise. A client
+    /// offers its tools by it.
     #[prost(enumeration="Level", tag="4")]
     pub level: i32,
     /// The plugins that are on. A client mounts what it holds of them.
@@ -262,6 +263,13 @@ pub struct Welcome {
     /// while none was. The sun is the clock over it.
     #[prost(uint32, tag="9")]
     pub day_minutes: u32,
+}
+/// What this session may do from here on, said to it alone when its account's
+/// role changes while it is here.
+#[derive(Clone, Copy, PartialEq, Eq, Hash, ::prost::Message)]
+pub struct Granted {
+    #[prost(enumeration="Level", tag="1")]
+    pub level: i32,
 }
 /// The plugins that are on, said again whenever the admin switches one.
 #[derive(Clone, PartialEq, ::prost::Message)]
@@ -351,7 +359,7 @@ pub struct Refused {
 }
 #[derive(Clone, PartialEq, ::prost::Message)]
 pub struct ServerMessage {
-    #[prost(oneof="server_message::Message", tags="1, 2, 3, 4, 5, 6, 8, 9, 10, 11, 12, 13, 14")]
+    #[prost(oneof="server_message::Message", tags="1, 2, 3, 4, 5, 6, 8, 9, 10, 11, 12, 13, 14, 15")]
     pub message: ::core::option::Option<server_message::Message>,
 }
 /// Nested message and enum types in `ServerMessage`.
@@ -384,6 +392,8 @@ pub mod server_message {
         Relayed(super::Relayed),
         #[prost(message, tag="14")]
         Day(super::Day),
+        #[prost(message, tag="15")]
+        Granted(super::Granted),
     }
 }
 /// The protocol this schema is, as Hello says it: a number of the schema, read

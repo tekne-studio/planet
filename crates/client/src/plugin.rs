@@ -159,6 +159,11 @@ pub trait Plugin {
     /// The world it lost speaks again, and has it on: it takes up what it
     /// kept, as far as the level it is welcomed at lets it.
     fn back(&mut self, _host: &mut Host<'_>) {}
+
+    /// What this session may do changed while it is here: [`Host::level`]
+    /// says to what. What it had in hand and no longer may use, it puts
+    /// down; the rest goes on.
+    fn granted(&mut self, _host: &mut Host<'_>) {}
 }
 
 /// The eye a hand aims from: where the camera is, how it looks, and where
@@ -1667,6 +1672,16 @@ impl Plugins {
             held.lost = true;
         }
         self.on()
+    }
+
+    /// The world says this session may do more, or less, from here on.
+    pub(crate) fn granted(&mut self, mut lent: Lent<'_>) {
+        let before = *lent.pointer;
+        for held in self.held.iter_mut().filter(|held| held.on) {
+            let mut host = lent.again().host(held.plugin.name());
+            held.plugin.granted(&mut host);
+        }
+        self.handed(before, lent);
     }
 
     /// Stands in for a world's word: every plugin plugged in is on, at the

@@ -87,6 +87,11 @@ func call(t *testing.T, method, url, key string, body any) (int, map[string]any)
 	if key != "" {
 		request.Header.Set("Authorization", "Bearer "+key)
 	}
+	return answered(t, request)
+}
+
+func answered(t *testing.T, request *http.Request) (int, map[string]any) {
+	t.Helper()
 	response, err := http.DefaultClient.Do(request)
 	if err != nil {
 		t.Fatal(err)

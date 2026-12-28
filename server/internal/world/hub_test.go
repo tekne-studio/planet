@@ -168,11 +168,7 @@ func (c *client) hear() *pb.ServerMessage {
 	c.t.Helper()
 	select {
 	case frame := <-c.pipe.toClient:
-		var message pb.ServerMessage
-		if err := proto.Unmarshal(frame, &message); err != nil {
-			c.t.Fatal(err)
-		}
-		return &message
+		return decoded(c.t, frame)
 	case <-time.After(2 * time.Second):
 		c.t.Fatal("heard nothing")
 		return nil
@@ -528,6 +524,51 @@ func (c *client) envelope() string {
 	c.t.Helper()
 	e := c.hearUntil(func(m *pb.ServerMessage) bool { return m.GetEnvelope() != nil }).GetEnvelope()
 	return e.Plugin + "." + e.Kind + ":" + string(e.Payload)
+}
+
+// A role taken is taken from the session that is open: its next op is
+// refused, whoever else its account is here as is told too, and a visitor
+// hears nothing of it.
+func TestAnOpenSessionActsAtTheLevelItHasNow(t *testing.T) {
+	hub := NewHub(founded(recipe(t)), &kept{}, []Installed{{Plugin: &echo{}, On: true}}, nil)
+	hub.Enter("ada", LevelBuilder, 1000)
+	ada := Identity{UserID: "ada", Name: "Ada", Level: LevelBuilder}
+	here := []*client{connectAs(t, hub, ada, hello()), connectAs(t, hub, ada, hello())}
+	visitor := connect(t, hub, hello())
+	decree := func(c *client) string {
+		message := ask("echo", "decree", "so be it")
+		message.GetEnvelope().Id = 9
+		c.say(message)
+		return c.hearUntil(func(m *pb.ServerMessage) bool { return m.GetAnswer() != nil }).GetAnswer().Code
+	}
+	for _, c := range here {
+		if code := decree(c); code != "" {
+			t.Fatalf("a builder's op lands: %q", code)
+		}
+	}
+	if _, taken := hub.Roll(2000, map[string]Level{"owner": LevelAdmin}); !taken {
+		t.Fatal("the first list is taken")
+	}
+	for _, c := range here {
+		granted := c.hearUntil(func(m *pb.ServerMessage) bool { return m.GetGranted() != nil }).GetGranted()
+		if granted.Level != pb.Level_LEVEL_SIGNED_IN {
+			t.Fatalf("each session of the account is told: %v", granted)
+		}
+		if code := decree(c); code != "level" {
+			t.Fatalf("and its next op is refused: %q", code)
+		}
+	}
+	visitor.say(ask("echo", "shout", "hi"))
+	visitor.say(&pb.ClientMessage{Message: &pb.ClientMessage_Envelope{Envelope: &pb.Envelope{Plugin: "echo", Kind: "decree", Id: 9}}})
+	visitor.hearUntil(func(m *pb.ServerMessage) bool {
+		if m.GetGranted() != nil {
+			t.Fatal("a visitor's level is nobody's to change")
+		}
+		return m.GetAnswer() != nil
+	})
+	for _, c := range append(here, visitor) {
+		c.leave()
+	}
 }
 
 func TestAnOpPassesTheHostOnItsWayToItsPlugin(t *testing.T) {

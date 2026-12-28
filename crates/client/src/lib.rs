@@ -2605,6 +2605,20 @@ impl Client {
                 }
             }
             Some(Message::Plugins(plugins)) => self.spoken(&plugins.plugins),
+            // What was asked at the level before is the world's to answer:
+            // refused, it comes off as any other change does.
+            Some(Message::Granted(granted)) => {
+                self.level = Some(Level::from_wire(granted.level));
+                if let session::Link::Online { session } = self.session.link() {
+                    self.events.push(Event::Session {
+                        status: SessionStatus::Online,
+                        session: Some(session),
+                        level: self.level,
+                    });
+                }
+                let (plugins, lent) = self.lend();
+                plugins.granted(lent);
+            }
             Some(Message::Day(day)) => {
                 let refused = match day.refusal() {
                     protocol::DayRefusal::None => None,

@@ -7,6 +7,7 @@
 	import { arrival, pass } from '$lib/door';
 	import Found from '$lib/engine/Found.svelte';
 	import Stage from '$lib/engine/Stage.svelte';
+	import type { Level } from '$lib/engine/protocol';
 	import { living } from '$lib/engine/settings';
 	import { servedField } from '$lib/fields';
 	import { t } from '$lib/i18n';
@@ -23,6 +24,9 @@
 	let face = $state<Face>('entering');
 	let world = $state.raw<About>();
 	let me = $state.raw<Entered>();
+	/** The level the world gave this session after it entered. Apart from `me`, whose change opens the link again. */
+	let granted = $state<Level | null>(null);
+	const level = $derived(granted ?? me?.level ?? null);
 	let avatar = $state<string | null>(null);
 	let proof = $state('');
 	/** What this person may do in the avatar view, in this page's memory alone. */
@@ -50,11 +54,11 @@
 			}
 		};
 	});
-	const signIn = $derived(world?.door && me?.level === 'anonymous' ? leave : undefined);
+	const signIn = $derived(world?.door && level === 'anonymous' ? leave : undefined);
 	// Which plugins are on is the admin's to say. The world tells everyone
 	// here over the socket, so nothing is kept from the answer.
 	const switchIt = $derived(
-		me?.level === 'admin'
+		level === 'admin'
 			? async (name: string, on: boolean) => {
 					try {
 						await switchPlugin(name, on, me?.key ?? '');
@@ -131,7 +135,7 @@
 	async function show(here: About) {
 		world = here;
 		if (!here.recipe) {
-			face = me?.level === 'admin' ? 'founding' : 'unfounded';
+			face = level === 'admin' ? 'founding' : 'unfounded';
 			return;
 		}
 		fieldPath = await servedField(fieldId(here.recipe));
@@ -177,7 +181,8 @@
 		onavatarexpired={enterAgain}
 		{choosesAvatar}
 		{link}
-		level={me.level}
+		{level}
+		onlevel={(next) => (granted = next)}
 		key={me.key}
 		account={me.key !== ''}
 		onsignin={signIn}

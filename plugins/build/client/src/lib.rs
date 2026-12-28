@@ -1754,6 +1754,12 @@ impl Plugin for Build {
         host.pass(self.tool.is_some());
         self.say_hand(host);
     }
+
+    fn granted(&mut self, host: &mut Host<'_>) {
+        if !host.may_change() {
+            self.rest(host);
+        }
+    }
 }
 
 #[cfg(test)]

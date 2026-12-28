@@ -101,6 +101,8 @@ const (
 	messageKind
 	// The admin switched a plugin: `on` says which are on now.
 	switchKind
+	// What some account may do changed: the hub's levels say to what.
+	levelsKind
 )
 
 type inbound struct {
@@ -170,6 +172,8 @@ func (a *actor) run() {
 				a.handle(in)
 			case switchKind:
 				a.turn(in.on)
+			case levelsKind:
+				a.grant()
 			}
 			if len(a.sessions) == 0 && a.hub.retire(a) {
 				return
@@ -185,6 +189,7 @@ func (a *actor) join(s *session) {
 	a.next++
 	s.id = a.next
 
+	s.told = a.hub.Now(s.identity).Level
 	peers := make([]*pb.Peer, 0, len(a.sessions))
 	for _, other := range a.sessions {
 		peers = append(peers, other.peer())
@@ -194,7 +199,7 @@ func (a *actor) join(s *session) {
 		Session:    s.id,
 		Recipe:     a.recipe.Wire(),
 		Peers:      peers,
-		Level:      s.identity.Level.wire(),
+		Level:      s.told.wire(),
 		Avatar:     s.identity.Avatar,
 		Plugins:    wirePlugins(spoken(a.plugins)),
 		ClockMs:    uint64(time.Now().UnixMilli()),
@@ -278,7 +283,7 @@ func (a *actor) handle(in inbound) {
 // the session's burst, or one the folder fails to keep, is answered to the
 // asker alone with the day still in force and why.
 func (a *actor) day(s *session, minutes uint32, now time.Time) {
-	if s.identity.Level < LevelAdmin || !ListedDay(minutes) || minutes == a.hub.days.DayMinutes() {
+	if a.hub.Now(s.identity).Level < LevelAdmin || !ListedDay(minutes) || minutes == a.hub.days.DayMinutes() {
 		return
 	}
 	refuse := func(refusal pb.DayRefusal) {
@@ -371,6 +376,18 @@ func (a *actor) unlink(id uint32) {
 		} else {
 			a.links[key] = holders
 		}
+	}
+}
+
+// grant tells each session here whose level is another than it was last told.
+func (a *actor) grant() {
+	for _, s := range a.sessions {
+		level := a.hub.Now(s.identity).Level
+		if level == s.told {
+			continue
+		}
+		s.told = level
+		s.send(&pb.ServerMessage{Message: &pb.ServerMessage_Granted{Granted: &pb.Granted{Level: level.wire()}}})
 	}
 }
 

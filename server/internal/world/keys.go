@@ -15,8 +15,8 @@ const KeyLife = 12 * time.Hour
 // the page keeps in memory and shows on every socket it opens and on every
 // route that changes the world. A browser cannot put a header on a WebSocket
 // and mundos's token lives a minute, so the key is what a page comes back with
-// when a link drops. It lives as long as the page does: a reload passes
-// through mundos again, and the level is read anew.
+// when a link drops. It lives as long as the page does. What it says
+// of a level is what the entry said: [Levels] has the one in force.
 type Keys struct {
 	now func() time.Time
 	mu  sync.Mutex

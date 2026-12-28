@@ -19,8 +19,11 @@ const outboxDepth = 32
 type session struct {
 	id       uint32
 	identity Identity
-	avatars  Avatars
-	avatar   string
+	// The level it was last told it has. What it may do is read from the
+	// hub's levels at each use, never from here.
+	told    Level
+	avatars Avatars
+	avatar  string
 	// The avatar asked for on arriving and not worn, told once welcome.
 	refused string
 	// What the person is called here: the account's name, or the one a
@@ -110,9 +113,9 @@ func (s *session) peer() *pb.Peer {
 	}
 }
 
-// who is the session as a plugin sees it.
-func (s *session) who() Who {
-	return Who{Session: s.id, Identity: s.identity, Name: s.name, Stance: s.stance}
+// who is a session as a plugin sees it, at the level it has now.
+func (a *actor) who(s *session) Who {
+	return Who{Session: s.id, Identity: a.hub.Now(s.identity), Name: s.name, Stance: s.stance}
 }
 
 // send queues a message for the writer, dropping the session if it is behind.

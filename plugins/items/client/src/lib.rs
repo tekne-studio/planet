@@ -1720,6 +1720,14 @@ impl Plugin for Items {
             self.edit(false, host);
         }
     }
+
+    /// The menu is a builder's. A game played and a picture viewed are
+    /// everyone's, and go on.
+    fn granted(&mut self, host: &mut Host<'_>) {
+        if self.editing && !host.may_change() {
+            self.edit(false, host);
+        }
+    }
 }
 
 #[cfg(test)]

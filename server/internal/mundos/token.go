@@ -30,6 +30,8 @@ type Claims struct {
 	Level string `json:"level"`
 	// The VRM's URL on mundos's CDN. Absent when the account has none.
 	Avatar string `json:"avatar,omitempty"`
+	// When it was signed, in seconds since the Unix epoch.
+	Iat int64 `json:"iat"`
 }
 
 // ParsePublicKey reads the key as mundos hands it over: PEM (SPKI), with its
@@ -75,6 +77,25 @@ func VerifyWear(token string, key ed25519.PublicKey, world string, now time.Time
 		return Wear{}, ErrToken
 	}
 	return wear, nil
+}
+
+// Roll is what mundos says of everyone who holds a role in a world: each
+// account's level, by its id. An account it leaves out holds none.
+type Roll struct {
+	// When the list was about to be read, in milliseconds since the Unix
+	// epoch, or one past the number the world holds when that is higher: of
+	// two rolls the higher is the newer.
+	Number int64             `json:"number"`
+	Levels map[string]string `json:"levels"`
+}
+
+// VerifyRoll reads the list of who holds a role in `world`.
+func VerifyRoll(token string, key ed25519.PublicKey, world string, now time.Time) (Roll, error) {
+	var roll Roll
+	if !read(token, key, world, "roll", now, &roll) || roll.Number <= 0 {
+		return Roll{}, ErrToken
+	}
+	return roll, nil
 }
 
 // read checks a token mundos signed for `world` and `scope`, and only then

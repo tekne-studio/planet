@@ -53,6 +53,10 @@ type Hub struct {
 	catalog   Catalog
 	days      Days
 	installed []Installed
+	levels    *Levels
+	// Runs once WordLife went by with no word from mundos, to tell the
+	// sessions whose role lapsed with it.
+	lapse *time.Timer
 
 	mu    sync.Mutex
 	actor *actor
@@ -76,7 +80,9 @@ func NewHub(catalog Catalog, days Days, installed []Installed, set map[string]bo
 			on[in.Plugin.Name()] = true
 		}
 	}
-	return &Hub{catalog: catalog, days: days, installed: installed, on: on}
+	h := &Hub{catalog: catalog, days: days, installed: installed, levels: newLevels(time.Now), on: on}
+	h.lapse = time.AfterFunc(WordLife, func() { h.tell(inbound{kind: levelsKind}) })
+	return h
 }
 
 // Join runs one connection as a session of the world and returns when it
@@ -182,6 +188,30 @@ func (h *Hub) retire(a *actor) bool {
 	return true
 }
 
+// Now is an identity at the level it has now.
+func (h *Hub) Now(identity Identity) Identity {
+	return h.levels.Now(identity)
+}
+
+// Enter takes what a token signed at `at`, in milliseconds since the Unix
+// epoch, says an account may do, and tells the sessions it has here.
+func (h *Hub) Enter(account string, level Level, at int64) {
+	h.levels.Enter(account, level, at)
+	h.lapse.Reset(WordLife)
+	h.tell(inbound{kind: levelsKind})
+}
+
+// Roll takes the list of who holds a role, and tells whoever it changed.
+// False, with the number of the one held, for a list that is not newer.
+func (h *Hub) Roll(number int64, roll map[string]Level) (int64, bool) {
+	held, taken := h.levels.Take(number, roll)
+	if taken {
+		h.lapse.Reset(WordLife)
+		h.tell(inbound{kind: levelsKind})
+	}
+	return held, taken
+}
+
 // Active is whether someone is in the world right now.
 func (h *Hub) Active() bool {
 	h.mu.Lock()
@@ -223,14 +253,21 @@ func (h *Hub) Switch(name string, on bool) {
 	for name, on := range h.on {
 		now[name] = on
 	}
+	h.mu.Unlock()
+	h.tell(inbound{kind: switchKind, on: now})
+}
+
+// tell hands the actor what changed over it. One that stopped reads no
+// inbox and has nobody to tell: the next starts from what the hub holds.
+func (h *Hub) tell(in inbound) {
+	h.mu.Lock()
 	a := h.actor
 	h.mu.Unlock()
-	if a != nil {
-		// An actor that stopped reads no inbox and has nobody to tell: the
-		// next one starts from what the hub holds.
-		select {
-		case a.inbox <- inbound{kind: switchKind, on: now}:
-		case <-a.stopped:
-		}
+	if a == nil {
+		return
+	}
+	select {
+	case a.inbox <- in:
+	case <-a.stopped:
 	}
 }

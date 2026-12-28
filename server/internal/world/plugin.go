@@ -131,7 +131,7 @@ func (a *actor) do(s *session, envelope *pb.Envelope) {
 		if p.plugin.Name() != envelope.Plugin {
 			continue
 		}
-		who := s.who()
+		who := a.who(s)
 		switch {
 		case !p.on:
 			answer("plugin")
@@ -185,7 +185,7 @@ func (r room) Tell(kind string, payload []byte, to func(Who) bool) {
 		Kind:    kind,
 		Payload: payload,
 	}}}
-	r.actor.relay(message, func(s *session) bool { return to(s.who()) })
+	r.actor.relay(message, func(s *session) bool { return to(r.actor.who(s)) })
 }
 
 func (r room) Link(thing uint64, sessions []uint32) { r.actor.hold(r.plugin, thing, sessions) }
@@ -195,7 +195,7 @@ func (r room) Recipe() Recipe { return r.actor.recipe }
 func (r room) Here() []Who {
 	here := make([]Who, 0, len(r.actor.sessions))
 	for _, s := range r.actor.sessions {
-		here = append(here, s.who())
+		here = append(here, r.actor.who(s))
 	}
 	slices.SortFunc(here, func(a, b Who) int { return int(a.Session) - int(b.Session) })
 	return here

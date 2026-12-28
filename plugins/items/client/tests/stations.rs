@@ -125,3 +125,20 @@ fn switched_off_and_on_it_asks_again_who_holds_the_stations() {
         "what it held before is the world's to say again"
     );
 }
+
+#[test]
+fn a_role_taken_closes_the_menu() {
+    let mut client = online();
+    let granted = |level: protocol::Level| {
+        server(server_message::Message::Granted(protocol::Granted {
+            level: level.into(),
+        }))
+    };
+    client.receive(&granted(protocol::Level::Builder));
+    client.command_json(r#"{"type":"items.edit","on":true}"#);
+    assert!(client.host("items").pointing(), "a builder opens it");
+    client.receive(&granted(protocol::Level::SignedIn));
+    assert!(!client.host("items").pointing());
+    client.command_json(r#"{"type":"items.edit","on":true}"#);
+    assert!(!client.host("items").pointing(), "and it opens no more");
+}

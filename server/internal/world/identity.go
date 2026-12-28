@@ -2,7 +2,7 @@ package world
 
 import pb "github.com/tekne-studio/planet/server/internal/protocol"
 
-// Level is what a session may do, as mundos says it for one entry. The order
+// Level is what a session may do, as mundos says it. The order
 // is the order of trust, and the wire's `Level` counts the same way.
 type Level int
 
@@ -43,7 +43,8 @@ type Identity struct {
 	UserID string
 	// The account's name, as mundos signed it. Empty for a visitor.
 	Name string
-	// What the session may do, for its life.
+	// What the account may do. As it was on entering, wherever it is kept:
+	// `Levels.Now` reads it anew, and whoever decides by it asks there.
 	Level Level
 	// The account's own avatar, as it wears it now: the VRM's URL. Empty
 	// when it wears none of its own, and for a visitor.

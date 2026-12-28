@@ -272,7 +272,8 @@ message Welcome {
   uint32 session = 1;
   Recipe recipe = 2;
   repeated Peer peers = 3;
-  // What this session may do, for its life. A client offers its tools by it.
+  // What this session may do, until a Granted says otherwise. A client
+  // offers its tools by it.
   Level level = 4;
   // The plugins that are on. A client mounts what it holds of them.
   repeated Plugin plugins = 5;
@@ -290,6 +291,12 @@ message Welcome {
   // How long the world's day is, in minutes, as its admin chose it; zero
   // while none was. The sun is the clock over it.
   uint32 day_minutes = 9;
+}
+
+// What this session may do from here on, said to it alone when its account's
+// role changes while it is here.
+message Granted {
+  Level level = 1;
 }
 
 // The plugins that are on, said again whenever the admin switches one.
@@ -387,6 +394,7 @@ message ServerMessage {
     Sounded sounded = 12;
     Relayed relayed = 13;
     Day day = 14;
+    Granted granted = 15;
   }
   reserved 7;
 }
