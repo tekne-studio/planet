@@ -22,27 +22,25 @@ fn welcomed() -> Client {
 /// A client a world welcomed: an account's, or a visitor's.
 fn welcomed_as(visitor: bool) -> Client {
     let mut client = Client::new(Recipe::new(1)).unwrap();
-    let recipe = client.recipe();
-    client.receive(&server(server_message::Message::Welcome(
-        protocol::Welcome {
-            session: 1,
-            recipe: Some(protocol::Recipe {
-                seed: worldgen::format_seed(recipe.seed),
-                generator_version: recipe.generator_version,
-                params_json: serde_json::to_string(&recipe.params).unwrap(),
-            }),
-            peers: vec![],
-            level: protocol::Level::Builder.into(),
-            plugins: vec![],
-            clock_ms: 0,
-            avatar: String::new(),
-            visitor,
-            day_minutes: 0,
-        },
-    )));
+    client.receive(&welcome_of(&client, visitor));
     client.drain_events();
     client.drain_outbound();
     client
+}
+
+fn welcome_of(client: &Client, visitor: bool) -> Vec<u8> {
+    let recipe = client.recipe();
+    server(server_message::Message::Welcome(protocol::Welcome {
+        session: 1,
+        recipe: Some(protocol::Recipe {
+            seed: worldgen::format_seed(recipe.seed),
+            generator_version: recipe.generator_version,
+            params_json: serde_json::to_string(&recipe.params).unwrap(),
+        }),
+        level: protocol::Level::Builder.into(),
+        visitor,
+        ..Default::default()
+    }))
 }
 
 fn asked(client: &mut Client) -> Vec<protocol::Envelope> {
@@ -818,4 +816,78 @@ fn with_no_home_the_first_chart_says_none() {
         wire::Charted::default().encode_to_vec(),
     ));
     assert_eq!(told(&mut client).homes, [None]);
+}
+
+/// What the world named stands under the same name here while the world is
+/// away and once it is back, nobody changes it meanwhile, and the world says
+/// what changed. What it never named goes, to come back under its name.
+#[test]
+fn parts_stand_while_the_world_is_away_and_are_put_right_when_it_is_back() {
+    let mut client = welcomed();
+    let (seat, part) = cube(&mut client, 4.0);
+    let shown = |records: Vec<wire::Record>, gone: Vec<u64>| {
+        said(wire::SEEN, wire::Seen { records, gone }.encode_to_vec())
+    };
+    let at_five = |id| record(id, 5, seat, &part);
+    client.receive(&shown(vec![at_five(7), at_five(8), at_five(9)], vec![]));
+    let named = |client: &Client| {
+        let all = client.parts().all();
+        let names: Vec<_> = all
+            .map(|(id, ..)| (id, client.parts().known_as(id)))
+            .collect();
+        names
+    };
+    let before = named(&client);
+    assert_eq!(before.len(), 3);
+    let unnamed = client.host("test").place_part(seat, part).unwrap();
+
+    client.link_closed();
+    client.update(1.0 / 60.0, &mut client::Input::default());
+    assert_eq!(client.parts().all().count(), 4, "all of it stands");
+    let (local, _) = before[0];
+    assert_eq!(client.parts().known_as(local), Some(7));
+    assert!(client.parts().by(local).is_some());
+    let mut moved = part;
+    moved.pose.at[2] += 3.0;
+    assert_eq!(
+        client.host("test").set_part(local, seat, moved),
+        Err(client::PartRefusal::Level)
+    );
+    assert_eq!(
+        client.host("test").remove_part(local),
+        Err(client::PartRefusal::Level)
+    );
+    // Asked to again: the chart is what the world last said, and nothing is
+    // sent.
+    client.host("test").chart();
+    assert!(client.host("test").take_charted().is_some());
+
+    // Back, it asks for each by name, at a version no world counts to.
+    client.link_opened();
+    client.receive(&welcome_of(&client, false));
+    assert_eq!(named(&client), before, "the same parts, the same names");
+    assert!(client.parts().get(unnamed).is_none());
+    client.update(1.0 / 60.0, &mut client::Input::default());
+    let look = asked(&mut client)
+        .into_iter()
+        .find(|ask| ask.kind == wire::LOOK && ask.plugin == protocol::parts::OWNER)
+        .expect("a look");
+    let mut held: Vec<_> = wire::Look::decode(&look.payload[..])
+        .unwrap()
+        .held
+        .iter()
+        .map(|held| (held.id, held.version))
+        .collect();
+    held.sort_unstable();
+    assert_eq!(held, [(7, u64::MAX), (8, u64::MAX), (9, u64::MAX)]);
+
+    // Another run of the world counts from its own start: at the very
+    // version held before the drop, one part is another.
+    let changed = client.parts().changed();
+    client.receive(&shown(vec![at_five(7)], vec![]));
+    assert_eq!(client.parts().changed(), changed, "as it was, not remade");
+    client.receive(&shown(vec![record(8, 5, seat, &moved)], vec![9]));
+    assert_eq!(named(&client), before[..2]);
+    let (_, set) = client.parts().get(before[1].0).unwrap();
+    assert_eq!(set.pose.at[2], moved.pose.at[2]);
 }

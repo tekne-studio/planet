@@ -61,6 +61,7 @@ use crate::cells::{
 };
 use crate::collision::{BODY_HALF, Footing, STEP_M};
 use crate::controls::Pad;
+use crate::keeper::{Keeper, NO_VERSION};
 use crate::marker::{Choice as MarkerChoice, Marked, Marker};
 use crate::model3d::{self, ModelRefusal, PICTURE_SIDE};
 use crate::pictures::Placed;
@@ -142,7 +143,7 @@ pub const VOXEL: f64 = 1.0 / 8.0;
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum PartRefusal {
     /// Placing is a builder's and an admin's, and the world named this
-    /// session a lower level, or no world has spoken.
+    /// session a lower level, has not spoken, or does not answer.
     Level,
     /// The pose is no pose: not finite, not a turn, or flat.
     Pose,
@@ -254,8 +255,6 @@ struct Link {
     /// This client's own session: a part placed under that number is one
     /// it placed.
     me: u32,
-    /// The session is an account's: the world keeps its choices.
-    account: bool,
     /// The chart asked on arriving is awaited: its answer says the home.
     homing: bool,
     /// The last number given to an op.
@@ -268,19 +267,41 @@ struct Link {
     /// world's name: refused, what the world holds of it is asked for
     /// again.
     waiting: HashMap<u32, u64>,
-    /// What the world calls each part held here, and back.
-    world_of: HashMap<PartId, u64>,
-    local_of: HashMap<u64, PartId>,
     /// The version the world last said of each part, by its world name.
     versions: HashMap<u64, u64>,
-    /// Who placed each part and who set it last, by its world name.
-    by: HashMap<u64, By>,
     /// What was asked of a part before the world named it, in order.
     deferred: Vec<(PartId, Deferred)>,
     /// The latest set of each part since the last cadence, waiting to go.
     dirty: BTreeMap<PartId, (Seat, Part)>,
     since_look_s: f64,
     since_set_s: f64,
+}
+
+/// What a world calls the parts held here. They outlast the link: a part it
+/// named is the same part when the world is back.
+#[derive(Default)]
+struct Names {
+    /// What the world calls each part, and back.
+    world_of: HashMap<PartId, u64>,
+    local_of: HashMap<u64, PartId>,
+    /// Who placed each part and who set it last, by its world name.
+    by: HashMap<u64, By>,
+}
+
+impl Names {
+    fn give(&mut self, local: PartId, record: &wire::Record) {
+        self.world_of.insert(local, record.id);
+        self.local_of.insert(record.id, local);
+        self.by.insert(record.id, By::of(record));
+    }
+
+    /// Forgets a part by its name here: what the world called it.
+    fn forget(&mut self, local: PartId) -> Option<u64> {
+        let id = self.world_of.remove(&local)?;
+        self.local_of.remove(&id);
+        self.by.remove(&id);
+        Some(id)
+    }
 }
 
 /// Who placed a part and who set it last, as the world knew them then:
@@ -401,8 +422,11 @@ pub struct Parts {
     /// The next name given here: a hand knows a part by it, in a world or
     /// alone.
     next: u64,
-    /// The world that keeps the parts, while one does.
-    link: Option<Link>,
+    keeper: Keeper<Link>,
+    names: Names,
+    /// The session is an account's, in a world or one away: the world keeps
+    /// its choices.
+    account: bool,
     /// With no world: the changes made here to take back and put back.
     done: Vec<Change>,
     undone: Vec<Change>,
@@ -597,39 +621,62 @@ impl Parts {
         self.pictures.clear();
     }
 
-    /// A world keeps the parts from here on: what was held is forgotten,
-    /// and what the world holds near the body is asked for at once, with
-    /// the chart, whose answer says the home. An account's choices are the
-    /// world's from here on.
+    /// A world keeps the parts from here on, and what it holds near the body
+    /// is asked for at once, with the chart, whose answer says the home. An
+    /// account's choices are the world's from here on. What was held alone
+    /// is forgotten; what was held of the world while it was away stands, at
+    /// no version, until the world says what stands now. A part it never
+    /// named goes: if it was placed, it comes back under the world's name.
     pub(crate) fn link(&mut self, me: u32, account: bool) {
-        self.let_go_all();
+        if self.keeper.is_away() {
+            let unnamed: Vec<PartId> = (self.held.keys().copied())
+                .filter(|id| !self.names.world_of.contains_key(id))
+                .collect();
+            for id in unnamed {
+                self.let_go(id);
+            }
+        } else {
+            self.clear();
+        }
         self.revision += 1;
-        self.done.clear();
-        self.undone.clear();
-        self.link = Some(Link {
+        self.account = account;
+        let held = self.names.local_of.keys();
+        self.keeper = Keeper::World(Link {
             me,
-            account,
             homing: true,
             since_look_s: LOOK_S,
+            versions: held.map(|&id| (id, NO_VERSION)).collect(),
             ..Link::default()
         });
         self.chart();
     }
 
-    /// The world is gone, and what it kept with it.
+    /// The world stopped answering: what was held of it stands as it is.
+    /// With no world there was none to lose, and the parts are let go.
     pub(crate) fn unlink(&mut self) {
+        match self.keeper {
+            Keeper::Alone => self.clear(),
+            Keeper::World(_) | Keeper::Away => self.keeper = Keeper::Away,
+        }
+    }
+
+    /// Lets go of every part, a world's among them: one that was away is not
+    /// waited for any more.
+    pub(crate) fn clear(&mut self) {
         self.let_go_all();
         self.revision += 1;
         self.done.clear();
         self.undone.clear();
-        self.link = None;
+        self.names = Names::default();
+        self.account = false;
+        self.keeper = Keeper::Alone;
     }
 
     /// The number the last op was asked of the world under. `None` with no
     /// world, or when nothing went out.
     pub(crate) fn last_ask(&self) -> Option<u32> {
-        self.link
-            .as_ref()
+        self.keeper
+            .world()
             .and_then(|link| link.asks.last().map(|ask| ask.id))
     }
 
@@ -637,12 +684,15 @@ impl Parts {
     /// back. In a world, the world is asked to, and says what the parts are
     /// then; alone, the stacks here say.
     pub(crate) fn restore(&mut self, generator: &Generator, back: bool) {
-        if let Some(link) = &mut self.link {
+        if let Some(link) = self.keeper.world_mut() {
             let asked = match back {
                 true => link.ask(wire::TAKE_BACK, &wire::TakeBack {}),
                 false => link.ask(wire::PUT_BACK, &wire::PutBack {}),
             };
             link.waiting.insert(asked, 0);
+            return;
+        }
+        if self.keeper.is_away() {
             return;
         }
         let change = match back {
@@ -690,11 +740,18 @@ impl Parts {
     }
 
     /// Asks the world for its landmarks, wherever they stand; alone, the
-    /// ones held here are the answer at once. What comes is taken with
+    /// ones held here are the answer at once, and with the world away, the
+    /// ones it last said. What comes is taken with
     /// [`Parts::take_charted`].
     pub(crate) fn chart(&mut self) {
-        if let Some(link) = &mut self.link {
+        if let Some(link) = self.keeper.world_mut() {
             link.ask(wire::CHART, &wire::Chart {});
+            return;
+        }
+        if self.keeper.is_away() {
+            let known = self.known.iter();
+            let landmarks = known.map(|(&id, &(seat, part))| (id, seat, part)).collect();
+            self.charted = Some(Charted { landmarks });
             return;
         }
         let landmarks: Vec<(u64, Seat, Part)> = self
@@ -708,7 +765,7 @@ impl Parts {
 
     /// Whether the world keeps the choices: an account's, in a world.
     fn world_chooses(&self) -> bool {
-        self.link.as_ref().is_some_and(|link| link.account)
+        self.account
     }
 
     /// The choices a front end kept for this person, handed back: a
@@ -729,8 +786,10 @@ impl Parts {
     /// asked of the world for an account, kept here otherwise. The next
     /// chart says it.
     pub(crate) fn favour(&mut self, id: u64, on: bool) {
-        if let Some(link) = self.link.as_mut().filter(|link| link.account) {
-            link.ask(wire::FAVOUR, &wire::Favour { id, on });
+        if self.account {
+            if let Some(link) = self.keeper.world_mut() {
+                link.ask(wire::FAVOUR, &wire::Favour { id, on });
+            }
             return;
         }
         let changed = match on {
@@ -744,9 +803,11 @@ impl Parts {
     /// Makes a landmark the person's home, in the place of the last, or
     /// clears it: asked of the world for an account, kept here otherwise.
     pub(crate) fn home(&mut self, id: Option<u64>) {
-        if let Some(link) = self.link.as_mut().filter(|link| link.account) {
-            let id = id.unwrap_or(0);
-            link.ask(wire::HOME, &wire::Home { id });
+        if self.account {
+            if let Some(link) = self.keeper.world_mut() {
+                let id = id.unwrap_or(0);
+                link.ask(wire::HOME, &wire::Home { id });
+            }
             return;
         }
         let changed = self.choices.home != id;
@@ -980,8 +1041,8 @@ impl Parts {
 
     /// What to ask the world since the last call, in order.
     pub(crate) fn drain_asks(&mut self) -> Vec<Ask> {
-        self.link
-            .as_mut()
+        self.keeper
+            .world_mut()
             .map(|link| core::mem::take(&mut link.asks))
             .unwrap_or_default()
     }
@@ -991,14 +1052,14 @@ impl Parts {
     /// for the parts near it this client lacks or holds stale. `body` is
     /// the body the client's own stands on and where, from its centre.
     pub(crate) fn look(&mut self, generator: &Generator, body: (Body, DVec3), dt: f64) {
-        let Some(link) = &mut self.link else {
+        let Some(link) = self.keeper.world_mut() else {
             return;
         };
         link.since_set_s += dt;
         if link.since_set_s >= SET_S {
             self.send_sets();
         }
-        let Some(link) = &mut self.link else {
+        let Some(link) = self.keeper.world_mut() else {
             return;
         };
         link.since_look_s += dt;
@@ -1017,7 +1078,7 @@ impl Parts {
         for local in far {
             self.forget(local);
         }
-        let Some(link) = &mut self.link else {
+        let Some(link) = self.keeper.world_mut() else {
             return;
         };
         let held = link
@@ -1030,7 +1091,7 @@ impl Parts {
 
     /// Sends the world the sets that waited for the cadence.
     pub(crate) fn send_sets(&mut self) {
-        let Some(link) = &mut self.link else {
+        let Some(link) = self.keeper.world_mut() else {
             return;
         };
         link.since_set_s = 0.0;
@@ -1041,7 +1102,7 @@ impl Parts {
 
     /// An event of the world's parts.
     pub(crate) fn receive(&mut self, generator: &Generator, kind: &str, payload: &[u8]) {
-        let Some(me) = self.link.as_ref().map(|link| link.me) else {
+        let Some(me) = self.keeper.world().map(|link| link.me) else {
             return;
         };
         match kind {
@@ -1055,7 +1116,7 @@ impl Parts {
                 if placed.session == me {
                     // The first place of this session's own that the world
                     // has not named: this is its name.
-                    let link = self.link.as_mut().expect("linked");
+                    let link = self.keeper.world_mut().expect("linked");
                     if !link.placing.is_empty() {
                         let (_, local) = link.placing.remove(0);
                         self.name(local, record);
@@ -1074,15 +1135,15 @@ impl Parts {
                 // A change of this session's own is held already while a
                 // set of it is on its way; otherwise it is the world moving
                 // the part, a change taken back, and it lands.
-                let link = self.link.as_mut().expect("linked");
-                let on_its_way = link.local_of.get(&record.id).is_some_and(|local| {
+                let link = self.keeper.world_mut().expect("linked");
+                let on_its_way = self.names.local_of.get(&record.id).is_some_and(|local| {
                     link.dirty.contains_key(local)
                         || link.waiting.values().any(|id| id == &record.id)
                 });
                 match changed.session == me && on_its_way {
                     true => {
                         link.versions.insert(record.id, record.version);
-                        link.by.insert(record.id, By::of(record));
+                        self.names.by.insert(record.id, By::of(record));
                     }
                     false => self.arrived(generator, record),
                 }
@@ -1121,9 +1182,9 @@ impl Parts {
                 };
                 self.know(&landmarks);
                 // The first chart in a world says where a body is born.
-                if let Some(link) = self.link.as_mut().filter(|link| link.homing) {
+                if let Some(link) = self.keeper.world_mut().filter(|link| link.homing) {
                     link.homing = false;
-                    let home = match link.account {
+                    let home = match self.account {
                         true => said.home,
                         false => self.choices.home,
                     };
@@ -1141,11 +1202,9 @@ impl Parts {
     /// The world named a part placed here: what was asked of it meanwhile
     /// goes out under that name.
     fn name(&mut self, local: PartId, record: &wire::Record) {
-        let link = self.link.as_mut().expect("linked");
-        link.world_of.insert(local, record.id);
-        link.local_of.insert(record.id, local);
+        let link = self.keeper.world_mut().expect("linked");
         link.versions.insert(record.id, record.version);
-        link.by.insert(record.id, By::of(record));
+        self.names.give(local, record);
         let deferred: Vec<Deferred> = {
             let (mine, rest): (Vec<_>, Vec<_>) = core::mem::take(&mut link.deferred)
                 .into_iter()
@@ -1161,10 +1220,10 @@ impl Parts {
     /// Asks the world for a set or a remove of a part it has named, or
     /// keeps it for when it has.
     fn send(&mut self, local: PartId, deferred: Deferred) {
-        let Some(link) = &mut self.link else {
+        let Some(link) = self.keeper.world_mut() else {
             return;
         };
-        let Some(&id) = link.world_of.get(&local) else {
+        let Some(&id) = self.names.world_of.get(&local) else {
             link.deferred.push((local, deferred));
             return;
         };
@@ -1187,25 +1246,20 @@ impl Parts {
         let Some((seat, part)) = record.part.as_ref().and_then(seat::part_from_wire) else {
             return;
         };
-        let link = self.link.as_mut().expect("linked");
+        let link = self.keeper.world_mut().expect("linked");
         let stale = link.versions.get(&record.id) != Some(&record.version);
         link.versions.insert(record.id, record.version);
-        link.by.insert(record.id, By::of(record));
-        let local = match link.local_of.get(&record.id) {
-            Some(&local) => {
-                if !stale {
-                    return;
-                }
-                local
-            }
-            None => {
-                self.next += 1;
-                let local = PartId(self.next);
-                link.local_of.insert(record.id, local);
-                link.world_of.insert(local, record.id);
-                local
-            }
-        };
+        let held = self.names.local_of.get(&record.id).copied();
+        let local = held.unwrap_or_else(|| {
+            self.next += 1;
+            PartId(self.next)
+        });
+        self.names.give(local, record);
+        // The same part, at the version held or back with its world as it
+        // was: nothing of it is made again.
+        if !stale || self.held.get(&local) == Some(&(seat, part)) {
+            return;
+        }
         self.hold(generator, local, seat, part);
         self.mesh(&part);
     }
@@ -1214,29 +1268,24 @@ impl Parts {
     /// it is forgotten too, so a look brings it again when it is near.
     fn forget(&mut self, local: PartId) {
         self.let_go(local);
-        if let Some(link) = &mut self.link {
+        let id = self.names.forget(local);
+        if let Some(link) = self.keeper.world_mut() {
             link.dirty.remove(&local);
             link.deferred.retain(|(part, _)| *part != local);
-            if let Some(id) = link.world_of.remove(&local) {
-                link.local_of.remove(&id);
+            if let Some(id) = id {
                 link.versions.remove(&id);
-                link.by.remove(&id);
             }
         }
     }
 
     /// A part the world no longer holds.
     fn gone(&mut self, id: u64) {
-        let Some(link) = &mut self.link else {
-            return;
-        };
-        link.versions.remove(&id);
-        link.by.remove(&id);
-        if let Some(local) = link.local_of.remove(&id) {
-            link.world_of.remove(&local);
-            link.dirty.remove(&local);
-            link.deferred.retain(|(part, _)| *part != local);
-            self.let_go(local);
+        if let Some(link) = self.keeper.world_mut() {
+            link.versions.remove(&id);
+        }
+        self.names.by.remove(&id);
+        if let Some(&local) = self.names.local_of.get(&id) {
+            self.forget(local);
         }
     }
 
@@ -1245,7 +1294,7 @@ impl Parts {
     /// remove refused asks for what is held again. False for a number that
     /// is none of the parts'.
     pub(crate) fn answered(&mut self, id: u32, code: &str) -> bool {
-        let Some(link) = &mut self.link else {
+        let Some(link) = self.keeper.world_mut() else {
             return false;
         };
         if let Some(at) = link.placing.iter().position(|(asked, _)| *asked == id) {
@@ -1330,10 +1379,9 @@ impl Parts {
     }
 
     /// Who placed a part and who set it last, as the world last said:
-    /// `None` offline, and for a part the world has not named yet.
+    /// `None` with no world, and for a part the world has not named yet.
     pub fn by(&self, id: PartId) -> Option<&By> {
-        let link = self.link.as_ref()?;
-        link.by.get(link.world_of.get(&id)?)
+        self.names.by.get(self.names.world_of.get(&id)?)
     }
 
     /// Counts every part held, changed or let go: the same count, the
@@ -1392,15 +1440,16 @@ impl Parts {
         let id = PartId(self.next);
         self.hold(generator, id, seat, part);
         self.mesh(&part);
-        match &mut self.link {
-            Some(link) => {
+        match &mut self.keeper {
+            Keeper::World(link) => {
                 let place = wire::Place {
                     part: Some(seat::part_wire(seat, &part)),
                 };
                 let asked = link.ask(wire::PLACE, &place);
                 link.placing.push((asked, id));
             }
-            None => {
+            Keeper::Away => {}
+            Keeper::Alone => {
                 self.undone.clear();
                 self.done.push(Change::Placed(id));
             }
@@ -1419,7 +1468,7 @@ impl Parts {
         parts: &[Part],
         joins: bool,
     ) -> Option<u32> {
-        if let Some(link) = &mut self.link {
+        if let Some(link) = self.keeper.world_mut() {
             let place = wire::PlaceAll {
                 parts: parts
                     .iter()
@@ -1431,6 +1480,9 @@ impl Parts {
             // It is of no part held: refused, there is nothing to ask again.
             link.waiting.insert(asked, 0);
             return Some(asked);
+        }
+        if self.keeper.is_away() {
+            return None;
         }
         let mut before = Vec::new();
         for change in self.done.iter().rev().take_while(|_| joins) {
@@ -1476,11 +1528,12 @@ impl Parts {
         self.mesh(&part);
         // The latest set of a part goes at the cadence: a drag sets it every
         // frame. Alone, sets of one part in a row are one change.
-        match &mut self.link {
-            Some(link) => {
+        match &mut self.keeper {
+            Keeper::World(link) => {
                 link.dirty.insert(id, (seat, part));
             }
-            None => {
+            Keeper::Away => {}
+            Keeper::Alone => {
                 self.undone.clear();
                 let same = matches!(self.done.last(), Some(Change::Set(last, _, _)) if *last == id);
                 if !same {
@@ -1495,12 +1548,15 @@ impl Parts {
     /// before it, which was another. In a world they go once it says so.
     /// The number it was asked under, or `None` alone.
     pub(crate) fn remove_all(&mut self, ids: &[PartId], joins: bool) -> Option<u32> {
-        if let Some(link) = &mut self.link {
-            let named = ids.iter().filter_map(|id| link.world_of.get(id));
+        if let Some(link) = self.keeper.world_mut() {
+            let named = ids.iter().filter_map(|id| self.names.world_of.get(id));
             let ids = named.copied().collect();
             let asked = link.ask(wire::REMOVE_ALL, &wire::RemoveAll { ids, joins });
             link.waiting.insert(asked, 0);
             return Some(asked);
+        }
+        if self.keeper.is_away() {
+            return None;
         }
         let parts = ids.iter().map(|&id| (id, self.let_go(id))).collect();
         self.undone.clear();
@@ -1513,12 +1569,13 @@ impl Parts {
         let Some((seat, part)) = self.let_go(id) else {
             return false;
         };
-        match &mut self.link {
-            Some(link) => {
+        match &mut self.keeper {
+            Keeper::World(link) => {
                 link.dirty.remove(&id);
                 self.send(id, Deferred::Remove);
             }
-            None => {
+            Keeper::Away => {}
+            Keeper::Alone => {
                 self.undone.clear();
                 self.done.push(Change::Removed(id, seat, part));
             }
@@ -1888,20 +1945,19 @@ impl Parts {
 
     /// The name a part is known by to everyone: in a world, the world's,
     /// `None` until it gives one; alone, this client's own. A part's name
-    /// here is this client's alone, and a link that drops and comes back
-    /// names the same part anew.
+    /// here is this client's alone.
     pub fn known_as(&self, id: PartId) -> Option<u64> {
-        match &self.link {
-            Some(link) => link.world_of.get(&id).copied(),
-            None => Some(id.0),
+        match self.keeper.is_alone() {
+            true => Some(id.0),
+            false => self.names.world_of.get(&id).copied(),
         }
     }
 
     /// The part held here that everyone knows as `name`: its name here.
     pub fn known_here(&self, name: u64) -> Option<PartId> {
-        match &self.link {
-            Some(link) => link.local_of.get(&name).copied(),
-            None => Some(PartId(name)),
+        match self.keeper.is_alone() {
+            true => Some(PartId(name)),
+            false => self.names.local_of.get(&name).copied(),
         }
     }
 

@@ -40,6 +40,29 @@ impl Drawn {
     }
 }
 
+/// A world with life, as its server welcomes a visitor.
+fn welcome(client: &Client) -> Vec<u8> {
+    let recipe = client.recipe();
+    protocol::encode(&protocol::ServerMessage {
+        message: Some(protocol::server_message::Message::Welcome(
+            protocol::Welcome {
+                session: 1,
+                recipe: Some(protocol::Recipe {
+                    seed: worldgen::format_seed(recipe.seed),
+                    generator_version: recipe.generator_version,
+                    params_json: serde_json::to_string(&recipe.params).unwrap(),
+                }),
+                visitor: true,
+                plugins: vec![protocol::Plugin {
+                    name: gaia::NAME.into(),
+                    version: gaia::VERSION,
+                }],
+                ..Default::default()
+            },
+        )),
+    })
+}
+
 #[test]
 fn plants_grow_only_with_life_and_come_when_it_does() {
     let mut client = Client::new(Recipe::new(0x8d7e_6661_1e10_84c0)).expect("a world");
@@ -54,22 +77,29 @@ fn plants_grow_only_with_life_and_come_when_it_does() {
     assert!(plants > 100, "{plants} plants");
 }
 
-/// Life going off with the link takes every plant out of the view, and the
-/// view is a wood again when life comes back.
+/// A world that stops answering leaves its woods standing. They go with its
+/// life when another world is stood in, and come with that one's.
 #[test]
-fn plants_go_with_life_and_come_back_with_it() {
+fn plants_stand_while_the_world_is_away_and_go_with_it() {
     let mut client = Client::new(Recipe::new(0x8d7e_6661_1e10_84c0)).expect("a world");
     client.command(Command::GoTo {
         place: "0-JGC32FR".into(),
     });
     let mut drawn = Drawn::default();
-    client.rehearse(Level::Admin);
+    client.link_opened();
+    client.receive(&welcome(&client));
     let plants = drawn.settle(&mut client);
     assert!(plants > 100, "{plants} plants with life on");
     client.link_closed();
+    assert_eq!(drawn.settle(&mut client), plants, "the world is away");
+    client.link_opened();
+    client.receive(&welcome(&client));
+    assert_eq!(drawn.settle(&mut client), plants, "the world is back");
+
+    client.link_closed();
+    client.command(Command::SetRecipe {
+        recipe: Recipe::new(2),
+    });
     let plants = drawn.settle(&mut client);
-    assert_eq!(plants, 0, "plants drawn with life off");
-    client.rehearse(Level::Admin);
-    let plants = drawn.settle(&mut client);
-    assert!(plants > 100, "{plants} plants with life back");
+    assert_eq!(plants, 0, "no world has spoken over the new ground");
 }

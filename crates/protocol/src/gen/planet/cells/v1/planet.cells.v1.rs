@@ -248,6 +248,11 @@ pub struct Volume {
     pub chunks: ::prost::alloc::vec::Vec<Chunk>,
     #[prost(uint32, tag="4")]
     pub afar: u32,
+    /// Of a volume whole: whether this is the last of the messages it takes,
+    /// one after the other. Until it comes the volume is not whole, and what a
+    /// client held of it stands. Not said by a world that does not know it.
+    #[prost(bool, optional, tag="5")]
+    pub last: ::core::option::Option<bool>,
 }
 /// `seen`: volumes as they stand, and those that stand no more. The answer to
 /// `look`, of the volumes near the asker that it lacks or holds at another

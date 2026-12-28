@@ -39,6 +39,7 @@
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
+use crate::keeper::{Keeper, NO_VERSION};
 use glam::{DVec3, Vec3};
 use protocol::cells as wire;
 use protocol::{Body, Message};
@@ -180,7 +181,7 @@ const DELETE_COLOR: [u8; 3] = [230, 70, 60];
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Refusal {
     /// Changing the cells is a builder's and an admin's, and the world named
-    /// this session a lower level, or no world has spoken.
+    /// this session a lower level, has not spoken, or does not answer.
     Level,
     /// The ground here is under the sea.
     Sea,
@@ -475,6 +476,16 @@ struct Pending {
     before: Vec<Cell>,
 }
 
+/// A volume the world is showing, put together aside until all of it came:
+/// what is held of it stands meanwhile.
+struct Gathering {
+    seat: Seat,
+    plot: [i32; 2],
+    stand: Stand,
+    version: u64,
+    volumes: Volumes,
+}
+
 /// What else was asked of the world and waits for its answer.
 enum Waiting {
     Open(Seat, [i32; 2]),
@@ -495,6 +506,7 @@ pub(crate) struct Ask {
 /// The cells as a world keeps them, from where this client stands.
 #[derive(Default)]
 struct Link {
+    gathering: Option<Gathering>,
     /// This client's own session: a change it hears of under that number
     /// is one it made.
     me: u32,
@@ -587,8 +599,7 @@ pub struct Cells {
     /// the cells are held here alone.
     done: Vec<Change>,
     undone: Vec<Change>,
-    /// The world that keeps the cells, while this client is in one.
-    link: Option<Link>,
+    keeper: Keeper<Link>,
 }
 
 impl crate::terrain::Covers for Cells {
@@ -655,27 +666,51 @@ impl Cells {
         self.moon = moon;
     }
 
-    /// A world keeps the cells from here on: what was held is forgotten, and
-    /// what the world holds near the body is asked for at once.
+    /// A world keeps the cells from here on, and what it holds near the body
+    /// is asked for at once. What was held alone is forgotten; what was held
+    /// of the world while it was away stands, at no version, until the world
+    /// says what stands now.
     pub(crate) fn link(&mut self, me: u32) {
-        self.clear();
-        self.link = Some(Link {
+        let mut link = Link {
             me,
             since_look_s: LOOK_S,
             ..Link::default()
-        });
+        };
+        if self.keeper.is_away() {
+            for site in &self.sites {
+                for plot in site.volumes.plots() {
+                    match site.scale {
+                        1 => link.versions.insert((site.seat, plot), NO_VERSION),
+                        afar => link.afar.insert((site.seat, plot, afar), NO_VERSION),
+                    };
+                }
+            }
+            // What lives near was placed knowing what is built.
+            link.come = true;
+        } else {
+            self.clear();
+        }
+        self.keeper = Keeper::World(link);
     }
 
-    /// The world is gone, and what it kept with it.
+    /// The world stopped answering: what was held of it stands as it is.
+    /// With no world there was none to lose, and the cells are cleared.
     pub(crate) fn unlink(&mut self) {
-        self.clear();
-        self.link = None;
+        match self.keeper {
+            Keeper::Alone => self.clear(),
+            Keeper::World(_) | Keeper::Away => self.keeper = Keeper::Away,
+        }
+    }
+
+    /// Whether what is held is a world's that does not answer.
+    pub(crate) fn away(&self) -> bool {
+        self.keeper.is_away()
     }
 
     /// What to ask the world since the last call, in order.
     pub(crate) fn drain_asks(&mut self) -> Vec<Ask> {
-        self.link
-            .as_mut()
+        self.keeper
+            .world_mut()
             .map(|link| core::mem::take(&mut link.asks))
             .unwrap_or_default()
     }
@@ -822,7 +857,7 @@ impl Cells {
         }
         let plot = plot_of(point);
         self.stand(generator, seat, plot, stand);
-        if let Some(link) = &mut self.link {
+        if let Some(link) = self.keeper.world_mut() {
             let open = wire::Open {
                 seat: Some(seat.wire()),
                 u: point.u,
@@ -871,8 +906,8 @@ impl Cells {
         let Some(span) = self.bounds_over(seat, point) else {
             return false;
         };
-        match &mut self.link {
-            Some(link) => {
+        match &mut self.keeper {
+            Keeper::World(link) => {
                 let close = wire::Close {
                     seat: Some(seat.wire()),
                     plot_x: plot[0],
@@ -880,7 +915,8 @@ impl Cells {
                 };
                 link.ask(wire::CLOSE, &close, Some(Waiting::Close));
             }
-            None => {
+            Keeper::Away => {}
+            Keeper::Alone => {
                 let held = self.site(seat).map(|site| {
                     let volumes = &self.sites[site].volumes;
                     let stored = volumes.stored(plot).into_iter();
@@ -917,7 +953,7 @@ impl Cells {
         chunks: Vec<([i32; 3], Vec<Cell>)>,
         joins: bool,
     ) -> Option<u32> {
-        if let Some(link) = &mut self.link {
+        if let Some(link) = self.keeper.world_mut() {
             let chunks = chunks.iter().map(|&([x, y, z], ref cells)| wire::Chunk {
                 x,
                 y,
@@ -930,6 +966,9 @@ impl Cells {
                 joins,
             };
             return Some(link.ask(wire::LAY, &lay, Some(Waiting::Lay)));
+        }
+        if self.keeper.is_away() {
+            return None;
         }
         let mut opened = Vec::new();
         for &([x, y, _], _) in &chunks {
@@ -1038,7 +1077,7 @@ impl Cells {
         for chunk in seated.volumes.chunks_in(bounds.grown(1)) {
             self.stale.insert((site, chunk));
         }
-        if let Some(link) = &mut self.link {
+        if let Some(link) = self.keeper.world_mut() {
             link.versions.remove(&(seat, plot));
         }
         // The ghost showed what the cells were.
@@ -1113,7 +1152,8 @@ impl Cells {
         }
     }
 
-    /// Forgets every volume: another world.
+    /// Forgets every volume: another world. One that was away is not waited
+    /// for any more.
     pub(crate) fn clear(&mut self) {
         let drawn = core::mem::take(&mut self.drawn);
         for (id, _) in drawn.into_iter().chain(core::mem::take(&mut self.glazed)) {
@@ -1140,37 +1180,41 @@ impl Cells {
         self.landed = false;
         self.done.clear();
         self.undone.clear();
-        if let Some(link) = &mut self.link {
-            *link = Link {
-                me: link.me,
-                asked: link.asked,
-                since_look_s: LOOK_S,
-                ..Link::default()
-            };
+        match &mut self.keeper {
+            Keeper::World(link) => {
+                *link = Link {
+                    me: link.me,
+                    asked: link.asked,
+                    since_look_s: LOOK_S,
+                    ..Link::default()
+                };
+            }
+            Keeper::Alone | Keeper::Away => self.keeper = Keeper::Alone,
         }
     }
 
     /// The number the last change made here was asked of the world under,
     /// while it waits for the answer. `None` with no world.
     pub(crate) fn last_ask(&self) -> Option<u32> {
-        self.link
-            .as_ref()
+        self.keeper
+            .world()
             .and_then(|link| link.pending.last().map(|made| made.id))
     }
 
     /// Whether there is a change to take back, and one to put back. In a
     /// world, a change of this session's that the world can.
     pub fn history(&self) -> (bool, bool) {
-        match &self.link {
-            Some(link) => (link.history.0 > 0, link.history.1 > 0),
-            None => (!self.done.is_empty(), !self.undone.is_empty()),
+        match &self.keeper {
+            Keeper::World(link) => (link.history.0 > 0, link.history.1 > 0),
+            Keeper::Away => (false, false),
+            Keeper::Alone => (!self.done.is_empty(), !self.undone.is_empty()),
         }
     }
 
     /// Takes back the last change that landed. In a world, the world is
     /// asked to, and says what the cells are then.
     pub(crate) fn take_back(&mut self, generator: &Generator) {
-        if let Some(link) = &mut self.link {
+        if let Some(link) = self.keeper.world_mut() {
             if link.history.0 > 0 {
                 link.ask(wire::TAKE_BACK, &wire::TakeBack {}, Some(Waiting::TakeBack));
             }
@@ -1239,7 +1283,7 @@ impl Cells {
 
     /// Puts back the last change taken back.
     pub(crate) fn put_back(&mut self, generator: &Generator) {
-        if let Some(link) = &mut self.link {
+        if let Some(link) = self.keeper.world_mut() {
             if link.history.1 > 0 {
                 link.ask(wire::PUT_BACK, &wire::PutBack {}, Some(Waiting::PutBack));
             }
@@ -1284,13 +1328,13 @@ impl Cells {
         self.retire();
     }
 
-    /// Whether the volumes near the body have come: with no world, at once;
-    /// in one, once the world says the client lacks none of them, or after
-    /// [`COME_S`] whatever it said. What lives near waits on it, so it is
+    /// Whether the volumes near the body have come: with no world, or one
+    /// away, at once; in one, once the world says the client lacks none of
+    /// them, or after [`COME_S`] whatever it said. What lives near waits on it, so it is
     /// first placed knowing what is built.
     pub fn come(&self) -> bool {
-        self.link
-            .as_ref()
+        self.keeper
+            .world()
             .is_none_or(|link| link.come || link.waited_s >= COME_S)
     }
 
@@ -1298,7 +1342,7 @@ impl Cells {
     /// so it waits on the world again, [`COME_S`] at most, and looks at
     /// once.
     pub fn arrived(&mut self) {
-        if let Some(link) = &mut self.link {
+        if let Some(link) = self.keeper.world_mut() {
             (link.come, link.waited_s, link.since_look_s) = (false, 0.0, LOOK_S);
         }
     }
@@ -1520,8 +1564,8 @@ impl Cells {
         let Some(changed) = changed else {
             return false;
         };
-        match &mut self.link {
-            Some(link) => {
+        match &mut self.keeper {
+            Keeper::World(link) => {
                 let change = wire::Change {
                     seat: Some(seat.wire()),
                     gestures: gestures
@@ -1538,7 +1582,8 @@ impl Cells {
                     before,
                 });
             }
-            None => {
+            Keeper::Away => {}
+            Keeper::Alone => {
                 let after = volumes.cells(span);
                 self.done.push(Change::Cells {
                     site,
@@ -1932,7 +1977,7 @@ impl Cells {
         eye: Option<(Body, DVec3)>,
         dt: f64,
     ) {
-        let Some(link) = &mut self.link else {
+        let Some(link) = self.keeper.world_mut() else {
             return;
         };
         link.since_look_s += dt;
@@ -1996,7 +2041,7 @@ impl Cells {
                 self.remove_afar(seat, plot, scale * AFAR);
             }
         }
-        let Some(link) = &mut self.link else {
+        let Some(link) = self.keeper.world_mut() else {
             return;
         };
         let whole = link.versions.iter();
@@ -2031,7 +2076,7 @@ impl Cells {
 
     /// An event of the world's cells.
     pub(crate) fn receive(&mut self, generator: &Generator, kind: &str, payload: &[u8]) {
-        let Some(me) = self.link.as_ref().map(|link| link.me) else {
+        let Some(me) = self.keeper.world().map(|link| link.me) else {
             return;
         };
         match kind {
@@ -2057,7 +2102,7 @@ impl Cells {
             }
             wire::SEEN => {
                 if let Ok(seen) = wire::Seen::decode(payload) {
-                    if let Some(link) = self.link.as_mut() {
+                    if let Some(link) = self.keeper.world_mut() {
                         link.come |= seen.complete;
                     }
                     self.seen(generator, seen);
@@ -2079,7 +2124,7 @@ impl Cells {
             height: stood.height,
         };
         self.stand(generator, seat, plot, stand);
-        if let Some(link) = &mut self.link {
+        if let Some(link) = self.keeper.world_mut() {
             link.versions.entry((seat, plot)).or_insert(stood.version);
         }
     }
@@ -2160,9 +2205,10 @@ impl Cells {
                 continue;
             }
             // Nearer copies are of another version, or of a volume left
-            // behind: they go. Further ones are drawn until this one is.
+            // behind: they go once this one is drawn. Further ones are drawn
+            // until this one is.
             for step in seat::AFAR.iter().filter(|step| step.scale < scale) {
-                self.remove_afar(seat, plot, step.scale);
+                self.outdo(seat, plot, step.scale, scale);
             }
             for step in seat::AFAR.iter().filter(|step| step.scale > scale) {
                 if self.held_at(seat, plot, step.scale) {
@@ -2179,18 +2225,23 @@ impl Cells {
                         Some(([chunk.x, chunk.y, chunk.z], cells))
                     })
                     .collect();
-                self.remove(seat, plot);
+                self.outdo(seat, plot, 1, scale);
                 self.stand_afar(generator, seat, plot, stand, scale, &chunks);
-                if let Some(link) = &mut self.link {
+                if let Some(link) = self.keeper.world_mut() {
                     link.afar.insert((seat, plot, scale), stood.version);
                 }
                 continue;
             }
-            // Held at the version shown, this is more of the same volume.
-            // At another, or not at all, it is the volume anew.
+            if let Some(last) = volume.last {
+                self.gather(generator, seat, stood, &volume.chunks, last);
+                continue;
+            }
+            // A world that does not say which part is the last. Held at the
+            // version shown, this is more of the same volume. At another, or
+            // not at all, it is the volume anew.
             let held = self
-                .link
-                .as_ref()
+                .keeper
+                .world()
                 .and_then(|link| link.versions.get(&(seat, plot)));
             if held != Some(&stood.version) {
                 self.remove(seat, plot);
@@ -2199,7 +2250,7 @@ impl Cells {
             let Some(bounds) = self.sites[site].volumes.bounds(plot) else {
                 continue;
             };
-            if let Some(link) = &mut self.link {
+            if let Some(link) = self.keeper.world_mut() {
                 link.versions.insert((seat, plot), stood.version);
             }
             // What is drawn again is what the chunks shown changed: a volume
@@ -2214,6 +2265,87 @@ impl Cells {
                 self.remove_afar_all(seat, [gone.plot_x, gone.plot_y]);
             }
         }
+    }
+
+    /// Lets a copy held at `scale` go for one held `further`: once that is
+    /// drawn where it is the next step, and at once past it.
+    fn outdo(&mut self, seat: Seat, plot: [i32; 2], scale: i32, further: i32) {
+        match scale * AFAR == further && self.held_at(seat, plot, scale) {
+            true => drop(self.leaving.insert((seat, plot, scale))),
+            false => self.remove_at(seat, plot, scale),
+        }
+    }
+
+    /// A part of a volume the world shows whole: put with those before it,
+    /// and with the last of them the volume stands as the world has it.
+    fn gather(
+        &mut self,
+        generator: &Generator,
+        seat: Seat,
+        stood: wire::Stood,
+        chunks: &[wire::Chunk],
+        last: bool,
+    ) {
+        let plot = [stood.plot_x, stood.plot_y];
+        let stand = Stand {
+            low: stood.low,
+            height: stood.height,
+        };
+        let Some(link) = self.keeper.world_mut() else {
+            return;
+        };
+        let begun = link
+            .gathering
+            .take()
+            .filter(|begun| (begun.seat, begun.plot, begun.version) == (seat, plot, stood.version));
+        let mut gathering = begun.unwrap_or_else(|| {
+            let mut volumes = Volumes::new(PLOT_BITS);
+            volumes.open(plot, stand.low, stand.height);
+            Gathering {
+                seat,
+                plot,
+                stand,
+                version: stood.version,
+                volumes,
+            }
+        });
+        restore_chunks(&mut gathering.volumes, chunks);
+        match last {
+            true => self.gathered(generator, &gathering),
+            false => link.gathering = Some(gathering),
+        }
+    }
+
+    /// Makes a volume what the world showed: opened where none like it
+    /// stands, and only what differs of one that does is changed and drawn
+    /// again.
+    fn gathered(&mut self, generator: &Generator, shown: &Gathering) {
+        let (seat, plot) = (shown.seat, shown.plot);
+        let Some(bounds) = shown.volumes.bounds(plot) else {
+            return;
+        };
+        let alike = self
+            .site(seat)
+            .filter(|&site| self.sites[site].volumes.bounds(plot) == Some(bounds));
+        let site = alike.unwrap_or_else(|| {
+            self.remove(seat, plot);
+            self.stand(generator, seat, plot, shown.stand)
+        });
+        self.leaving.remove(&(seat, plot, 1));
+        if let Some(link) = self.keeper.world_mut() {
+            link.versions.insert((seat, plot), shown.version);
+        }
+        self.rebase(site, Some(bounds), |volumes| {
+            let mut chunks = volumes.stored(plot);
+            chunks.extend(shown.volumes.stored(plot));
+            chunks.sort_unstable();
+            chunks.dedup();
+            let made = chunks.into_iter().filter_map(|chunk| {
+                let span = Volumes::chunk_span(chunk);
+                volumes.restore(span, &shown.volumes.cells(span))
+            });
+            made.collect::<Vec<Span>>()
+        });
     }
 
     /// Stands the volume over a plot of a seat as it is seen from a step
@@ -2243,7 +2375,14 @@ impl Cells {
             }
         };
         let volumes = &mut self.sites[site].volumes;
-        let before = volumes.bounds(plot).map(|bounds| volumes.chunks_in(bounds));
+        let was = volumes.bounds(plot);
+        let read = |volumes: &Volumes, bounds: Span| -> Vec<([i32; 3], Vec<Cell>)> {
+            let chunks = volumes.chunks_in(bounds).into_iter();
+            chunks
+                .map(|chunk| (chunk, volumes.cells(Volumes::chunk_span(chunk))))
+                .collect()
+        };
+        let before = was.map_or_else(Vec::new, |bounds| read(volumes, bounds));
         volumes.close(plot);
         let low = stand.low.div_euclid(scale);
         let top = (stand.low + stand.height as i32 + scale - 1).div_euclid(scale);
@@ -2253,9 +2392,24 @@ impl Cells {
             let at = corner.map(|n| n.div_euclid(scale));
             volumes.restore(Span::between(at, at.map(|n| n + side - 1)), cells);
         }
-        let now = volumes.bounds(plot).map(|bounds| volumes.chunks_in(bounds));
-        for chunk in before.into_iter().chain(now).flatten() {
-            self.stale.insert((site, chunk));
+        let Some(bounds) = volumes.bounds(plot) else {
+            return site;
+        };
+        let now = read(volumes, bounds);
+        if was == Some(bounds) {
+            // A side looks one cell round, into the chunks beside.
+            let differs = before
+                .iter()
+                .zip(&now)
+                .filter(|(before, now)| before != now);
+            let around = differs
+                .filter_map(|((chunk, _), _)| Volumes::chunk_span(*chunk).grown(1).meet(bounds));
+            let owed: Vec<[i32; 3]> = around.flat_map(|span| volumes.chunks_in(span)).collect();
+            self.stale
+                .extend(owed.into_iter().map(|chunk| (site, chunk)));
+        } else {
+            let all = before.into_iter().chain(now);
+            self.stale.extend(all.map(|(chunk, _)| (site, chunk)));
         }
         site
     }
@@ -2290,7 +2444,7 @@ impl Cells {
         let further = scale * AFAR;
         self.stand_afar(generator, seat, plot, stand, further, &blocks);
         self.leaving.insert((seat, plot, scale));
-        if let Some(link) = &mut self.link {
+        if let Some(link) = self.keeper.world_mut() {
             let version = match scale {
                 1 => link.versions.get(&(seat, plot)),
                 _ => link.afar.get(&(seat, plot, scale)),
@@ -2314,7 +2468,7 @@ impl Cells {
     fn remove_afar(&mut self, seat: Seat, plot: [i32; 2], scale: i32) {
         self.retiring.remove(&(seat, plot, scale));
         self.leaving.remove(&(seat, plot, scale));
-        if let Some(link) = &mut self.link {
+        if let Some(link) = self.keeper.world_mut() {
             link.afar.remove(&(seat, plot, scale));
         }
         let Some(site) = self.site_at(seat, scale) else {
@@ -2384,12 +2538,12 @@ impl Cells {
     /// Counts a change in the volumes it landed in. A volume that missed one
     /// stays at the version it had, and the next look brings it whole.
     fn counted(&mut self, seat: Seat, stood: &[wire::Stood]) {
-        let Some(link) = &mut self.link else {
+        let Some(link) = self.keeper.world_mut() else {
             return;
         };
         for stood in stood {
             if let Some(held) = link.versions.get_mut(&(seat, [stood.plot_x, stood.plot_y]))
-                && *held + 1 == stood.version
+                && held.checked_add(1) == Some(stood.version)
             {
                 *held = stood.version;
             }
@@ -2401,38 +2555,34 @@ impl Cells {
     /// the world's change is made, and they go back on, each over what is
     /// there now. With `fresh`, the box of a volume the world just showed
     /// whole, there is nothing of the pending under it to take off.
-    fn rebase(
+    fn rebase<Made: IntoIterator<Item = Span>>(
         &mut self,
         site: usize,
         fresh: Option<Span>,
-        change: impl FnOnce(&mut Volumes) -> Option<Span>,
+        change: impl FnOnce(&mut Volumes) -> Made,
     ) {
-        let join = |a: Option<Span>, b: Option<Span>| match (a, b) {
-            (Some(a), Some(b)) => Some(a.with(b.min).with(b.max)),
-            (a, b) => a.or(b),
-        };
-        let mut pending = match &mut self.link {
+        let mut pending = match self.keeper.world_mut() {
             Some(link) => core::mem::take(&mut link.pending),
             None => Vec::new(),
         };
         let volumes = &mut self.sites[site].volumes;
-        let mut changed = None;
+        let mut changed: Vec<Span> = Vec::new();
         if fresh.is_none() {
             for made in pending.iter().rev().filter(|made| made.site == site) {
-                changed = join(changed, volumes.restore(made.span, &made.before));
+                changed.extend(volumes.restore(made.span, &made.before));
             }
         }
-        changed = join(changed, change(volumes));
+        changed.extend(change(volumes));
         for made in pending.iter_mut().filter(|made| made.site == site) {
             made.before = volumes.cells(made.span);
             for &gesture in &made.gestures {
-                changed = join(changed, volumes.apply(gesture));
+                changed.extend(volumes.apply(gesture));
             }
         }
-        if let Some(link) = &mut self.link {
+        if let Some(link) = self.keeper.world_mut() {
             link.pending = pending;
         }
-        if let Some(changed) = changed {
+        for changed in changed {
             self.redraw(site, changed);
         }
     }
@@ -2440,7 +2590,7 @@ impl Cells {
     /// Takes a refused change off from under what was made after it: those
     /// come off first, it comes off, and they go back on.
     fn unmake(&mut self, refused: Pending) {
-        let Some(link) = &mut self.link else {
+        let Some(link) = self.keeper.world_mut() else {
             return;
         };
         // What was made before it stays as it is: only what came after it
@@ -2454,7 +2604,7 @@ impl Cells {
         self.rebase(refused.site, None, |volumes| {
             volumes.restore(refused.span, &refused.before)
         });
-        if let Some(link) = &mut self.link {
+        if let Some(link) = self.keeper.world_mut() {
             link.pending.splice(0..0, earlier);
         }
     }
@@ -2463,7 +2613,7 @@ impl Cells {
     /// code, or the code of why it was refused. False for an answer to
     /// nothing the cells asked.
     pub(crate) fn answered(&mut self, id: u32, code: &str) -> bool {
-        let Some(link) = &mut self.link else {
+        let Some(link) = self.keeper.world_mut() else {
             return false;
         };
         let landed = code.is_empty();
@@ -3393,6 +3543,131 @@ mod tests {
         let span = Span::between(cell, cell);
         assert!(cells.apply(point.sector, &[Gesture::Delete { span }]));
         assert_eq!(cells.occupied().count(), 0, "its last cell erased");
+    }
+
+    /// A part of a volume over the plot of `point`, as a world shows it:
+    /// the chunks these cells are in.
+    fn shown(
+        generator: &Generator,
+        point: SurfacePoint,
+        version: u64,
+        cells: &[[i32; 3]],
+        last: Option<bool>,
+    ) -> Vec<u8> {
+        let seat = Seat::Sector(point.sector);
+        let stand = survey(generator, seat, point).expect("dry land");
+        let plot = plot_of(point);
+        let mut volumes = Volumes::new(PLOT_BITS);
+        volumes.open(plot, stand.low, stand.height);
+        for &cell in cells {
+            volumes.apply(create(cell, cell, 1));
+        }
+        let chunks = volumes.stored(plot).into_iter();
+        let seen = wire::Seen {
+            volumes: vec![wire::Volume {
+                seat: Some(seat.wire()),
+                stood: Some(wire::Stood {
+                    plot_x: plot[0],
+                    plot_y: plot[1],
+                    low: stand.low,
+                    height: stand.height,
+                    version,
+                }),
+                chunks: chunks
+                    .map(|at| wire::Chunk {
+                        x: at[0],
+                        y: at[1],
+                        z: at[2],
+                        cells: pack(&volumes.cells(Volumes::chunk_span(at))),
+                    })
+                    .collect(),
+                afar: 0,
+                last,
+            }],
+            ..wire::Seen::default()
+        };
+        seen.encode_to_vec()
+    }
+
+    /// Three places of a volume, each in a chunk no other's sides reach.
+    fn apart(cells: &Cells, generator: &Generator, point: SurfacePoint) -> [[i32; 3]; 3] {
+        let room = cells.room(generator, Seat::Sector(point.sector), point);
+        let room = room.unwrap();
+        let [x, y, z] = [room.min[0] + 8, room.min[1] + 8, room.max[2] - 8];
+        [[x, y, z], [x + 32, y, z], [x, y + 32, z]]
+    }
+
+    /// A volume shown in parts stands once the last of them came, and what
+    /// was held of it stands until then. Only the chunks that differ are
+    /// drawn again, and none when nothing does.
+    #[test]
+    fn a_volume_shown_again_changes_whole_and_only_where_it_differs() {
+        let (generator, point) = world();
+        let seat = Seat::Sector(point.sector);
+        let mut cells = Cells::default();
+        cells.link(1);
+        let places = apart(&cells, &generator, point);
+        let [near, far, more] = places;
+        let stands = |cells: &Cells| places.map(|at| !cells.cell(seat, at).is_air());
+        let see = |cells: &mut Cells, version, at, last| {
+            let seen = shown(&generator, point, version, &[at], Some(last));
+            cells.receive(&generator, wire::SEEN, &seen);
+            cells.settle(DVec3::ZERO);
+            cells.drain_changes().len()
+        };
+        assert_eq!(see(&mut cells, 3, near, false), 0);
+        assert!(!cells.covers(seat, point), "not whole yet");
+        assert_eq!(see(&mut cells, 3, far, true), 2);
+        assert_eq!(stands(&cells), [true, true, false]);
+
+        // The world went and came back as it was: nothing is drawn again.
+        cells.unlink();
+        cells.link(2);
+        let revision = cells.revision();
+        assert_eq!(see(&mut cells, 3, near, false), 0);
+        assert_eq!(stands(&cells), [true, true, false]);
+        assert_eq!(see(&mut cells, 3, far, true), 0);
+        assert_eq!(cells.revision(), revision);
+
+        // Changed meanwhile, what was held stands until all of it came;
+        // then one chunk goes and another comes.
+        cells.unlink();
+        cells.link(3);
+        assert_eq!(see(&mut cells, 1, near, false), 0);
+        assert_eq!(stands(&cells), [true, true, false]);
+        assert_eq!(see(&mut cells, 1, more, true), 2);
+        assert_eq!(stands(&cells), [true, false, true]);
+
+        // A part the link dropped on is no part of what the next one shows.
+        see(&mut cells, 2, far, false);
+        cells.unlink();
+        cells.link(4);
+        see(&mut cells, 2, near, true);
+        assert_eq!(stands(&cells), [true, false, false]);
+    }
+
+    /// An older world says no part is the last: the first makes the volume
+    /// anew, and each after it adds to it.
+    #[test]
+    fn a_volume_of_a_world_that_says_no_last_part_stands_as_it_comes() {
+        let (generator, point) = world();
+        let seat = Seat::Sector(point.sector);
+        let mut cells = Cells::default();
+        cells.link(1);
+        let places = apart(&cells, &generator, point);
+        let [near, far, _] = places;
+        let stands = |cells: &Cells| places.map(|at| !cells.cell(seat, at).is_air());
+        let see = |cells: &mut Cells, at| {
+            let seen = shown(&generator, point, 3, &[at], None);
+            cells.receive(&generator, wire::SEEN, &seen);
+        };
+        see(&mut cells, near);
+        see(&mut cells, far);
+        assert_eq!(stands(&cells), [true, true, false]);
+        cells.unlink();
+        cells.link(2);
+        see(&mut cells, far);
+        assert_eq!(stands(&cells), [false, true, false]);
     }
 
     /// With no world the volumes near have come at once. In one, they come

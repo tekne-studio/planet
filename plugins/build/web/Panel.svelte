@@ -1,5 +1,5 @@
 <script lang="ts">
-	import { Alert, Button, Checkbox, Fold, IconButton, Palette, Panel, Segmented, Spinner } from '$lib/ds';
+	import { Alert, Button, Checkbox, Fold, IconButton, Palette, Panel, Segmented } from '$lib/ds';
 	import { n, t as core } from '$lib/i18n';
 	import Cut from './Cut.svelte';
 	import Placing from './Placing.svelte';
@@ -210,7 +210,6 @@
 				<IconButton icon="x" label="{core('common.close')} · Esc" onclick={() => onbuild(null)} />
 			</div>
 		{/snippet}
-		{#if dropped}<p role="status"><Spinner /> {t('dropped')}</p>{/if}
 		<div class="body" inert={dropped}>
 			{#if brought}
 				<h3>{t('bring.title')}</h3>

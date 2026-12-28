@@ -1138,10 +1138,10 @@ impl Host<'_> {
     }
 
     /// Whether this session may change the cells: a builder's and an
-    /// admin's, in a world that said so. The server answers the same when a
-    /// gesture is an op.
+    /// admin's, in a world that said so and answers. The server answers the
+    /// same when a gesture is an op.
     pub fn may_change(&self) -> bool {
-        self.lent.level.is_some_and(|level| level >= Level::Builder)
+        !self.lent.cells.away() && self.lent.level.is_some_and(|level| level >= Level::Builder)
     }
 
     /// The level the last world to welcome this client named it, kept for
@@ -1238,7 +1238,7 @@ impl Host<'_> {
             return;
         };
         self.lent.cells.clear();
-        self.lent.parts.unlink();
+        self.lent.parts.clear();
         let on = bring::Ground {
             generator: self.lent.generator,
             cells: self.lent.cells,

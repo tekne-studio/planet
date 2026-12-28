@@ -295,6 +295,11 @@ fn held_verb(client: &mut Client) -> Option<String> {
 
 /// A visitor's client a world with life and riding on has welcomed.
 fn welcomed() -> Client {
+    welcomed_as(protocol::Level::Anonymous)
+}
+
+/// The same, at a level.
+fn welcomed_as(level: protocol::Level) -> Client {
     use protocol::{Message as _, life as wire, server_message::Message};
     let mut client = Client::new(Recipe::new(1)).expect("a world");
     client.plug(ride_client::plugin());
@@ -308,7 +313,7 @@ fn welcomed() -> Client {
                 generator_version: recipe.generator_version,
                 params_json: serde_json::to_string(&recipe.params).unwrap(),
             }),
-            level: protocol::Level::Anonymous.into(),
+            level: level.into(),
             plugins: vec![
                 protocol::Plugin {
                     name: wire::OWNER.into(),
@@ -1271,4 +1276,47 @@ fn ones_own_pet_far_away_is_pointed_out_called_and_let_go() {
             _ => None,
         });
     assert_eq!(read, Some(0));
+}
+
+/// The board goes with the link, and the floor under it stays: whoever rode
+/// over what is built steps down onto it, and stands there while the world
+/// is away and once it is back.
+#[test]
+fn a_rider_whose_world_stops_answering_stands_on_what_was_built() {
+    let mut client = welcomed_as(protocol::Level::Builder);
+    let mut input = Input::default();
+    client.go_to("4-77AEYRG").expect("a place to stand");
+    run(&mut client, &mut input, 30);
+    let feet = client.host("ride").feet();
+    let ground = feet.height_m / topology::BLOCK_M;
+    let deck = client::Part {
+        shape: client::Shape::Cube,
+        pose: client::PartPose::upright(
+            [feet.point.u, feet.point.v, ground + 6.0],
+            [40.0, 40.0, 2.0],
+        ),
+        paint: 1,
+        solid: true,
+        shine: 0.0,
+        reach_m: 0.0,
+        name: None,
+        muted: false,
+        volume: 0.0,
+    };
+    client.host("ride").place_part(feet.seat, deck).unwrap();
+    let over = format!("4-77AEYRG@{}", ground as i32 + 30);
+    client.go_to(&over).expect("over it");
+    client.command_json(r#"{"type":"set_mode","mode":"walk"}"#);
+    run(&mut client, &mut input, 240);
+    let top_m = client.host("ride").feet().height_m;
+    assert!(top_m > feet.height_m + 1.0, "on the deck: {top_m}");
+
+    client.command_json(r#"{"type":"ride.mount"}"#);
+    run(&mut client, &mut input, 60);
+    modes(&mut client);
+    client.link_closed();
+    assert_eq!(modes(&mut client), vec![Mode::Walk]);
+    run(&mut client, &mut input, 180);
+    let stood_m = client.host("ride").feet().height_m;
+    assert!((stood_m - top_m).abs() < 0.05, "{stood_m} on {top_m}");
 }

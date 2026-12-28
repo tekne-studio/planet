@@ -315,6 +315,7 @@ export const pt: Messages = {
 	'engine.session.connecting': 'Conectando',
 	'engine.session.online': 'Conectado',
 	'engine.session.outdated': 'Atualizado',
+	'engine.away': 'O mundo não está respondendo. O que você vê é como ele estava, e ele volta sozinho.',
 	'engine.outdated.title': 'Este mundo foi atualizado',
 	'engine.outdated.reloading': 'Carregando a nova versão.',
 	'engine.outdated.reload': 'Recarregue a página para entrar.',

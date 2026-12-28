@@ -27,6 +27,7 @@ mod hand;
 mod history;
 mod hover;
 mod input;
+mod keeper;
 pub mod keys;
 mod life;
 mod live;
@@ -2474,6 +2475,10 @@ impl Client {
                         message: "the server holds another recipe for this world".into(),
                     });
                     self.session.close();
+                    // It was this world's until it went away: founded anew,
+                    // only a page of its own enters it.
+                    self.outdated |= self.cells.away();
+                    self.forget_world();
                     self.went_offline();
                     return;
                 }
@@ -2647,8 +2652,10 @@ impl Client {
         });
     }
 
+    /// No world answers: one that did is away, and what was seen of it
+    /// stands, its life among it, until it is back. The others and the pets
+    /// go: where they are now, only the world knows.
     fn went_offline(&mut self) {
-        // What the world kept went with it.
         self.cells.unlink();
         self.parts.unlink();
         self.bringing.lost();
@@ -2666,7 +2673,9 @@ impl Client {
         });
         let (plugins, lent) = self.lend();
         let plugins = plugins.hush(lent);
-        self.life.hush();
+        if !self.cells.away() {
+            self.life.hush();
+        }
         self.pets.unlink();
         self.tend();
         self.switch_ways(&plugins);
@@ -4106,6 +4115,17 @@ impl Client {
         self.controller.step_off(&self.generator, built);
     }
 
+    /// Another world stands where the one that was away did: nothing seen of
+    /// that one is kept for it.
+    fn forget_world(&mut self) {
+        if self.cells.away() {
+            self.cells.clear();
+            self.parts.clear();
+            self.life.hush();
+            self.tend();
+        }
+    }
+
     fn regenerate(&mut self, generator: Generator) {
         // Another recipe is another world, and the link was to this one. A
         // front end that changes worlds opens a new link afterwards.
@@ -4113,6 +4133,7 @@ impl Client {
             self.session.close();
             self.went_offline();
         }
+        self.forget_world();
         let mode = self.controller.mode();
         // Turning a knob should leave you where you stood. But the ground
         // under a place belongs to the recipe, so the same address on new

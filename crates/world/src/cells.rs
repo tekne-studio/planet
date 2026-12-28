@@ -934,8 +934,9 @@ fn show(room: &mut dyn Room, seat: Seat, plot: [i32; 2], stood: Stood, to: &[u32
         stood: Some(stood.wire(plot)),
         chunks: Vec::new(),
         afar: 0,
+        last: Some(false),
     };
-    let (mut bytes, mut sent, mut all) = (0, false, 0);
+    let (mut bytes, mut all) = (0, 0);
     for (key, cells) in room.scan(&chunks_key(seat, plot)) {
         let at = |from: usize| number(key.get(from..from + 4)?);
         let (Some(x), Some(y), Some(z)) = (at(10), at(14), at(18)) else {
@@ -946,14 +947,12 @@ fn show(room: &mut dyn Room, seat: Seat, plot: [i32; 2], stood: Stood, to: &[u32
         if bytes > SEEN_BYTES {
             all += bytes;
             tell_seen(room, &mut volume, to);
-            (bytes, sent) = (0, true);
+            bytes = 0;
         }
     }
-    if !sent || !volume.chunks.is_empty() {
-        all += bytes;
-        tell_seen(room, &mut volume, to);
-    }
-    all
+    volume.last = Some(true);
+    tell_seen(room, &mut volume, to);
+    all + bytes
 }
 
 /// Shows a volume as it is seen from afar, in one message: each chunk's
@@ -986,6 +985,7 @@ fn show_afar(
         stood: Some(stood.wire(plot)),
         chunks: chunks.collect(),
         afar: scale as u32,
+        last: None,
     };
     let bytes = volume.chunks.iter().map(|chunk| chunk.cells.len()).sum();
     tell_seen(room, &mut volume, to);

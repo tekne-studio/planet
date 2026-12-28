@@ -17,6 +17,8 @@ pub struct Here {
     pub level: protocol::Level,
     pub client: Client,
     pub stance: Option<protocol::Stance>,
+    /// Whether its link is up.
+    pub linked: bool,
 }
 
 /// A world of one module and the sessions in it: what the server's actor
@@ -100,30 +102,47 @@ impl World {
         .unwrap();
         client.plug(build_client::plugin());
         client.go_to(place).expect("a place to stand");
-        client.link_opened();
-        client.receive(&frame(server_message::Message::Welcome(
-            protocol::Welcome {
-                session,
-                recipe: Some(self.recipe.clone()),
-                peers: vec![],
-                level: level.into(),
-                plugins: vec![protocol::Plugin {
-                    name: build_client::NAME.into(),
-                    version: build_client::VERSION,
-                }],
-                clock_ms: 0,
-                avatar: String::new(),
-                visitor: false,
-                day_minutes: 0,
-            },
-        )));
         self.here.push(Here {
             session,
             level,
             client,
             stance: None,
+            linked: false,
         });
-        self.here.len() - 1
+        let at = self.here.len() - 1;
+        self.raise_link(at);
+        at
+    }
+
+    /// What the server says a session as it begins.
+    pub fn welcome(&self, at: usize) -> protocol::Welcome {
+        protocol::Welcome {
+            session: self.here[at].session,
+            recipe: Some(self.recipe.clone()),
+            level: self.here[at].level.into(),
+            plugins: vec![protocol::Plugin {
+                name: build_client::NAME.into(),
+                version: build_client::VERSION,
+            }],
+            ..Default::default()
+        }
+    }
+
+    /// A client's link comes up, and the world welcomes it.
+    pub fn raise_link(&mut self, at: usize) {
+        let welcome = frame(server_message::Message::Welcome(self.welcome(at)));
+        let here = &mut self.here[at];
+        here.linked = true;
+        here.client.link_opened();
+        here.client.receive(&welcome);
+    }
+
+    /// A client's link drops: what it says is lost, and it hears nothing.
+    pub fn drop_link(&mut self, at: usize) {
+        let here = &mut self.here[at];
+        here.linked = false;
+        here.client.link_closed();
+        here.client.drain_outbound();
     }
 
     /// Carries what every client said to the module and what the module
@@ -178,7 +197,8 @@ impl World {
             false => "level".to_owned(),
         };
         if may {
-            let here = self.here.iter().map(|here| Who {
+            let linked = self.here.iter().filter(|here| here.linked);
+            let here = linked.map(|here| Who {
                 session: here.session,
                 level: here.level.into(),
                 stance: here.stance.clone(),
@@ -202,7 +222,7 @@ impl World {
                             payload: tell.payload,
                             id: 0,
                         }));
-                        for here in &mut self.here {
+                        for here in self.here.iter_mut().filter(|here| here.linked) {
                             if tell.to.contains(&here.session) {
                                 here.client.receive(&event);
                             }

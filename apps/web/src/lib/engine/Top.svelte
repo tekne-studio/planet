@@ -7,11 +7,12 @@
 
 	// The row across the top, the same over a world and over a build alone:
 	// on the left the tools, the plugins' and then the page's own, each
-	// opening its panel; in the middle
-	// the page's bar, which says where one is, and under it what the page has
-	// to say for a moment; on the right the page's own buttons. On a narrow
-	// screen the bar is a row of its own under the two corners. Out of sight
-	// while a game has a touch screen, and kept, for what the bar holds.
+	// opening its panel, dimmed while the link to the world is down unless its
+	// panel is open, to be closed; in the middle the page's bar, which says
+	// where one is, and under it what the page has to say for a moment; on the
+	// right the page's own buttons. On a narrow screen the bar is a row of its
+	// own under the two corners. Out of sight while a game has a touch screen,
+	// and kept, for what the bar holds.
 	interface Props {
 		frame: Frame;
 		/** The plugins whose layers stand. */
@@ -45,6 +46,7 @@
 						icon={tool.icon}
 						label={tool.key ? `${tool.label()} · ${tool.key}` : tool.label()}
 						aria-expanded={frame.pressed(plugin.name, tool)}
+						disabled={frame.layerOf(plugin.name).dropped && !frame.pressed(plugin.name, tool)}
 						onclick={() => frame.press(plugin.name, tool)}
 					/>
 				{/if}

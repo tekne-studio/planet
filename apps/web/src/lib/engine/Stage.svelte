@@ -209,6 +209,18 @@
 	let met = $state(false);
 	let layered = $state.raw<PluginOn[]>([]);
 	const layersOn = $derived(plugins.filter((plugin) => layered.some((on) => on.name === plugin.name)));
+	/** The world answered and no longer does. The view tries it again by itself, and one updated says so over everything. */
+	const away = $derived(met && session !== 'online' && session !== 'outdated');
+	/** Said once it lasted: a link that comes right back is nobody's concern. */
+	let awaySaid = $state(false);
+	$effect(() => {
+		if (!away) return;
+		const lasting = setTimeout(() => (awaySaid = true), 2000);
+		return () => {
+			clearTimeout(lasting);
+			awaySaid = false;
+		};
+	});
 	/** Whether the world has life: as the page read it before the start, then as the world states it, live. */
 	const lifeOn = $derived(spoken ? living(spoken) : life);
 	// What a world's admin switches: the life of a world, a system of the
@@ -770,7 +782,9 @@
 	<Top {frame} plugins={layersOn} hidden={pad} played={acting.lent}>
 		{#snippet bar()}
 			<WorldBar name={children ? undefined : title} at={chosen.game.place ? (frame.stats ?? null) : null} />
-			{#if coming}
+			{#if awaySaid}
+				<div class="notice" role="status">{t('engine.away')}</div>
+			{:else if coming}
 				<div class="notice" role="status">
 					{pet?.name ? t('engine.pet.coming', { name: pet.name }) : t('engine.pet.comingUnnamed')}
 				</div>
@@ -896,8 +910,8 @@
 		display: flex;
 		gap: var(--sp-2);
 	}
-	/* What a whistle that called nothing says, under the bar: the pet heard
-	   nothing, so the person hears why. */
+	/* What the person is told in passing, under the bar: that the world does
+	   not answer, or why a whistle called nothing. */
 	.notice {
 		padding: var(--sp-2) var(--sp-3);
 		background: var(--bg-overlay);

@@ -314,6 +314,7 @@ export const en = {
 	'engine.session.connecting': 'Connecting',
 	'engine.session.online': 'Online',
 	'engine.session.outdated': 'Updated',
+	'engine.away': 'The world is not answering. What you see is as it was, and it comes back by itself.',
 	'engine.outdated.title': 'This world was updated',
 	'engine.outdated.reloading': 'Loading its new version.',
 	'engine.outdated.reload': 'Reload the page to enter it.',

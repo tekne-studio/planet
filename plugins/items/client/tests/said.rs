@@ -21,18 +21,20 @@ fn a_game_of_two_pads_waits_for_the_world_to_say_how_it_is_played() {
     assert_eq!(world.at(b).sat(), 1, "B sits at a station of the world's");
     assert!(world.at(b).client.controls_lent());
 
-    // B's link drops and comes back. Its new session has not heard the
-    // world's settings yet: B plays, and nothing starts, neither a copy of
-    // its own nor a station asked.
+    // B's link drops and comes back: the game B left waits where it was.
+    // Its new session has not heard the world's settings yet: B plays, and
+    // nothing starts, neither a copy of its own nor a station asked.
+    let left = world.at(b).game;
     world.rejoin(b);
     world.command(b, r#"{"type":"items.state"}"#);
     world.unanswered(b, 0.5);
     assert_eq!(world.at(b).together, None, "not known, never assumed off");
+    let ran = world.at(b).fed.len();
     world.play(b);
     world.unanswered(b, 0.5);
     let machine = world.at(b);
     assert!(!machine.client.controls_lent(), "nothing plays");
-    assert_eq!(machine.game, None);
+    assert_eq!((machine.game, machine.fed.len()), (left, ran));
     world.live(0.5);
     let machine = world.at(b);
     assert_eq!(machine.together, Some(true), "the world said it");

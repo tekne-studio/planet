@@ -309,6 +309,7 @@ export const zh: Messages = {
 	'engine.session.connecting': '连接中',
 	'engine.session.online': '在线',
 	'engine.session.outdated': '已更新',
+	'engine.away': '世界暂时没有回应。你看到的是它之前的样子，它会自动恢复。',
 	'engine.outdated.title': '这个世界已更新',
 	'engine.outdated.reloading': '正在加载新版本。',
 	'engine.outdated.reload': '请重新加载页面以进入。',

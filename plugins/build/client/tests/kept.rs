@@ -154,13 +154,147 @@ fn what_is_built_is_the_worlds() {
     world.live(0.2);
     assert!(world.client(a).cells().covers(point.sector.into(), point));
 
-    // Who walks away lets the volume go, and a link that drops takes what
-    // the world kept with it.
+    // Who walks away lets the volume go.
     world.client(b).teleport(away);
     world.live(1.5);
     assert!(!world.client(b).cells().covers(point.sector.into(), point));
-    world.client(a).link_closed();
-    assert!(!world.client(a).cells().covers(point.sector.into(), point));
+}
+
+#[test]
+fn what_was_seen_stands_while_the_world_is_away_and_is_put_right_when_it_is_back() {
+    let mut world = World::found();
+    let (a, b) = (
+        world.enter(protocol::Level::Builder, "4-77AEYRG"),
+        world.enter(protocol::Level::Builder, "4-77AEYRG"),
+    );
+    // Plots of its own: the module keeps what the other tests left.
+    let start = world.client(a).host("build").feet().point;
+    let along = |plots: f64| SurfacePoint::new(start.sector, start.u, start.v + plots * 64.0);
+    let (point, doomed) = (along(6.0), along(7.0));
+    let seat = Seat::Sector(point.sector);
+    for on in [doomed, point] {
+        for who in [a, b] {
+            world.client(who).teleport(on);
+        }
+        world.live(0.5);
+        world
+            .client(a)
+            .command_json(r#"{"type":"build.platform","side":16}"#);
+        world
+            .client(a)
+            .command_json(r#"{"type":"build.lay","base":"deck"}"#);
+        world.live(1.5);
+    }
+    let slab = same(&world.here[a].client, &world.here[b].client, point).expect("both hold it");
+    assert!(world.client(b).cells().covers(seat, doomed));
+
+    // The link drops. What was built stands and holds the body up, and
+    // nothing of it can be changed.
+    let height_m = world.client(b).host("build").feet().height_m;
+    world.drop_link(b);
+    world.live(2.0);
+    assert_eq!(
+        same(&world.here[a].client, &world.here[b].client, point),
+        Some(slab)
+    );
+    assert!((world.client(b).host("build").feet().height_m - height_m).abs() < 0.1);
+    let held = world.client(b).cells().bounds_over(seat, point).unwrap();
+    let over = Span::cell([point.u as i32, point.v as i32, held.max[2]]);
+    let gesture = Gesture::Create {
+        span: over,
+        paint: 1,
+    };
+    let refused = world.client(b).host("build").apply(seat, &[gesture]);
+    assert_eq!(refused, Err(client::Refusal::Level));
+
+    // Meanwhile one volume changes and another is closed.
+    let made = world.client(a).host("build").apply(seat, &[gesture]);
+    assert_eq!(made, Ok(true));
+    assert_eq!(world.client(a).host("build").close(seat, doomed), Ok(true));
+    world.live(0.5);
+    assert!(world.client(b).cells().covers(seat, doomed));
+
+    // Back, it is what the world holds now, and is there to be changed.
+    world.raise_link(b);
+    assert!(world.client(b).cells().covers(seat, point), "never cleared");
+    world.live(1.5);
+    assert_eq!(
+        same(&world.here[a].client, &world.here[b].client, point),
+        Some(slab + 1)
+    );
+    assert!(!world.client(b).cells().covers(seat, doomed));
+    let undone = world
+        .client(b)
+        .host("build")
+        .apply(seat, &[Gesture::Delete { span: over }]);
+    assert_eq!(undone, Ok(true));
+    world.live(0.5);
+    assert_eq!(
+        same(&world.here[a].client, &world.here[b].client, point),
+        Some(slab)
+    );
+}
+
+#[test]
+fn a_change_the_world_never_heard_of_goes_when_it_is_back() {
+    let mut world = World::found();
+    let a = world.enter(protocol::Level::Builder, "4-77AEYRG");
+    let start = world.client(a).host("build").feet().point;
+    let point = SurfacePoint::new(start.sector, start.u, start.v + 9.0 * 64.0);
+    let seat = Seat::Sector(point.sector);
+    world.client(a).teleport(point);
+    world.live(0.5);
+    world.client(a).host("build").open(seat, point).unwrap();
+    world.live(0.5);
+    let held = world.client(a).cells().bounds_over(seat, point).unwrap();
+    let span = Span::cell([point.u as i32, point.v as i32, held.max[2]]);
+
+    // Made here, and the link drops before the world hears of it.
+    let made = world
+        .client(a)
+        .host("build")
+        .apply(seat, &[Gesture::Create { span, paint: 1 }]);
+    assert_eq!(made, Ok(true));
+    world.drop_link(a);
+    world.live(0.2);
+    let cell = |world: &mut World| world.client(a).cells().cell(point.sector, span.min);
+    assert!(!cell(&mut world).is_air());
+    world.raise_link(a);
+    world.live(1.5);
+    assert!(cell(&mut world).is_air());
+}
+
+#[test]
+fn another_world_at_the_same_door_is_given_nothing_of_the_one_before() {
+    let mut world = World::found();
+    let a = world.enter(protocol::Level::Builder, "4-77AEYRG");
+    let start = world.client(a).host("build").feet().point;
+    let point = SurfacePoint::new(start.sector, start.u, start.v + 11.0 * 64.0);
+    let seat = Seat::Sector(point.sector);
+    world.client(a).teleport(point);
+    world.live(0.5);
+    world.client(a).host("build").open(seat, point).unwrap();
+    world.live(0.5);
+    world.drop_link(a);
+    assert!(world.client(a).cells().covers(seat, point));
+
+    // Founded anew while it was away: the page is of the world before.
+    world.client(a).drain_events();
+    world.client(a).link_opened();
+    let mut other = world.welcome(a);
+    other.recipe.as_mut().unwrap().seed = worldgen::format_seed(2);
+    world
+        .client(a)
+        .receive(&world::frame(protocol::server_message::Message::Welcome(
+            other,
+        )));
+    assert!(!world.client(a).cells().covers(seat, point));
+    let events = world.client(a).drain_events();
+    let last = events.iter().rev().find_map(|event| match event {
+        client::Event::Session { status, .. } => Some(*status),
+        _ => None,
+    });
+    assert_eq!(last, Some(client::SessionStatus::Outdated));
 }
 
 #[test]

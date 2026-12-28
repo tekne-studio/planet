@@ -5,7 +5,6 @@ import { words } from '$lib/i18n';
 const en = {
 	name: 'Building',
 	title: 'Build',
-	dropped: 'The link to the world dropped. Opening it again. What was done before can no longer be undone.',
 	tool: 'Tool',
 	'tool.create': 'Create',
 	'tool.delete': 'Delete',
@@ -198,7 +197,6 @@ const en = {
 const pt: typeof en = {
 	name: 'Construção',
 	title: 'Construir',
-	dropped: 'A conexão com o mundo caiu. Reconectando. O que foi feito antes não pode mais ser desfeito.',
 	tool: 'Ferramenta',
 	'tool.create': 'Criar',
 	'tool.delete': 'Apagar',
@@ -391,7 +389,6 @@ const pt: typeof en = {
 const zh: typeof en = {
 	name: '建造',
 	title: '建造',
-	dropped: '与世界的连接已断开，正在重新连接。之前的操作无法再撤销。',
 	tool: '工具',
 	'tool.create': '创建',
 	'tool.delete': '删除',

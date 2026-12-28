@@ -1277,11 +1277,15 @@ func (x *Chunk) GetCells() []byte {
 // every `afar` of them each way, solid where any is. At 4, 4 x 4 x 4 cells
 // a chunk; at 16, one.
 type Volume struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	Seat          *Seat                  `protobuf:"bytes,1,opt,name=seat,proto3" json:"seat,omitempty"`
-	Stood         *Stood                 `protobuf:"bytes,2,opt,name=stood,proto3" json:"stood,omitempty"`
-	Chunks        []*Chunk               `protobuf:"bytes,3,rep,name=chunks,proto3" json:"chunks,omitempty"`
-	Afar          uint32                 `protobuf:"varint,4,opt,name=afar,proto3" json:"afar,omitempty"`
+	state  protoimpl.MessageState `protogen:"open.v1"`
+	Seat   *Seat                  `protobuf:"bytes,1,opt,name=seat,proto3" json:"seat,omitempty"`
+	Stood  *Stood                 `protobuf:"bytes,2,opt,name=stood,proto3" json:"stood,omitempty"`
+	Chunks []*Chunk               `protobuf:"bytes,3,rep,name=chunks,proto3" json:"chunks,omitempty"`
+	Afar   uint32                 `protobuf:"varint,4,opt,name=afar,proto3" json:"afar,omitempty"`
+	// Of a volume whole: whether this is the last of the messages it takes,
+	// one after the other. Until it comes the volume is not whole, and what a
+	// client held of it stands. Not said by a world that does not know it.
+	Last          *bool `protobuf:"varint,5,opt,name=last,proto3,oneof" json:"last,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -1342,6 +1346,13 @@ func (x *Volume) GetAfar() uint32 {
 		return x.Afar
 	}
 	return 0
+}
+
+func (x *Volume) GetLast() bool {
+	if x != nil && x.Last != nil {
+		return *x.Last
+	}
+	return false
 }
 
 // `seen`: volumes as they stand, and those that stand no more. The answer to
@@ -1496,12 +1507,14 @@ const file_planet_cells_v1_cells_proto_rawDesc = "" +
 	"\x01x\x18\x01 \x01(\x11R\x01x\x12\f\n" +
 	"\x01y\x18\x02 \x01(\x11R\x01y\x12\f\n" +
 	"\x01z\x18\x03 \x01(\x11R\x01z\x12\x14\n" +
-	"\x05cells\x18\x04 \x01(\fR\x05cells\"\xa5\x01\n" +
+	"\x05cells\x18\x04 \x01(\fR\x05cells\"\xc7\x01\n" +
 	"\x06Volume\x12)\n" +
 	"\x04seat\x18\x01 \x01(\v2\x15.planet.cells.v1.SeatR\x04seat\x12,\n" +
 	"\x05stood\x18\x02 \x01(\v2\x16.planet.cells.v1.StoodR\x05stood\x12.\n" +
 	"\x06chunks\x18\x03 \x03(\v2\x16.planet.cells.v1.ChunkR\x06chunks\x12\x12\n" +
-	"\x04afar\x18\x04 \x01(\rR\x04afar\"\x80\x01\n" +
+	"\x04afar\x18\x04 \x01(\rR\x04afar\x12\x17\n" +
+	"\x04last\x18\x05 \x01(\bH\x00R\x04last\x88\x01\x01B\a\n" +
+	"\x05_last\"\x80\x01\n" +
 	"\x04Seen\x121\n" +
 	"\avolumes\x18\x01 \x03(\v2\x17.planet.cells.v1.VolumeR\avolumes\x12)\n" +
 	"\x04gone\x18\x02 \x03(\v2\x15.planet.cells.v1.HeldR\x04gone\x12\x1a\n" +
@@ -1592,6 +1605,7 @@ func file_planet_cells_v1_cells_proto_init() {
 		(*Seat_Sector)(nil),
 		(*Seat_Moon)(nil),
 	}
+	file_planet_cells_v1_cells_proto_msgTypes[17].OneofWrappers = []any{}
 	type x struct{}
 	out := protoimpl.TypeBuilder{
 		File: protoimpl.DescBuilder{

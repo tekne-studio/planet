@@ -192,4 +192,39 @@ mod tests {
     fn what_is_not_a_message_is_refused() {
         assert!(decode::<ServerMessage>(&[0xff, 0xff, 0xff]).is_err());
     }
+
+    /// A client that does not know a volume's `last` reads all the rest of
+    /// it, and one that does reads a world that never says it.
+    #[test]
+    fn a_volume_is_read_across_the_version_that_says_its_last_part() {
+        #[derive(Clone, PartialEq, prost::Message)]
+        struct Before {
+            #[prost(message, optional, tag = "1")]
+            seat: Option<cells::Seat>,
+            #[prost(message, optional, tag = "2")]
+            stood: Option<cells::Stood>,
+            #[prost(message, repeated, tag = "3")]
+            chunks: Vec<cells::Chunk>,
+            #[prost(uint32, tag = "4")]
+            afar: u32,
+        }
+        let now = cells::Volume {
+            stood: Some(cells::Stood {
+                plot_x: 3,
+                version: 9,
+                ..Default::default()
+            }),
+            chunks: vec![cells::Chunk {
+                x: -16,
+                cells: vec![1, 2, 3],
+                ..Default::default()
+            }],
+            last: Some(false),
+            ..Default::default()
+        };
+        let before: Before = decode(&encode(&now)).unwrap();
+        assert_eq!((&before.stood, &before.chunks), (&now.stood, &now.chunks));
+        let read: cells::Volume = decode(&encode(&before)).unwrap();
+        assert_eq!(read, cells::Volume { last: None, ..now });
+    }
 }

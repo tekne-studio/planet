@@ -193,6 +193,10 @@ message Volume {
   Stood stood = 2;
   repeated Chunk chunks = 3;
   uint32 afar = 4;
+  // Of a volume whole: whether this is the last of the messages it takes,
+  // one after the other. Until it comes the volume is not whole, and what a
+  // client held of it stands. Not said by a world that does not know it.
+  optional bool last = 5;
 }
 
 // `seen`: volumes as they stand, and those that stand no more. The answer to
