@@ -6,7 +6,9 @@
 //   bun run pipelines --port 9335   (beside another Chrome)
 // A driver keeps what it once compiled, so a second visit costs nothing and
 // hides the first one's wait. Each pipeline is made again here with the
-// numbers in its shaders moved a hair, which no cache holds.
+// numbers in its shaders moved a hair, by a turn drawn for the run. A turn an
+// earlier run drew is in the driver's cache and measures nothing: that run
+// fails, and says so.
 // The ceilings are for the development machine (Apple silicon); a phone takes
 // several times as long. It wants the machine to itself, as `bench` does.
 import { openChrome, said } from './chrome';
@@ -20,6 +22,16 @@ const CEILING_MS = 500;
  * What is made once the world stands is not among them.
  */
 const WHOLE_CEILING_MS = 6500;
+/**
+ * Under this a pipeline, on average, the driver compiled nothing: one it
+ * holds takes 3 ms, and one it makes 115.
+ */
+const COLD_MS = 15;
+/**
+ * The turns a run draws from. Whole ones: a fraction of a turn rounds to the
+ * same number in some shaders. The last moves a number by a hundredth.
+ */
+const TURNS = 10_000;
 /** A pipeline over its ceiling is made this many times in all and its best counts: a busy machine only adds. */
 const TRIES = 3;
 /** Where the eye stands: the shore of a plain world, its land, sea and plants in view. */
@@ -27,7 +39,7 @@ const PLACE = '1-YR54ARR@-1,274,14';
 /** Past this the run ends, and says where it was. */
 const LIMIT_MS = 180_000;
 
-/** `source` with its numbers moved by some millionths, `turn` by `turn` to others: a program of the same shape no cache holds. */
+/** `source` with its numbers moved by `turn` millionths: a program of the same shape, another each turn. */
 export function altered(source: string, turn: number): string {
 	const move = (whole: boolean) =>
 		source.replace(/(?<![\w.])\d+\.\d+(?![\w.])/g, (text) => {
@@ -47,6 +59,30 @@ interface Row {
 	ms: number;
 	chars: number;
 	error?: string;
+}
+
+/** What a run says of its pipelines, dearest first, and whether all of it holds. */
+export function judged(rows: Row[]): { held: boolean; lines: string[] } {
+	const whole = rows.reduce((sum, { ms }) => sum + ms, 0);
+	if (whole < COLD_MS * rows.length && !rows.some(({ error }) => error))
+		return {
+			held: false,
+			lines: [
+				`FAIL nothing was measured: all ${rows.length} took ${whole.toFixed(0)} ms, so the driver held them from an earlier run. Run it again.`
+			]
+		};
+	let held = whole <= WHOLE_CEILING_MS;
+	const lines = rows
+		.toSorted((a, b) => b.ms - a.ms)
+		.map(({ label, ms, chars, error }) => {
+			const over = ms > CEILING_MS;
+			held &&= !over && !error;
+			return `${error ? 'FAIL' : over ? 'OVER' : 'ok  '} ${label}: ${ms.toFixed(0)} ms, ${(chars / 1000).toFixed(0)} thousand characters${error ? `: ${error}` : ''}`;
+		});
+	lines.push(
+		`${whole > WHOLE_CEILING_MS ? 'OVER' : 'ok  '} all ${rows.length}, one after the other: ${whole.toFixed(0)} ms (ceilings: ${CEILING_MS} each, ${WHOLE_CEILING_MS} for all)`
+	);
+	return { held, lines };
 }
 
 /** Runs in the page before anything else: keeps each pipeline the engine makes, and its shaders. */
@@ -70,7 +106,7 @@ function watch() {
 }
 
 /** Runs in the page: an engine alone, brought to a settled world, then each of its pipelines made cold. */
-async function inPage(ceiling: number, tries: number, place: string) {
+async function inPage(ceiling: number, tries: number, turn: number, place: string) {
 	const page = window as any;
 	const engineModule = await import('/pkg/shell_web.js' as string);
 	await engineModule.default();
@@ -90,8 +126,6 @@ async function inPage(ceiling: number, tries: number, place: string) {
 	page.requestAnimationFrame = () => 0;
 	const made = [...page.kept.made];
 	if (made.length > 0) await made[0].device.queue.onSubmittedWorkDone();
-	// Another run's numbers are never this one's.
-	let turn = 3 + Math.floor(Math.random() * 400);
 	const rows: Row[] = [];
 	for (const { device, asked, make } of made) {
 		const label = asked.label || 'unnamed';
@@ -125,6 +159,7 @@ async function inPage(ceiling: number, tries: number, place: string) {
 }
 
 async function run(port: number): Promise<boolean> {
+	const turn = 1 + Math.floor(Math.random() * TURNS);
 	const files: Record<string, string> = {
 		'/pkg/': `${ROOT}/apps/web/src/lib/engine/pkg/`,
 		'/assets/': `${ROOT}/assets/`
@@ -155,7 +190,7 @@ async function run(port: number): Promise<boolean> {
 		await Bun.sleep(500);
 		const answer = await Promise.race([
 			chrome.send('Runtime.evaluate', {
-				expression: `${altered}; (${inPage})(${CEILING_MS}, ${TRIES}, ${JSON.stringify(PLACE)})`,
+				expression: `${altered}; (${inPage})(${CEILING_MS}, ${TRIES}, ${turn}, ${JSON.stringify(PLACE)})`,
 				awaitPromise: true,
 				returnByValue: true
 			}),
@@ -172,17 +207,8 @@ async function run(port: number): Promise<boolean> {
 		const { settled, rows } = answer.result.value as { settled: boolean; rows: Row[] };
 		if (!settled) throw new Error('The world never settled, so its pipelines are not all made.');
 		if (rows.length === 0) throw new Error('The engine made no pipeline: this Chrome gave it no WebGPU.');
-		let held = true;
-		for (const { label, ms, chars, error } of rows.sort((a, b) => b.ms - a.ms)) {
-			const over = ms > CEILING_MS;
-			held &&= !over && !error;
-			console.log(`${error ? 'FAIL' : over ? 'OVER' : 'ok  '} ${label}: ${ms.toFixed(0)} ms, ${(chars / 1000).toFixed(0)} thousand characters${error ? `: ${error}` : ''}`);
-		}
-		const whole = rows.reduce((sum, { ms }) => sum + ms, 0);
-		held &&= whole <= WHOLE_CEILING_MS;
-		console.log(
-			`${whole > WHOLE_CEILING_MS ? 'OVER' : 'ok  '} all ${rows.length}, one after the other: ${whole.toFixed(0)} ms (ceilings: ${CEILING_MS} each, ${WHOLE_CEILING_MS} for all)`
-		);
+		const { held, lines } = judged(rows);
+		for (const line of lines) console.log(line);
 		return held;
 	} finally {
 		await chrome.leave();
