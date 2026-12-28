@@ -89,3 +89,12 @@ export async function download(asset: Asset, files: string): Promise<Blob> {
 	if (!blob) throw new Refused('unreachable');
 	return blob;
 }
+
+/** Gives a file to the person, the browser's download. */
+export function give(file: Blob, name: string): void {
+	const link = document.createElement('a');
+	link.href = URL.createObjectURL(file);
+	link.download = name;
+	link.click();
+	setTimeout(() => URL.revokeObjectURL(link.href), 0);
+}

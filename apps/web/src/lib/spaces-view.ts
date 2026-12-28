@@ -11,8 +11,8 @@ import type { Brought, Keeping } from '$lib/plugins/plugin';
 /** What the view says to the page. */
 export type FromSpaces = ({ type: 'chosen' } & Brought) | Close | { type: 'close'; reason: 'file' };
 
-/** What the page answers a view that is ready: what reads the person's spaces, the latest format of build read here, and what is to be kept. */
-export const helloSpaces = (token: string, format: number, keep: Keeping | null) => ({ v: 1, type: 'hello', token, format, keep }) as const;
+/** What the page answers a view that is ready: what reads the person's spaces, the latest format of build read here, and what is to be kept, which `returns` with a person who enters again. */
+export const helloSpaces = (token: string, format: number, keep: Keeping | null) => ({ v: 1, type: 'hello', token, format, keep, returns: true }) as const;
 
 /** Reads a message of the view's; null for anything else a window can say. */
 export function readSpaces(data: unknown): FromSpaces | null {

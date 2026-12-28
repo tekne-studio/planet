@@ -1,6 +1,7 @@
 <script lang="ts">
 	import { onMount } from 'svelte';
 	import { goto } from '$app/navigation';
+	import { takeAside, type Aside } from '$lib/aside';
 	import { offered, wornAvatar } from '$lib/avatar';
 	import type { Chosen } from '$lib/avatar-view';
 	import { Button, Veil } from '$lib/ds';
@@ -35,6 +36,8 @@
 	let spacesToken = $state<string | null>(null);
 	/** Back from a new entry asked for by the avatar view: its dialog opens again. */
 	let choosesAvatar = $state(false);
+	/** A build that was being kept as a space when the entry ran out: the keeping goes on. */
+	let aside = $state.raw<Aside | null>(null);
 	/** Where the field the recipe names is fetched from; null when this version lacks that ground. */
 	let fieldPath = $state<string | null>(null);
 	/** Why the last founding failed, as the server codes it. */
@@ -86,6 +89,8 @@
 				viewToken = came.view;
 				spacesToken = came.spaces;
 				choosesAvatar = reopens();
+				// For one who came back with no spaces, it goes on waiting.
+				if (spacesToken) aside = await takeAside();
 				// The token leaves the address bar, and the address the page
 				// left with comes back: the place, or a planet being chosen.
 				await goto(came.address, { replaceState: true, keepFocus: true, noScroll: true });
@@ -177,6 +182,7 @@
 		avatarView={{ address: world.avatar_view, token: viewToken }}
 		spacesView={{ address: world.spaces_view, token: spacesToken }}
 		onspacesexpired={leave}
+		{aside}
 		onavatar={choose}
 		onavatarexpired={enterAgain}
 		{choosesAvatar}

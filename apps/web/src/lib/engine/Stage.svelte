@@ -1,7 +1,8 @@
 <script lang="ts">
 	import type { Snippet } from 'svelte';
 	import { Badge, Button, Icon, IconButton, Input, Panel, Side, Spinner } from '$lib/ds';
-	import { download, isAsset, isHeld, upload } from '$lib/files';
+	import { setAside, type Aside } from '$lib/aside';
+	import { download, give, isAsset, isHeld, upload } from '$lib/files';
 	import { t } from '$lib/i18n';
 	import { Refused, builds, type Link } from '$lib/instance';
 	import { forget, keep, keeps, kept } from '$lib/kept';
@@ -88,6 +89,8 @@
 		spacesView?: { address: string; token: string | null };
 		/** What reads the person's spaces ran out: they are to enter again. */
 		onspacesexpired?: () => void;
+		/** The page came back from that entry with a build that was being kept: the keeping goes on. */
+		aside?: Aside | null;
 		/** An avatar was chosen. The page keeps it, and hands it back as `avatar` and `proof`. */
 		onavatar: (chosen: Chosen) => void;
 		/** What the person may do in the avatar view ran out: they are to enter again. */
@@ -133,6 +136,7 @@
 		avatarView = { address: '', token: null },
 		spacesView = { address: '', token: null },
 		onspacesexpired,
+		aside = null,
 		onavatar,
 		onavatarexpired,
 		choosesAvatar = false,
@@ -610,7 +614,11 @@
 	/** What a visit to the person's spaces ends with: one brought, a file in place of one kept, or neither. */
 	type FromVisit = Brought | 'file' | null;
 	/** A plugin sent the person to their spaces: the latest format it reads, what is to be kept, and who waits. */
-	let visiting = $state.raw<{ format: number; keep: Keeping | null; done: (from: FromVisit) => void } | null>(null);
+	// svelte-ignore state_referenced_locally
+	let visiting = $state.raw<{ format: number; keep: Keeping | null; done: (from: FromVisit) => void } | null>(
+		// The plugin that asked went with the page before: a file asked for in its place is given here.
+		aside && { format: aside.format, keep: aside, done: (from) => from === 'file' && give(aside.file, `${title}.build`) }
+	);
 
 	/** Opens the page of the person's spaces: to bring one, or to keep a build as one. */
 	function visitSpaces(format: number, keep: Keeping | null): Promise<FromVisit> {
@@ -635,6 +643,13 @@
 		visiting?.done(from);
 		visiting = null;
 		view?.take();
+	}
+
+	/** The person enters again, and what they were keeping waits for them: as a file, where this browser keeps nothing. */
+	async function enterForSpaces() {
+		const { keep = null, format = 0 } = visiting ?? {};
+		if (keep && !(await setAside({ ...keep, format }))) return leaveSpaces('file');
+		onspacesexpired?.();
 	}
 
 	function chooseAvatar() {
@@ -722,7 +737,7 @@
 			format={visiting.format}
 			keep={visiting.keep}
 			onleave={leaveSpaces}
-			onexpired={() => onspacesexpired?.()}
+			onexpired={enterForSpaces}
 		/>
 	{/if}
 	{#if link}
