@@ -395,6 +395,76 @@ fn a_build_held_still_stays_as_the_body_walks_and_rises_where_it_is_told() {
     );
 }
 
+/// The box the solid cells around a client fill, along the ground.
+fn stands_in(world: &mut World, at: usize, seat: Seat) -> [[i32; 2]; 2] {
+    let stands = solid(world.client(at), seat);
+    let along = |axis: usize| {
+        let n = stands.iter().map(|(at, _)| at[axis]);
+        [n.clone().min().unwrap(), n.max().unwrap()]
+    };
+    [along(0), along(1)]
+}
+
+/// Takes a client so many blocks along `u`, and stays there a while.
+fn walk(world: &mut World, at: usize, blocks: f64) {
+    let point = host(world, at).feet().point;
+    let away = SurfacePoint::new(point.sector, point.u + blocks, point.v);
+    world.client(at).teleport(away);
+    world.live(0.5);
+}
+
+#[test]
+fn a_build_lands_where_it_was_held_however_often_it_is_held() {
+    let (head, _) = carried();
+    let (mut world, a, _) = elsewhere();
+    let seat = host(&mut world, a).feet().seat;
+    let hold = json!({"type": "build.hold", "on": true});
+    let stand = json!({"type": "build.stand"});
+    bring(&mut world, a, &head, 60);
+    ask(&mut world, a, hold.clone());
+    world.live(0.5);
+    ask(&mut world, a, stand.clone());
+    world.live(0.5);
+    let held = stands_in(&mut world, a, seat);
+    ask(&mut world, a, json!({"type": "build.undo"}));
+    world.live(1.5);
+
+    // Held, walked away from, held again and stood.
+    bring(&mut world, a, &head, 60);
+    ask(&mut world, a, hold.clone());
+    walk(&mut world, a, 30.0);
+    ask(&mut world, a, hold.clone());
+    world.live(0.5);
+    ask(&mut world, a, stand.clone());
+    world.live(0.5);
+    assert_eq!(stands_in(&mut world, a, seat), held);
+    ask(&mut world, a, json!({"type": "build.undo"}));
+    world.live(1.5);
+
+    // Held only as it is asked to stand, it lands where that was.
+    walk(&mut world, a, -30.0);
+    bring(&mut world, a, &head, 60);
+    world.live(0.5);
+    ask(&mut world, a, hold.clone());
+    walk(&mut world, a, 30.0);
+    ask(&mut world, a, stand);
+    world.live(0.5);
+    assert_eq!(stands_in(&mut world, a, seat), held);
+    ask(&mut world, a, json!({"type": "build.undo"}));
+    world.live(1.5);
+
+    // Let go of, it goes with the body, and is held anew where that is.
+    bring(&mut world, a, &head, 60);
+    ask(&mut world, a, json!({"type": "build.hold", "on": true}));
+    ask(&mut world, a, json!({"type": "build.hold", "on": false}));
+    ask(&mut world, a, hold);
+    world.live(0.5);
+    ask(&mut world, a, json!({"type": "build.stand"}));
+    world.live(0.5);
+    let here = stands_in(&mut world, a, seat);
+    assert_eq!(here[0], held[0].map(|n| n + 30));
+}
+
 /// How far the lowest cell of each column stands over the ground under it,
 /// in blocks: less than none is in it.
 fn over_the_ground(world: &mut World, at: usize, seat: Seat) -> Vec<f64> {

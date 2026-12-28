@@ -289,8 +289,8 @@ pub const SHIFT: &str = "shift";
 /// `build.meet`: how the build in hand meets the ground: on it, or
 /// `floating` at the height of the feet.
 pub const MEET: &str = "meet";
-/// `build.hold`: holds the build in hand around where the body is now, or
-/// lets it follow the body again.
+/// `build.hold`: holds the build in hand where it is, or lets it follow the
+/// body again. One that is held stays where it was held.
 pub const HOLD: &str = "hold";
 /// `build.stand`: stands the build in hand where it is shown, as one change.
 /// Answered with [`STOOD`], or refused, and then nothing of it stands.

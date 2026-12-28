@@ -14,7 +14,8 @@ use serde::{Deserialize, Serialize};
 use topology::SurfacePoint;
 use voxel::{CHUNK, Cell, Span, Volumes};
 
-use crate::{Refusal, level};
+use crate::Refusal;
+use crate::copy::under;
 
 /// How a build meets the ground.
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Default, Serialize, Deserialize)]
@@ -190,6 +191,13 @@ fn turned_point<T: Copy + core::ops::Neg<Output = T>>(mut at: [T; 2], quarters: 
         at = [-at[1], at[0]];
     }
     at
+}
+
+/// Where a build that follows the body has its origin: the cell the feet are
+/// in.
+fn around_feet(host: &Host<'_>) -> Place {
+    let feet = host.feet();
+    (feet.seat, under(feet))
 }
 
 impl Standing {
@@ -391,12 +399,7 @@ impl Standing {
     /// Where it is now: the cell its origin is at, before the ground says
     /// how high.
     fn place(&self, host: &Host<'_>) -> Place {
-        let (seat, at) = self.held.unwrap_or_else(|| {
-            let feet = host.feet();
-            let floor = |n: f64| n.floor() as i32;
-            let at = [floor(feet.point.u), floor(feet.point.v), level(feet)];
-            (feet.seat, at)
-        });
+        let (seat, at) = self.held.unwrap_or_else(|| around_feet(host));
         (seat, [0, 1, 2].map(|axis| at[axis] + self.by[axis]))
     }
 
@@ -424,12 +427,10 @@ impl Standing {
         self.again();
     }
 
-    /// Holds it where it is, or lets it follow the body again.
+    /// Holds it where it is, or lets it follow the body again. One that is
+    /// held stays where it was, however far the body went since.
     pub fn hold(&mut self, on: bool, host: &Host<'_>) {
-        let feet = host.feet();
-        let floor = |n: f64| n.floor() as i32;
-        let at = [floor(feet.point.u), floor(feet.point.v), level(feet)];
-        self.held = on.then_some((feet.seat, at));
+        self.held = on.then(|| self.held.unwrap_or_else(|| around_feet(host)));
     }
 
     /// Works its place out again from the start.
@@ -440,9 +441,7 @@ impl Standing {
 
     /// Lands it once it is worked out, held where it is meanwhile.
     pub fn want(&mut self, host: &Host<'_>) {
-        if self.held.is_none() {
-            self.hold(true, host);
-        }
+        self.hold(true, host);
         self.wanted = true;
     }
 
