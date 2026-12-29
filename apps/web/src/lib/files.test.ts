@@ -47,16 +47,16 @@ describe('assetUrl', () => {
 });
 
 describe('isHeld', () => {
-	test('asks the world, never the address its files are read from', async () => {
+	test('asks the world, never the address its files are read from nor what the browser kept', async () => {
 		const real = globalThis.fetch;
 		const asked: string[] = [];
 		globalThis.fetch = (async (url: string, init?: RequestInit) => {
-			asked.push(`${init?.method} ${url}`);
+			asked.push(`${init?.method} ${url} ${init?.cache}`);
 			return new Response(null, { status: 404 });
 		}) as unknown as typeof fetch;
 		try {
 			expect(await isHeld(`asset://${hash}.png`)).toBe(false);
-			expect(asked).toEqual([`HEAD /files/${hash}.png`]);
+			expect(asked).toEqual([`HEAD /files/${hash}.png no-store`]);
 		} finally {
 			globalThis.fetch = real;
 		}

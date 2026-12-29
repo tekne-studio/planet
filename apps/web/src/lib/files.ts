@@ -78,10 +78,11 @@ export function assetUrl(asset: Asset, files: string): string {
 /**
  * Whether the world holds an asset. The world itself is asked, wherever its
  * files are read from: a cache there may keep for long that it lacks one that
- * is about to be sent. Throws a `Refused`, `unreachable`, when it does not say.
+ * is about to be sent. The browser's own is left out too: it may keep one from
+ * before the world was put back to an earlier day. Throws a `Refused`, `unreachable`, when it does not say.
  */
 export async function isHeld(asset: Asset): Promise<boolean> {
-	const response = await fetch(assetUrl(asset, '/files'), { method: 'HEAD' }).catch(() => null);
+	const response = await fetch(assetUrl(asset, '/files'), { method: 'HEAD', cache: 'no-store' }).catch(() => null);
 	if (!response || (!response.ok && response.status !== 404)) throw new Refused('unreachable');
 	return response.ok;
 }
