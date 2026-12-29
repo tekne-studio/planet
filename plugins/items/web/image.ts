@@ -87,11 +87,11 @@ export async function prepareImage(file: Blob, upload: Upload): Promise<Media> {
 	const { bitmap, millis } = isVideo(file) ? await videoPoster(file) : await imagePoster(file);
 	try {
 		const { width, height } = bitmap;
-		const [full, low, thumb] = await Promise.all([
-			upload(file),
-			upload(await version(bitmap, LOW_SIDE)),
-			upload(await version(bitmap, THUMB_SIDE))
-		]);
+		// Drawn before any is sent: the three uploads are then waited for from
+		// their start, and one refused is heard here and nowhere else.
+		const drawnLow = await version(bitmap, LOW_SIDE);
+		const drawnThumb = await version(bitmap, THUMB_SIDE);
+		const [full, low, thumb] = await Promise.all([upload(file), upload(drawnLow), upload(drawnThumb)]);
 		return { width, height, millis, thumb, low, full };
 	} finally {
 		bitmap.close();
