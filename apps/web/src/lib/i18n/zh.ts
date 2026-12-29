@@ -24,6 +24,7 @@ export const zh: Messages = {
 
 	'alone.title': '单独查看文件',
 	'alone.space': '一个空间',
+	'alone.opening': '正在加载空间',
 	'alone.walk': '走进去',
 	'alone.orbit': '从外面看',
 	'alone.centre': '居中',

@@ -49,6 +49,8 @@
 
 	let canvas: HTMLCanvasElement | undefined = $state();
 	let status = $state<Status>('loading');
+	/** The address asks for a space, one's own or a published one: what the page says while it is on its way. */
+	const spaceward = Boolean(asked(location) || visiting(location));
 	let engine = $state.raw<Engine>();
 	/** Whether one's own body walks it, as the engine last said. */
 	let walks = $state(false);
@@ -343,6 +345,13 @@
 		}
 	});
 
+	const title = $derived.by(() => {
+		if (visited) return visited.props.visit.name;
+		if (shown?.props.space) return shown.props.space.name || t('alone.space');
+		if (!spaceward) return t('alone.title');
+		return t(status === 'loading' ? 'alone.opening' : 'alone.space');
+	});
+
 	onMount(() => {
 		let gone = false;
 
@@ -401,7 +410,7 @@
 </script>
 
 <svelte:head>
-	<title>{visited ? visited.props.visit.name : shown?.props.space ? shown.props.space.name || t('alone.space') : t('alone.title')} · {t('common.appName')}</title>
+	<title>{title} · {t('common.appName')}</title>
 </svelte:head>
 
 <svelte:window onkeydown={onKey} />
@@ -479,7 +488,7 @@
 	{#if meeting}<Exchange space={meeting.space} full={meeting.full} onchoose={meeting.answer} />{/if}
 	{#if ended.is}<Gone body={t(shown?.props.space ? 'alone.gone.space' : 'alone.gone')} />{/if}
 	<ActingDrawn {acting} {plugins} touch={touch.current} onkey={(code, down) => engine?.key(code, down)} />
-	<Veil lifted={status === 'running'} busy word={status === 'loading' ? t('engine.loading') : undefined} children={status === 'loading' ? undefined : alerts} />
+	<Veil lifted={status === 'running'} busy word={status === 'loading' ? t(spaceward ? 'alone.opening' : 'engine.loading') : undefined} children={status === 'loading' ? undefined : alerts} />
 </main>
 
 {#snippet alerts()}

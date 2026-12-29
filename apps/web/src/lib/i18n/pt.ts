@@ -28,6 +28,7 @@ export const pt: Messages = {
 
 	'alone.title': 'Um arquivo sozinho',
 	'alone.space': 'Um space',
+	'alone.opening': 'Carregando o space',
 	'alone.walk': 'Andar',
 	'alone.orbit': 'Ver de fora',
 	'alone.centre': 'Centralizar',

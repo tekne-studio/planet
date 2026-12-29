@@ -27,6 +27,7 @@ export const en = {
 
 	'alone.title': 'A file alone',
 	'alone.space': 'A space',
+	'alone.opening': 'Loading the space',
 	'alone.walk': 'Walk in it',
 	'alone.orbit': 'See it from outside',
 	'alone.centre': 'Centre it',
