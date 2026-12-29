@@ -129,6 +129,8 @@
 				owed = true;
 				return keep.upload(file);
 			},
+			// No world, and so no host of its files.
+			bring: async () => false,
 			length: async (asset) => (await keep.read(asset)).size,
 			holds: async (asset) => keep.holds(asset),
 			cover: covers((asset) => keep.read(asset)),

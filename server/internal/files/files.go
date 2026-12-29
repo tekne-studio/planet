@@ -70,10 +70,13 @@ func Kind(head []byte) (string, bool) {
 	// endian 1: a cartridge, which the arcade judges before it is kept. A
 	// component, of another version, is none.
 	case bytes.HasPrefix(head, []byte("\x00asm\x01\x00\x00\x00")):
-		return "wasm", true
+		return Cartridge, true
 	}
 	return "", false
 }
+
+// Cartridge is the kind that is judged by what it holds before it is kept.
+const Cartridge = "wasm"
 
 // Kept is one file the world holds.
 type Kept struct {
@@ -202,6 +205,11 @@ func (f *Files) Keep(_ context.Context, content []byte) (Kept, bool, error) {
 		return Kept{}, false, fmt.Errorf("files: %w", err)
 	}
 	return kept, false, nil
+}
+
+// Bring brings nothing: a folder has nobody to take a file from.
+func (f *Files) Bring(context.Context, string, string) (Kept, error) {
+	return Kept{}, ErrNotThere
 }
 
 // Holds says whether the folder holds a named file.

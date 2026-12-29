@@ -39,6 +39,12 @@ export interface Seam {
 	 * world does not give it.
 	 */
 	read(asset: string): Promise<Blob>;
+	/**
+	 * Has the world take a file from its host by the pass a `Source` came
+	 * with, and resolves to whether it did: false asks for its bytes. Throws
+	 * a `Refused` as `upload` does.
+	 */
+	bring(asset: string, pass: string): Promise<boolean>;
 	/** What a file the world holds weighs, by its name, with none of it read where the world says. Throws a `Refused`, `unreachable`. */
 	length(asset: string): Promise<number>;
 	/** Whether the world already holds a file, by its name. Throws a `Refused`, `unreachable`, when the world does not say. */

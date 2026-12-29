@@ -49,3 +49,11 @@ test('a view that reads heads asks for the files it lacks, and any other is give
 	expect(await (await wholeOf(build, async (name) => new Blob([name]))).text()).toBe('headbc');
 	await expect(wholeOf(build, () => Promise.reject(new Error('gone')))).rejects.toThrow('gone');
 });
+
+test('a space may come by its head, with what has the host bring its files', async () => {
+	expect(helloSpaces('a.b.c', 1, null, null).asks).toBe(true);
+	const said = readSpaces({ v: 1, type: 'chosen', name: 'Sala', bytes: 9, head: new ArrayBuffer(4), pass: 'p' });
+	if (said?.type !== 'chosen' || !('head' in said)) throw new Error('not heard');
+	expect([said.bytes, said.head.size, said.pass]).toEqual([9, 4, 'p']);
+	expect(readSpaces({ v: 1, type: 'bytes', from: 4, bytes: null })).toEqual({ type: 'bytes', from: 4, bytes: null });
+});

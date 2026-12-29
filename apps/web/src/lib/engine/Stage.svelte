@@ -2,7 +2,7 @@
 	import type { Snippet } from 'svelte';
 	import { Badge, Button, Icon, IconButton, Input, Panel, Side, Spinner } from '$lib/ds';
 	import { setAside, type Aside } from '$lib/aside';
-	import { download, give, isAsset, isHeld, lengthOf, upload } from '$lib/files';
+	import { bring, download, give, isAsset, isHeld, lengthOf, upload } from '$lib/files';
 	import { t } from '$lib/i18n';
 	import { Refused, builds, type Link } from '$lib/instance';
 	import { forget, keep, keeps, kept } from '$lib/kept';
@@ -256,6 +256,7 @@
 		},
 		{
 			upload: (file) => upload(file, key),
+			bring: (asset, pass) => (isAsset(asset) ? bring(asset, pass, key) : Promise.reject(new Refused('kind'))),
 			read: (asset) => readFile(asset),
 			length: (asset) => (isAsset(asset) ? lengthOf(asset, link?.files ?? '/files') : Promise.reject(new Refused('unreachable'))),
 			holds: (asset) => (isAsset(asset) && link ? isHeld(asset) : Promise.reject(new Refused('unreachable'))),

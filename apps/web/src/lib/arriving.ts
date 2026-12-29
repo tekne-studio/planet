@@ -14,6 +14,8 @@ export interface Source {
 	has(to: number): boolean;
 	/** Nothing more of it is wanted: what is still on its way stops. */
 	leave(): void;
+	/** What has the world take its files from its host, unread here; none for a file nobody else has. */
+	readonly pass?: string;
 }
 
 /** A file that is here whole. */
@@ -76,5 +78,59 @@ export class Arriving implements Source {
 		const ready = this.#waiting.filter(({ to }) => this.#over || to <= this.#here);
 		this.#waiting = this.#waiting.filter((one) => !ready.includes(one));
 		for (const { go } of ready) go();
+	}
+}
+
+/** A file of which the first bytes are here, and the rest is asked for as it is read. */
+export class Asked implements Source {
+	#over = false;
+	#waiting = new Map<number, (bytes: Blob | null) => void>();
+
+	constructor(
+		readonly size: number,
+		private readonly head: Blob,
+		readonly pass: string,
+		private readonly ask: (from: number, to: number) => void,
+		private readonly onleave: () => void = () => {}
+	) {}
+
+	/** Whether nothing more of it is to come. */
+	get over(): boolean {
+		return this.#over;
+	}
+
+	/** What was asked from a byte on: null when it cannot be had. */
+	answer(from: number, bytes: ArrayBuffer | null): void {
+		this.#waiting.get(from)?.(bytes && new Blob([bytes]));
+		this.#waiting.delete(from);
+	}
+
+	/** No more of it is to come. */
+	end(): void {
+		this.#over = true;
+		for (const from of [...this.#waiting.keys()]) this.answer(from, null);
+	}
+
+	has(to: number): boolean {
+		return Math.min(to, this.size) <= this.head.size;
+	}
+
+	leave(): void {
+		if (this.#over) return;
+		this.end();
+		this.onleave();
+	}
+
+	async read(from: number, to: number): Promise<Blob> {
+		const last = Math.min(to, this.size);
+		if (last <= this.head.size) return this.head.slice(from, last);
+		const bytes = this.#over
+			? null
+			: await new Promise<Blob | null>((go) => {
+					this.#waiting.set(from, go);
+					this.ask(from, last);
+				});
+		if (bytes?.size !== last - from) throw new Refused('unreachable');
+		return bytes;
 	}
 }

@@ -6,6 +6,9 @@
  * hears this page reads `pieces` says the one chosen and how many bytes it
  * has, then a `piece` of them at a time, in order, and closes `done` after
  * the last or `lost` when no more is to come; any other hands it over whole.
+ * One that hears it `asks` says the head alone, and a pass by which the world
+ * has its host copy the files: this page asks for the bytes of one only where
+ * that brings none.
  * Handed a build of this world's, the view keeps it as a new space instead: its
  * head alone where the view says it reads `heads`, since mundos finds the files
  * where the world keeps them, and asks this page only for one it does not.
@@ -17,6 +20,8 @@ import type { Headed } from '$lib/plugins/plugin';
 export type FromSpaces =
 	| { type: 'chosen'; name: string; file: Blob }
 	| { type: 'chosen'; name: string; bytes: number }
+	| { type: 'chosen'; name: string; bytes: number; head: Blob; pass: string }
+	| { type: 'bytes'; from: number; bytes: ArrayBuffer | null }
 	| { type: 'piece'; bytes: ArrayBuffer }
 	| { type: 'want'; name: string }
 	| { type: 'close'; reason: 'done' | 'file' | 'lost' }
@@ -24,7 +29,10 @@ export type FromSpaces =
 
 /** What the page answers a view that is ready: what reads the person's spaces, the latest format of build read here, and what is to be kept, which `returns` with a person who enters again. Back from there, `began` is who was keeping it, for the view to ask before another account takes it. */
 export const helloSpaces = (token: string, format: number, keep: Kept | null, began: string | null) =>
-	({ v: 1, type: 'hello', token, format, keep, returns: true, began, pieces: true }) as const;
+	({ v: 1, type: 'hello', token, format, keep, returns: true, began, pieces: true, asks: true }) as const;
+
+/** Asks the view for bytes of the build chosen, one of its files whole. */
+export const bytesWanted = (from: number, to: number) => ({ v: 1, type: 'want', from, to }) as const;
 
 /** What a view is handed to keep: the build's head, or the whole of it for one that reads no head. */
 export type Kept = ({ head: Blob } | { file: Blob }) & { cover: Blob | null };
@@ -46,8 +54,12 @@ export function readSpaces(data: unknown): FromSpaces | null {
 	if (!said) return null;
 	if (said.type === 'chosen' && typeof said.name === 'string' && said.file instanceof ArrayBuffer)
 		return { type: 'chosen', name: said.name, file: new Blob([said.file]) };
-	if (said.type === 'chosen' && typeof said.name === 'string' && Number.isSafeInteger(said.bytes) && (said.bytes as number) > 0)
-		return { type: 'chosen', name: said.name, bytes: said.bytes as number };
+	if (said.type === 'chosen' && typeof said.name === 'string' && Number.isSafeInteger(said.bytes) && (said.bytes as number) > 0) {
+		const chosen = { type: 'chosen', name: said.name, bytes: said.bytes as number } as const;
+		if (!(said.head instanceof ArrayBuffer)) return chosen;
+		return { ...chosen, head: new Blob([said.head]), pass: typeof said.pass === 'string' ? said.pass : '' };
+	}
+	if (said.type === 'bytes' && typeof said.from === 'number') return { type: 'bytes', from: said.from, bytes: said.bytes instanceof ArrayBuffer ? said.bytes : null };
 	if (said.type === 'piece' && said.bytes instanceof ArrayBuffer) return { type: 'piece', bytes: said.bytes };
 	if (said.type === 'want' && typeof said.name === 'string') return { type: 'want', name: said.name };
 	// `file` is not kept, for a file in its place; `lost` is one on its way that will not all come.

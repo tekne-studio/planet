@@ -86,6 +86,7 @@ describe('a build opened from a file', () => {
 				for (const hear of [...hearing]) hear(...((head < 100 ? ['needs', { bytes: 100 }] : ['copied', holds]) as [string, Record<string, unknown>]));
 			},
 			holds: async () => held,
+			bring: async (_asset: string, pass: string) => pass === 'good',
 			upload: async () => {
 				sent.push(name);
 				return `asset://${name}`;
@@ -126,6 +127,15 @@ describe('a build opened from a file', () => {
 		await sendOne(reading(sent).seam, name, carried);
 		expect(sent).toEqual([name]);
 		await expect(sendOne(reading(sent).seam, 'another.png', carried)).rejects.toThrow('kind');
+	});
+
+	test('sends no bytes of one the host brings, and reads them for one it does not', async () => {
+		const sent: string[] = [];
+		const unread = { bytes: 1, here: () => false, read: () => Promise.reject(new Error('read')) };
+		await sendOne(reading(sent).seam, name, { ...unread, pass: 'good' });
+		expect(sent).toEqual([]);
+		await sendOne(reading(sent).seam, name, { ...unread, pass: 'old', read: async () => file([1]) });
+		expect(sent).toEqual([name]);
 	});
 
 });

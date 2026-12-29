@@ -56,6 +56,34 @@ func TestAWorldWhoseHostKeepsItsFiles(t *testing.T) {
 			t.Fatalf("nothing is kept: %v", held)
 		}
 	}
+	bring := func(name string) (int, any) {
+		response, err := http.Post(web.URL+"/api/files/"+name, "text/plain", strings.NewReader("a pass"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer response.Body.Close()
+		var answer map[string]any
+		_ = json.NewDecoder(response.Body).Decode(&answer)
+		return response.StatusCode, answer["error"]
+	}
+	hash := strings.Repeat("0", 64)
+	for _, each := range []struct {
+		host      int32
+		name, why string
+		code      int
+	}{
+		{403, hash + ".png", "elsewhere", 409},
+		{405, hash + ".png", "elsewhere", 409},
+		{502, hash + ".png", "not_now", 503},
+		{507, hash + ".png", "full", 507},
+		// Judged by what it holds: the host is not asked for one.
+		{0, hash + ".wasm", "elsewhere", 409},
+	} {
+		status.Store(each.host)
+		if code, why := bring(each.name); code != each.code || why != each.why {
+			t.Fatalf("%s, brought from a host that answers %d: %d %v", each.name, each.host, code, why)
+		}
+	}
 	status.Store(0)
 
 	name := func() string {

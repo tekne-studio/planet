@@ -25,6 +25,8 @@ import (
 	"github.com/tetratelabs/wazero"
 	"github.com/tetratelabs/wazero/api"
 	"github.com/tetratelabs/wazero/sys"
+
+	"github.com/tekne-studio/planet/server/internal/files"
 )
 
 // The pinned emulator's manifest and its runner, copied from
@@ -36,7 +38,7 @@ var embedded embed.FS
 
 // Kind is the kind of file the arcade judges, as the files package reads it
 // off the bytes: a WebAssembly module, a cartridge.
-const Kind = "wasm"
+const Kind = files.Cartridge
 
 // Engine is the version of the imports of module `engine` this host gives,
 // the version a runner asks for by its `engine` export and the pin's

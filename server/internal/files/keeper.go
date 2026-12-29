@@ -18,6 +18,8 @@ var (
 	ErrNotNow = errors.New("files: the host does not take files now")
 	// ErrFull is a host with no room, which another try does not mend.
 	ErrFull = errors.New("files: the host has no room")
+	// ErrNotThere is a file nobody but its sender has: its bytes are to be sent.
+	ErrNotThere = errors.New("files: the host has no such file to bring")
 )
 
 // Keeper is where a world's files are kept: its own folder ([Files]), or its
@@ -26,6 +28,9 @@ type Keeper interface {
 	// Keep names bytes and keeps them, and says whether they were held
 	// already. Once it answers, whoever reads the world finds the file.
 	Keep(ctx context.Context, content []byte) (Kept, bool, error)
+	// Bring has the host take a named file from where a pass of its own says
+	// it is kept, none of its bytes passing by here.
+	Bring(ctx context.Context, name, pass string) (Kept, error)
 	// Holds says whether the world is known to hold a named file.
 	Holds(name string) bool
 	// Find is where a named file is read; the zero Place for one there is not.
@@ -51,6 +56,7 @@ type Home struct {
 	// Base is the address files are read from, `<Base>/<name>`.
 	Base string
 	// Keep is the address files are handed to, `PUT <Keep>/<name>`, and
+	// brought to from elsewhere with the host, `POST <Keep>/<name>`, and
 	// listed at, `GET <Keep>`; Key says which world hands them. Both empty
 	// for a world whose folder keeps what is new, and which still reads from
 	// Base what the folder lacks.

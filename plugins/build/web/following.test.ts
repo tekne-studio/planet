@@ -9,6 +9,7 @@ function world(answers: Record<string, string[]> = {}) {
 	const kept = new Set<string>();
 	const seam = {
 		holds: async (asset: string) => kept.has(asset),
+		bring: async () => false,
 		async upload(file: Blob) {
 			const name = await file.text();
 			tries.push(name);

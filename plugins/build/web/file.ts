@@ -92,6 +92,8 @@ export interface Carried {
 	bytes: number;
 	/** Whether they are here, and reading them waits on nothing. */
 	here(): boolean;
+	/** What has the world take it from its host, unread here; none for one only this page has. */
+	pass?: string;
 	/** Throws a `Refused`: `damaged` when they are not what the name says, `unreachable` when they are not to come. */
 	read(): Promise<Blob>;
 }
@@ -128,6 +130,7 @@ export async function openFile(seam: AloneSeam, file: Source): Promise<{ copied:
 		along.set(name, {
 			bytes,
 			here: () => file.has(from + bytes),
+			pass: file.pass,
 			async read() {
 				const held = await file.read(from, from + bytes);
 				if ((await hashOf(held)) !== name.split('.')[0]) throw new Refused('damaged');
@@ -145,9 +148,10 @@ export async function filesOf(along: Along): Promise<Map<string, Blob>> {
 	return files;
 }
 
-/** Sends this world a file a build brings, unless it holds it already. Throws a `Refused`: `lost` when the build stopped coming before the file did, `damaged` when it is not what its name says, or the world's code. */
-export async function sendOne(seam: Pick<Seam, 'holds' | 'upload'>, name: string, file: Carried): Promise<void> {
+/** Has this world hold a file a build brings, taken from its host where that has it and else sent, unless it holds it already. Throws a `Refused`: `lost` when the build stopped coming before the file did, `damaged` when it is not what its name says, or the world's code. */
+export async function sendOne(seam: Pick<Seam, 'holds' | 'bring' | 'upload'>, name: string, file: Carried): Promise<void> {
 	if (await seam.holds(`asset://${name}`)) return;
+	if (file.pass && (await seam.bring(`asset://${name}`, file.pass))) return;
 	const bytes = await file.read().catch((error: unknown) => {
 		throw error instanceof Refused && error.code === 'unreachable' ? new Refused('lost') : error;
 	});

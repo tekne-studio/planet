@@ -64,6 +64,14 @@ func (k *taker) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusNoContent)
 		return
 	}
+	if r.Method == http.MethodPost {
+		if string(body) != "a pass" || r.Header.Get("Content-Type") == "" {
+			w.WriteHeader(http.StatusForbidden)
+			return
+		}
+		_ = json.NewEncoder(w).Encode(map[string]any{"bytes": 7})
+		return
+	}
 	if k.lies != "" {
 		_, _ = io.WriteString(w, k.lies)
 		return
@@ -144,6 +152,29 @@ func TestAFileHandedOverIsKeptByTheHostAlone(t *testing.T) {
 	}
 	if list, _ := host.List(); len(list) != 1 || list[0] != kept {
 		t.Fatalf("the world holds it: %v", list)
+	}
+}
+
+func TestAFileTheHostHasForSomebodyElseIsBroughtByAPass(t *testing.T) {
+	host, taker, dir := told(t)
+	name := nameOf(t, gif("a space's"))
+	if _, err := host.Bring(t.Context(), name, "another pass"); !errors.Is(err, ErrNotThere) || host.Holds(name) {
+		t.Fatalf("a pass the host refuses brings nothing: %v", err)
+	}
+	taker.says(http.StatusBadGateway)
+	if _, err := host.Bring(t.Context(), name, "a pass"); !errors.Is(err, ErrNotNow) || host.Holds(name) {
+		t.Fatalf("a host that is down is asked again: %v", err)
+	}
+	taker.says(0)
+	kept, err := host.Bring(t.Context(), name, "a pass")
+	if err != nil || kept.Bytes != 7 || !host.Holds(name) || taker.puts != 0 {
+		t.Fatalf("it is held, and none of its bytes were sent: %v %v", kept, err)
+	}
+	if left, _ := os.ReadDir(dir); len(left) != 0 {
+		t.Fatalf("the folder takes no copy: %v", left)
+	}
+	if _, err := host.Bring(t.Context(), "../x", "a pass"); !errors.Is(err, ErrNotThere) {
+		t.Fatalf("a name that is no file's is asked of nobody: %v", err)
 	}
 }
 

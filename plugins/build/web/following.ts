@@ -41,7 +41,7 @@ export class Following {
 	#over = false;
 
 	constructor(
-		private readonly seam: Pick<Seam, 'holds' | 'upload'>,
+		private readonly seam: Pick<Seam, 'holds' | 'bring' | 'upload'>,
 		/** The world holds this file. */
 		private readonly onhere: (name: string) => void,
 		private readonly onchange: (now: Follow | null) => void = () => {},
@@ -125,10 +125,10 @@ export class Following {
 		this.#tell();
 	}
 
-	/** The next to go: the smallest of those here, else the first to come, which is the first of its build. */
+	/** The next to go: the smallest of those here or with the host, else the first to come, which is the first of its build. */
 	#next(): [string, Carried] {
 		const left = [...this.#left];
-		const here = left.filter(([, file]) => file.here());
+		const here = left.filter(([, file]) => file.pass || file.here());
 		return here.length > 0 ? here.reduce((least, one) => (one[1].bytes < least[1].bytes ? one : least)) : left[0]!;
 	}
 

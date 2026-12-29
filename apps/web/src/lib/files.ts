@@ -70,6 +70,24 @@ export async function upload(file: Blob, key: string): Promise<Asset> {
 	return asset;
 }
 
+/**
+ * Has the world take a file from its host by the pass that came with it, none
+ * of its bytes passing by here. False when its bytes are to be sent: the host
+ * has no such file, or
+ * the world reads one of its kind before it keeps it. Throws a `Refused` as `upload` does.
+ */
+export async function bring(asset: Asset, pass: string, key: string): Promise<boolean> {
+	const response = await fetch(assetUrl(asset, '/api/files'), {
+		method: 'POST',
+		headers: key ? { authorization: `Bearer ${key}` } : {},
+		body: pass
+	}).catch(() => null);
+	if (response?.ok) return true;
+	const code = ((await response?.json().catch(() => null)) as { error?: unknown } | null)?.error;
+	if (code === 'elsewhere') return false;
+	throw new Refused(typeof code === 'string' ? code : 'unreachable');
+}
+
 /** Where an asset is read from: `asset://x` under the base the world's description names. */
 export function assetUrl(asset: Asset, files: string): string {
 	return `${files.replace(/\/$/, '')}/${asset.slice('asset://'.length)}`;

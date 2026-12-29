@@ -117,6 +117,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /api/socket", s.socket)
 	mux.HandleFunc("POST /api/files", s.upload)
 	mux.HandleFunc("GET /api/files", s.held)
+	mux.HandleFunc("POST /api/files/{name}", s.bring)
 	mux.Handle("/api/", http.NotFoundHandler())
 	mux.HandleFunc("GET /files/{name}", s.file)
 	mux.Handle("/", frontEnd(s.cfg.WebDir))

@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"os"
 	"strconv"
+	"strings"
 
 	"github.com/tekne-studio/planet/server/internal/files"
 	"github.com/tekne-studio/planet/server/internal/world"
@@ -92,6 +93,43 @@ func (s *Server) upload(w http.ResponseWriter, r *http.Request) {
 		log.Printf("the file %s is kept, %d bytes, by %q", kept.Name, kept.Bytes, identity.UserID)
 	}
 	answer(w, status, named(kept))
+}
+
+// maxPass is the longest pass a host gives.
+const maxPass = 4 << 10
+
+// bring takes a file by its name alone from a session that may build, for
+// the world's host to copy from where the pass in the body says it is.
+// `elsewhere` asks for the bytes: of a cartridge, which is judged by what it
+// holds, and of a file the host does not have.
+func (s *Server) bring(w http.ResponseWriter, r *http.Request) {
+	identity, may := s.may(w, r, world.LevelBuilder)
+	if !may {
+		return
+	}
+	name := r.PathValue("name")
+	pass, err := io.ReadAll(http.MaxBytesReader(w, r.Body, maxPass))
+	if err != nil {
+		fail(w, http.StatusBadRequest, "body")
+		return
+	}
+	if strings.HasSuffix(name, "."+files.Cartridge) {
+		fail(w, http.StatusConflict, "elsewhere")
+		return
+	}
+	kept, err := s.files.Bring(r.Context(), name, string(pass))
+	switch {
+	case errors.Is(err, files.ErrNotThere):
+		fail(w, http.StatusConflict, "elsewhere")
+	case errors.Is(err, files.ErrFull):
+		fail(w, http.StatusInsufficientStorage, "full")
+	case err != nil:
+		log.Printf("the file %s from %q: %v", name, identity.UserID, err)
+		fail(w, http.StatusServiceUnavailable, "not_now")
+	default:
+		log.Printf("the file %s is brought, %d bytes, by %q", kept.Name, kept.Bytes, identity.UserID)
+		answer(w, http.StatusCreated, named(kept))
+	}
 }
 
 // holds says whether the world is known to hold these bytes: a file it only

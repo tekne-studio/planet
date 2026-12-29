@@ -1,12 +1,12 @@
 <script lang="ts">
 	import { page } from '$app/state';
-	import { Arriving, whole } from '$lib/arriving';
+	import { Arriving, Asked, whole } from '$lib/arriving';
 	import { Alert, Dialog } from '$lib/ds';
 	import { theme } from '$lib/ds/theme.svelte';
 	import { viewAddress, WAITS, type Fit } from '$lib/framed';
 	import { t } from '$lib/i18n';
 	import type { Brought, Keeping } from '$lib/plugins/plugin';
-	import { fileSaid, helloSpaces, readsHeads, readSpaces, wholeOf } from '$lib/spaces-view';
+	import { bytesWanted, fileSaid, helloSpaces, readsHeads, readSpaces, wholeOf } from '$lib/spaces-view';
 	import Framed from './Framed.svelte';
 
 	// Where a person brings a space of their own from, inside the world, or
@@ -41,7 +41,7 @@
 	let silent = $state(false);
 	let fit = $state.raw<Fit | null>(WAITS);
 	/** The build on its way, once chosen. */
-	let coming: Arriving | null = null;
+	let coming: Arriving | Asked | null = null;
 	/** What the dialog ends with, said once, however it closes. */
 	let from: Brought | 'file' | null = null;
 	$effect(() => {
@@ -78,12 +78,16 @@
 		}
 		if (coming) {
 			if (coming.over) return;
-			if (said.type === 'piece') coming.add(said.bytes);
+			if (coming instanceof Asked) {
+				if (said.type === 'bytes') return coming.answer(said.from, said.bytes);
+				coming.end();
+			} else if (said.type === 'piece') coming.add(said.bytes);
 			else coming.end();
 			if (coming.over && !open) onover();
 		} else if (said.type === 'chosen') {
 			const { name } = said;
-			if ('bytes' in said) coming = new Arriving(said.bytes, onover);
+			if ('head' in said) coming = new Asked(said.bytes, said.head, said.pass, (from, to) => answer(bytesWanted(from, to)), onover);
+			else if ('bytes' in said) coming = new Arriving(said.bytes, onover);
 			leave({ name, file: 'file' in said ? whole(said.file) : coming! });
 		} else if (said.type === 'close') {
 			if (said.reason === 'expired') onexpired(said.who);

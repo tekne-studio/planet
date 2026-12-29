@@ -91,6 +91,35 @@ func (h *Host) Keep(ctx context.Context, content []byte) (Kept, bool, error) {
 	return kept, false, nil
 }
 
+// Bring has the host copy a file it keeps for somebody else into this
+// world's, by the pass it gave them, and says what it weighs.
+func (h *Host) Bring(ctx context.Context, name, pass string) (Kept, error) {
+	if !named.MatchString(name) {
+		return Kept{}, ErrNotThere
+	}
+	select {
+	case h.turns <- struct{}{}:
+		defer func() { <-h.turns }()
+	case <-ctx.Done():
+		return Kept{}, ctx.Err()
+	}
+	answer, err := h.ask(ctx, http.MethodPost, under(h.home.Keep, name), []byte(pass))
+	if err != nil {
+		return Kept{}, err
+	}
+	defer answer.Close()
+	var said struct {
+		Bytes int64 `json:"bytes"`
+	}
+	if err := json.NewDecoder(io.LimitReader(answer, 1<<10)).Decode(&said); err != nil || said.Bytes <= 0 {
+		return Kept{}, fmt.Errorf("%w: it does not say what %s weighs", ErrNotNow, name)
+	}
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	h.there[name] = said.Bytes
+	return Kept{Name: name, Bytes: said.Bytes}, nil
+}
+
 // Holds says whether the folder has a named file or the host is known to.
 func (h *Host) Holds(name string) bool {
 	_, held := h.folder.Path(name)
@@ -268,7 +297,8 @@ func (h *Host) ask(ctx context.Context, method, address string, content []byte) 
 		return nil, fmt.Errorf("files: %w", err)
 	}
 	request.Header.Set("Authorization", "Bearer "+h.home.Key)
-	if method == http.MethodPut {
+	if method != http.MethodGet {
+		// A body of no type is read as none by some servers.
 		request.Header.Set("Content-Type", "application/octet-stream")
 	}
 	response, err := h.client.Do(request)
@@ -281,6 +311,9 @@ func (h *Host) ask(ctx context.Context, method, address string, content []byte) 
 		return &answered{response.Body, cancel}, nil
 	case response.StatusCode == http.StatusInsufficientStorage:
 		err = ErrFull
+	case method == http.MethodPost && response.StatusCode >= 400 && response.StatusCode < 500:
+		// Not there, not this pass's, or a host that brings none.
+		err = fmt.Errorf("%w: it answers %d", ErrNotThere, response.StatusCode)
 	default:
 		err = fmt.Errorf("%w: it answers %d", ErrNotNow, response.StatusCode)
 	}
