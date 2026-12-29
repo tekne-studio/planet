@@ -87,8 +87,13 @@ enum Kept {
         opened: Vec<Opened>,
         /// The volumes it left with nothing in them, closed.
         closed: Vec<Opened>,
+        /// The volumes that go down to another floor for it.
+        reseated: Vec<Reseat>,
     },
 }
+
+/// A volume given another floor: its plot, and how it stood before and after.
+type Reseat = ([i32; 2], [Stand; 2]);
 
 /// A chunk a build was laid in or razed from, by its lowest corner: its cells
 /// before and after, packed.
@@ -202,6 +207,11 @@ fn chunk_key(seat: Seat, chunk: [i32; 3]) -> Vec<u8> {
         key.extend(at.to_be_bytes());
     }
     key
+}
+
+/// The lowest cell a volume has, by whole chunks.
+fn bottom(stand: Stand) -> i32 {
+    stand.low.div_euclid(CHUNK as i32) * CHUNK as i32
 }
 
 /// The lowest corner of the chunk a key is of.
@@ -427,10 +437,14 @@ impl Cells {
             Ok(opened) => opened,
             Err(why) => return room.refuse(why),
         };
+        let reseated = self.reseated_for(room, seat, brought.keys());
         let spans: Vec<Span> = brought.keys().map(|&at| Volumes::chunk_span(at)).collect();
         let mut volumes = self.load(room, seat, &spans);
         for (plot, stood) in &opened {
             volumes.open(*plot, stood.stand.low, stood.stand.height);
+        }
+        for (plot, [_, stand]) in &reseated {
+            volumes.reseat(*plot, stand.low, stand.height);
         }
         let mut chunks = Vec::with_capacity(brought.len());
         for (&at, cells) in &brought {
@@ -461,6 +475,7 @@ impl Cells {
             return room.refuse("size");
         }
         self.stand_all(room, seat, &opened);
+        self.reseat(room, seat, &reseated, false);
         self.say_laid(room, who, seat, &volumes, &spans);
         let history = self.histories.entry(who.session).or_default();
         history.undone.clear();
@@ -470,6 +485,7 @@ impl Cells {
             chunks,
             opened,
             closed: Vec::new(),
+            reseated,
         });
     }
 
@@ -525,6 +541,72 @@ impl Cells {
             self.index(room).insert((seat, plot), stood);
             let to = near(room, seat, &[(plot, stood)], TELL_M);
             tell_opened(room, seat, plot, stood, &to);
+        }
+    }
+
+    /// The volumes whose floor is over some chunks of a build, each with the
+    /// one it would be opened with now where that is lower: a volume opened
+    /// when they were shallower takes what a new one does.
+    fn reseated_for<'a>(
+        &mut self,
+        room: &mut dyn Room,
+        seat: Seat,
+        chunks: impl Iterator<Item = &'a [i32; 3]>,
+    ) -> Vec<Reseat> {
+        let index = self.index(room);
+        let mut under: BTreeMap<[i32; 2], (Stand, [i32; 2])> = BTreeMap::new();
+        for &[x, y, z] in chunks {
+            let plot = [x >> PLOT_BITS, y >> PLOT_BITS];
+            if let Some(stood) = index.get(&(seat, plot))
+                && z < bottom(stood.stand)
+            {
+                under.insert(plot, (stood.stand, [x, y]));
+            }
+        }
+        if under.is_empty() {
+            return Vec::new();
+        }
+        let Some(ground) = room.ground() else {
+            return Vec::new();
+        };
+        let middle = |n: i32| f64::from(n) + f64::from(CHUNK) / 2.0;
+        under
+            .into_iter()
+            .filter_map(|(plot, (was, [x, y]))| {
+                let point = SurfacePoint::new(seat.sector(), middle(x), middle(y));
+                let now = was.deepened(seat::survey(ground, seat, point).ok()?.low);
+                (now != was).then_some((plot, [was, now]))
+            })
+            .collect()
+    }
+
+    /// Gives volumes the floor a change needs, or with `back` the one they
+    /// had, where nothing stands under it, and tells whoever is near. One
+    /// that stands otherwise since stays as it is.
+    fn reseat(&mut self, room: &mut dyn Room, seat: Seat, reseated: &[Reseat], back: bool) {
+        for &(plot, [was, now]) in reseated {
+            let (from, to) = if back { (now, was) } else { (was, now) };
+            let stood = self.index(room).get(&(seat, plot)).copied();
+            let Some(stood) = stood.filter(|stood| stood.stand == from) else {
+                continue;
+            };
+            let held = |(key, _): &(Vec<u8>, Vec<u8>)| chunk_of(key);
+            let chunks = room.scan(&chunks_key(seat, plot));
+            if chunks.iter().filter_map(held).any(|at| at[2] < bottom(to)) {
+                continue;
+            }
+            let stood = Stood {
+                stand: to,
+                version: stood.version + 1,
+            };
+            room.keep(&volume_key(seat, plot), stood.wire(plot).encode_to_vec());
+            self.index(room).insert((seat, plot), stood);
+            let said = wire::Reseated {
+                seat: Some(seat.wire()),
+                stood: vec![stood.wire(plot)],
+            };
+            let to = near(room, seat, &[(plot, stood)], TELL_M);
+            room.tell(wire::RESEATED, said.encode_to_vec(), &to);
         }
     }
 
@@ -688,6 +770,7 @@ impl Cells {
             chunks,
             opened: Vec::new(),
             closed,
+            reseated: Vec::new(),
         });
     }
 
@@ -801,18 +884,26 @@ impl Cells {
                 chunks,
                 opened,
                 closed,
+                reseated,
             }) => {
                 let turned = match back {
                     true => [&closed[..], &opened[..]],
                     false => [&opened[..], &closed[..]],
                 };
+                if !back {
+                    self.reseat(room, seat, &reseated, false);
+                }
                 self.restore_laid(back, who, room, seat, &chunks, turned);
+                if back {
+                    self.reseat(room, seat, &reseated, true);
+                }
                 let kept = Kept::Laid {
                     seat,
                     joins,
                     chunks,
                     opened,
                     closed,
+                    reseated,
                 };
                 let history = self.histories.entry(who.session).or_default();
                 match back {

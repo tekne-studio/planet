@@ -977,6 +977,7 @@ fn a_build_laid_by_several_is_joined_or_refused_whole() {
         chunks: Vec::new(),
         opened: Vec::new(),
         closed: Vec::new(),
+        reseated: Vec::new(),
     };
     for _ in 0..HISTORY / 2 {
         history.did(kept(false));
@@ -1025,4 +1026,125 @@ fn a_lay_that_cannot_land_whole_changes_nothing() {
     let x = chunks.last().unwrap().x;
     let edge = moved([-x, 0, 0]);
     assert_eq!(refused(&mut cells, &mut stage, &edge), "seam");
+}
+
+/// The records of a world where the tests' plot was opened with a floor
+/// `up` cells higher than one opened now.
+fn opened_shallow(stage: &mut Stage, point: SurfacePoint, up: i32) -> Stand {
+    let seat = Seat::Sector(point.sector);
+    let now = seat::survey(stage.ground.as_ref().unwrap(), seat, point).unwrap();
+    let stand = Stand {
+        low: now.low + up,
+        height: now.height - up as u32,
+    };
+    let stood = Stood { stand, version: 7 };
+    let plot = seat::plot_of(point);
+    let record = stood.wire(plot).encode_to_vec();
+    stage.store.insert(volume_key(seat, plot), record);
+    stand
+}
+
+/// How the volume of the tests' plot stands, as the store keeps it.
+fn kept_stood(stage: &Stage, point: SurfacePoint) -> wire::Stood {
+    let seat = Seat::Sector(point.sector);
+    let record = &stage.store[&volume_key(seat, seat::plot_of(point))];
+    wire::Stood::decode(record.as_slice()).unwrap()
+}
+
+/// A chunk of one paint whose lowest cells are the lowest a volume opened
+/// now on the tests' plot has.
+fn deepest(stage: &Stage, point: SurfacePoint, paint: u8) -> (Span, wire::Chunk) {
+    let seat = Seat::Sector(point.sector);
+    let now = seat::survey(stage.ground.as_ref().unwrap(), seat, point).unwrap();
+    let [x, y] = seat::plot_of(point).map(|n| n << PLOT_BITS);
+    let chunk = wire::Chunk {
+        x,
+        y,
+        z: bottom(now),
+        cells: pack(&vec![Cell::solid(paint); CHUNK_CELLS]),
+    };
+    (Volumes::chunk_span([x, y, chunk.z]), chunk)
+}
+
+#[test]
+fn a_build_laid_deeper_than_a_volume_goes_takes_it_down_and_taken_back_brings_it_up() {
+    let (mut stage, point) = stage();
+    let was = opened_shallow(&mut stage, point, 24);
+    let mut cells = Cells::default();
+    // Something stands in it before, and stays through all of it.
+    let post = boxed(&stage, point, [30, 5, 0], [30, 5, 3]);
+    let made = [Gesture::Create {
+        span: post,
+        paint: 9,
+    }];
+    change(&mut cells, &mut stage, 1, point, &made);
+    assert_eq!(kept_stood(&stage, point).low, was.low);
+    let (span, chunk) = deepest(&stage, point, 5);
+
+    lay(&mut cells, &mut stage, point, &[chunk], false);
+    assert_eq!(stage.refused, None);
+    let kinds: Vec<&str> = stage.told.iter().map(|(kind, ..)| kind.as_str()).collect();
+    assert_eq!(kinds, [wire::RESEATED, wire::LAID]);
+    let stood = kept_stood(&stage, point);
+    assert_eq!(stood.low, was.low - 24);
+    assert_eq!(
+        stood.low + stood.height as i32,
+        was.low + was.height as i32,
+        "its top stays"
+    );
+    let whole = |cells: &mut Cells, stage: &mut Stage, span| {
+        let shown = shown(cells, stage, 1, span);
+        shown.iter().all(|cell| !cell.is_air())
+    };
+    assert!(whole(&mut cells, &mut stage, span));
+    assert!(whole(&mut cells, &mut stage, post));
+
+    take_back(&mut cells, &mut stage);
+    let kinds: Vec<&str> = stage.told.iter().map(|(kind, ..)| kind.as_str()).collect();
+    assert_eq!(kinds, [wire::LAID, wire::RESEATED]);
+    let stood = kept_stood(&stage, point);
+    assert_eq!((stood.low, stood.height), (was.low, was.height));
+    assert!(whole(&mut cells, &mut stage, post));
+
+    // Put back, it goes down again; and a new instance reads it so.
+    ask(&mut cells, &mut stage, 1, wire::PUT_BACK, &wire::PutBack {});
+    let mut again = Cells::default();
+    assert!(whole(&mut again, &mut stage, span));
+    assert!(whole(&mut again, &mut stage, post));
+}
+
+#[test]
+fn a_floor_stays_down_while_someone_elses_build_stands_on_it() {
+    let (mut stage, point) = stage();
+    let was = opened_shallow(&mut stage, point, 24);
+    stage.here[1] = body(stage.ground.as_ref().unwrap(), 2, point, Level::Builder);
+    let mut cells = Cells::default();
+    let (span, chunk) = deepest(&stage, point, 5);
+    lay(&mut cells, &mut stage, point, &[chunk], false);
+    let [x, y, z] = span.min;
+    let corner = Span::between([x + 20, y + 20, z], [x + 20, y + 20, z]);
+    let made = [Gesture::Create {
+        span: corner,
+        paint: 3,
+    }];
+    change(&mut cells, &mut stage, 2, point, &made);
+    assert_eq!(stage.refused, None);
+    take_back(&mut cells, &mut stage);
+    assert_eq!(kept_stood(&stage, point).low, was.low - 24);
+    let theirs = shown(&mut cells, &mut stage, 1, corner);
+    assert_eq!(theirs[0].paint(), Some(3));
+}
+
+#[test]
+fn a_chunk_under_the_floor_a_volume_has_now_is_refused_and_moves_none() {
+    let (mut stage, point) = stage();
+    opened_shallow(&mut stage, point, 24);
+    let before = stage.store.clone();
+    let mut cells = Cells::default();
+    let (_, mut chunk) = deepest(&stage, point, 5);
+    chunk.z -= CHUNK as i32;
+    lay(&mut cells, &mut stage, point, &[chunk], false);
+    assert_eq!(stage.refused.as_deref(), Some("volume"));
+    assert_eq!(stage.store, before);
+    assert!(stage.told.is_empty());
 }

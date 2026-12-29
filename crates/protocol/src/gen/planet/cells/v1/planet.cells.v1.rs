@@ -78,8 +78,10 @@ pub struct Change {
 }
 /// `lay`: cells of a build brought here, as one change. What is solid in its
 /// chunks lands over what stands, and their air leaves it alone. A plot with
-/// no volume is opened, and taking the change back closes what it opened, if
-/// nothing else stands in it. A build too large for one is laid by several,
+/// no volume is opened, and one whose floor is over what is laid gets the floor
+/// it would open with now. Taking the change back closes what it opened, if
+/// nothing else stands in it, and gives a floor back, if nothing stands under
+/// it. A build too large for one is laid by several,
 /// each joined to the one before.
 #[derive(Clone, PartialEq, ::prost::Message)]
 pub struct Lay {
@@ -187,6 +189,17 @@ pub struct Changed {
     pub gestures: ::prost::alloc::vec::Vec<Gesture>,
     /// The volumes they landed in, at the version each has now.
     #[prost(message, repeated, tag="4")]
+    pub stood: ::prost::alloc::vec::Vec<Stood>,
+}
+/// `reseated`: volumes go down to another floor than they did, to everyone near
+/// them, before the `laid` that needs it or after the one that needs it no
+/// more. What stands in them is as it was. Each at the version it has now, one
+/// more for this: who holds another version, or a volume afar, asks again.
+#[derive(Clone, PartialEq, ::prost::Message)]
+pub struct Reseated {
+    #[prost(message, optional, tag="1")]
+    pub seat: ::core::option::Option<Seat>,
+    #[prost(message, repeated, tag="2")]
     pub stood: ::prost::alloc::vec::Vec<Stood>,
 }
 /// `laid`: a `lay` landed, or was taken back or put back, to everyone near it

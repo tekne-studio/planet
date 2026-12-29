@@ -50,8 +50,9 @@ pub const PLACE_PARTS: usize = 512;
 /// high the ground of a plot stands.
 const SURVEY: i32 = 8;
 /// Cells a volume holds under the lowest ground its survey found: the dip
-/// between two columns of it.
-const UNDER: i32 = 8;
+/// between two columns of it, and room under it to sink the base of a
+/// building.
+pub const UNDER: i32 = 32;
 
 /// How near a body a volume is for its client to hold it, metres: within
 /// this the world answers a look with it.
@@ -247,6 +248,17 @@ pub fn ground(generator: &Generator, seat: Seat, point: SurfacePoint) -> f64 {
 pub struct Stand {
     pub low: i32,
     pub height: u32,
+}
+
+impl Stand {
+    /// The same, down to `low` where that is lower: its top stays.
+    pub fn deepened(self, low: i32) -> Stand {
+        let low = low.min(self.low);
+        Stand {
+            low,
+            height: self.height + (self.low - low) as u32,
+        }
+    }
 }
 
 /// Where a volume over the plot a column of a seat is on starts and ends.

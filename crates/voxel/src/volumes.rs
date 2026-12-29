@@ -103,6 +103,21 @@ impl Volumes {
         true
     }
 
+    /// Gives the volume over a plot another bottom and another top, as
+    /// [`Volumes::open`] takes them. What it holds stays where it is, but for
+    /// what is outside them, which goes.
+    pub fn reseat(&mut self, plot: [i32; 2], low: i32, height: u32) {
+        let held: Vec<([i32; 3], Vec<Cell>)> = (self.stored(plot).into_iter())
+            .map(|chunk| (chunk, self.cells(Volumes::chunk_span(chunk))))
+            .collect();
+        if self.close(plot) {
+            self.open(plot, low, height);
+            for (chunk, cells) in held {
+                self.restore(Volumes::chunk_span(chunk), &cells);
+            }
+        }
+    }
+
     /// Takes away the volume over a plot, cells and all. False where none
     /// stands.
     pub fn close(&mut self, plot: [i32; 2]) -> bool {

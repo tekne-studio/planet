@@ -402,7 +402,7 @@ pub mod server_message {
 #[repr(i32)]
 pub enum Protocol {
     None = 0,
-    Current = 6,
+    Current = 7,
 }
 impl Protocol {
     /// String value of the enum field names used in the ProtoBuf definition.

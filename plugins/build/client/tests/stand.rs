@@ -595,8 +595,9 @@ fn a_build_rests_on_the_ground_as_it_is_or_takes_its_feet_down_to_it() {
     assert_eq!(cells, carried.build.solid());
     assert!((deeper - (lowest - 3.0)).abs() < 1e-6, "{lowest} {deeper}");
 
-    let (cells, _, highest) = stood(Some(json!({"type": "build.meet", "footing": "pillars"})));
+    let (cells, foot, highest) = stood(Some(json!({"type": "build.meet", "footing": "pillars"})));
     assert!(cells > carried.build.solid(), "its feet reach down");
+    assert!(foot > -3.0, "to the ground and no deeper: {foot}");
     assert!(highest <= 0.0, "every one of them: {highest}");
 
     // Taken down as well, less of them is left to reach the ground.
@@ -625,6 +626,32 @@ fn a_build_rests_on_the_ground_as_it_is_or_takes_its_feet_down_to_it() {
     let ((high, more), (low, fewer)) = (top(0), top(-3));
     assert_eq!(low, high - 3);
     assert!(fewer < more, "{fewer} of {more}");
+}
+
+#[test]
+fn a_build_goes_down_with_a_base_under_the_ground_and_no_further_than_a_volume() {
+    let (head, carried) = carried();
+    let (mut world, a, _) = elsewhere();
+    let seat = host(&mut world, a).feet().seat;
+    let mut offered = |down: i32| {
+        ask(&mut world, a, json!({"type": "build.drop"}));
+        bring(&mut world, a, &head, 60);
+        ask(
+            &mut world,
+            a,
+            json!({"type": "build.shift", "by": [0, 0, -down]}),
+        );
+        world.live(0.5);
+        let said = heard(&mut world, a, "brought");
+        said.last().unwrap()["now"]["refusal"].clone()
+    };
+    assert_eq!(offered(80), "low");
+    assert_eq!(offered(28), Value::Null);
+    ask(&mut world, a, json!({"type": "build.stand"}));
+    world.live(0.5);
+    assert_eq!(solid(world.client(a), seat).len(), carried.build.solid());
+    let over = over_the_ground(&mut world, a, seat);
+    assert!(over.iter().any(|&over| over < -26.0), "{over:?}");
 }
 
 #[test]

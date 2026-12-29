@@ -15,7 +15,7 @@ option go_package = "github.com/tekne-studio/planet/server/internal/protocol;pro
 // by both sides from here. The server refuses every other.
 enum Protocol {
   PROTOCOL_NONE = 0;
-  PROTOCOL_CURRENT = 6;
+  PROTOCOL_CURRENT = 7;
 }
 
 // The body a stance is measured from. Every body is parametrised on the

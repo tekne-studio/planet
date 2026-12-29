@@ -266,9 +266,19 @@ impl Seated {
     /// Opens the volume of a plot, holding the blocks from `low` to `height`
     /// over it.
     fn open(&mut self, plot: [i32; 2], low: i32, height: u32) {
-        if !self.volumes.open(plot, low, height) {
-            return;
+        if self.volumes.open(plot, low, height) {
+            self.measure(plot);
         }
+    }
+
+    /// Gives the volume of a plot another floor.
+    fn reseat(&mut self, plot: [i32; 2], low: i32, height: u32) {
+        self.volumes.reseat(plot, low, height);
+        self.measure(plot);
+    }
+
+    /// Finds the ball a line of sight looks for the volume of a plot in.
+    fn measure(&mut self, plot: [i32; 2]) {
         let Some(bounds) = self.volumes.bounds(plot) else {
             return;
         };
@@ -443,6 +453,9 @@ enum Change {
         chunks: Vec<LaidChunk>,
         opened: Vec<([i32; 2], Stand)>,
         closed: Vec<([i32; 2], Stand)>,
+        /// The volumes given another floor for them, as each stood before
+        /// and after.
+        reseated: Vec<([i32; 2], [Stand; 2])>,
     },
     /// What stood under a height was cut away: the cells of each chunk it
     /// reached before and after, and how high the floor lay then, and lies.
@@ -710,9 +723,9 @@ impl Cells {
             .unwrap_or_default()
     }
 
-    /// How many times what the cells hold has changed: a volume opened or
-    /// closed, one held as it is seen from afar come or gone, a cell made,
-    /// emptied or repainted. What was read of them at
+    /// How many times what the cells hold has changed: a volume opened,
+    /// closed or given another floor, one held as it is seen from afar come or
+    /// gone, a cell made, emptied or repainted. What was read of them at
     /// one count stands until the next.
     pub fn revision(&self) -> u64 {
         self.revision
@@ -844,19 +857,22 @@ impl Cells {
             })
     }
 
-    /// The cells the volume of the plot a column of a seat is on holds, or
-    /// would hold once opened: the room there is to build in. Why none can
-    /// stand there, where none can.
+    /// The cells the volume of the plot a column of a seat is on holds once a
+    /// build is laid there, opened for it or taken down to the floor a new
+    /// one has: the room there is to stand it in. Why none can stand there,
+    /// where none can.
     pub fn room(
         &self,
         generator: &Generator,
         seat: Seat,
         point: SurfacePoint,
     ) -> Result<Span, Refusal> {
-        if let Some(held) = self.bounds_over(seat, point) {
-            return Ok(held);
-        }
-        let stand = survey(generator, seat, point)?;
+        let held = self.bounds_over(seat, point);
+        let stand = match (held, survey(generator, seat, point)) {
+            (Some(held), Ok(new)) => stand_of(held).deepened(new.low),
+            (Some(held), Err(_)) => return Ok(held),
+            (None, new) => new?,
+        };
         let plot = plot_of(point);
         let mut opened = Volumes::new(PLOT_BITS);
         opened.open(plot, stand.low, stand.height);
@@ -919,6 +935,16 @@ impl Cells {
         site
     }
 
+    /// Gives the volume over a plot of a seat another floor. What stands in
+    /// it, and what is drawn of it, stays as it is: over a floor there is air
+    /// alone, and so there is under it.
+    fn reseat(&mut self, seat: Seat, plot: [i32; 2], stand: Stand) {
+        if let Some(site) = self.site(seat) {
+            self.sites[site].reseat(plot, stand.low, stand.height);
+            self.revision += 1;
+        }
+    }
+
     /// Lays whole chunks of a build, each by its lowest corner: what is
     /// solid in them over what stands, in the volumes of their plots, opened
     /// where none stands. In a world the world lays them, and says what the
@@ -948,15 +974,26 @@ impl Cells {
         if self.keeper.is_away() {
             return None;
         }
-        let mut opened = Vec::new();
-        for &([x, y, _], _) in &chunks {
+        let (mut opened, mut reseated) = (Vec::new(), Vec::new());
+        for &([x, y, z], _) in &chunks {
             let middle = |n: i32| f64::from(n) + f64::from(CHUNK) / 2.0;
             let point = SurfacePoint::new(seat.sector(), middle(x), middle(y));
-            if !self.covers(seat, point)
-                && let Ok(stand) = survey(generator, seat, point)
-            {
-                self.stand(generator, seat, plot_of(point), stand);
-                opened.push((plot_of(point), stand));
+            let (plot, held) = (plot_of(point), self.bounds_over(seat, point));
+            if held.is_some_and(|held| held.min[2] <= z) {
+                continue;
+            }
+            let Ok(new) = survey(generator, seat, point) else {
+                continue;
+            };
+            let Some(was) = held.map(stand_of) else {
+                self.stand(generator, seat, plot, new);
+                opened.push((plot, new));
+                continue;
+            };
+            let now = was.deepened(new.low);
+            if now != was {
+                self.reseat(seat, plot, now);
+                reseated.push((plot, [was, now]));
             }
         }
         let site = self.site(seat)?;
@@ -977,6 +1014,7 @@ impl Cells {
             chunks: laid,
             opened,
             closed: Vec::new(),
+            reseated,
         });
         if self.done.len() > HISTORY {
             self.done.remove(0);
@@ -1028,14 +1066,7 @@ impl Cells {
         let volumes = &self.sites[site].volumes;
         let closed: Vec<([i32; 2], Stand)> = Cells::reached(volumes, span)
             .filter(|&plot| self.floor.is_none() && volumes.is_empty(plot) == Some(true))
-            .filter_map(|plot| {
-                let bounds = volumes.bounds(plot)?;
-                let stand = Stand {
-                    low: bounds.min[2],
-                    height: bounds.size()[2],
-                };
-                Some((plot, stand))
-            })
+            .filter_map(|plot| Some((plot, stand_of(volumes.bounds(plot)?))))
             .collect();
         for &(plot, _) in &closed {
             self.remove(seat, plot);
@@ -1046,6 +1077,7 @@ impl Cells {
             chunks,
             opened: Vec::new(),
             closed,
+            reseated: Vec::new(),
         });
         if self.done.len() > HISTORY {
             self.done.remove(0);
@@ -1278,6 +1310,7 @@ impl Cells {
                     chunks,
                     opened,
                     closed,
+                    reseated,
                 } => {
                     for &(plot, stand) in closed {
                         self.stand(generator, *seat, plot, stand);
@@ -1285,6 +1318,9 @@ impl Cells {
                     self.put_laid(*seat, chunks, |laid| &laid.before);
                     for (plot, _) in opened {
                         self.remove(*seat, *plot);
+                    }
+                    for &(plot, [was, _]) in reseated {
+                        self.reseat(*seat, plot, was);
                     }
                 }
                 Change::Cut {
@@ -1335,9 +1371,13 @@ impl Cells {
                     chunks,
                     opened,
                     closed,
+                    reseated,
                 } => {
                     for &(plot, stand) in opened {
                         self.stand(generator, *seat, plot, stand);
+                    }
+                    for &(plot, [_, now]) in reseated {
+                        self.reseat(*seat, plot, now);
                     }
                     self.put_laid(*seat, chunks, |laid| &laid.after);
                     for (plot, _) in closed {
@@ -2134,6 +2174,11 @@ impl Cells {
                     self.laid(&laid);
                 }
             }
+            wire::RESEATED => {
+                if let Ok(reseated) = wire::Reseated::decode(payload) {
+                    self.reseated(&reseated);
+                }
+            }
             wire::RESTORED => {
                 if let Ok(restored) = wire::Restored::decode(payload) {
                     self.restored(&restored);
@@ -2188,6 +2233,27 @@ impl Cells {
             });
         }
         self.counted(seat, &changed.stood);
+    }
+
+    /// Volumes were given another floor. One held whole at the version before
+    /// is given it here too; any other is asked for again.
+    fn reseated(&mut self, reseated: &wire::Reseated) {
+        let Some(seat) = Seat::from_wire(reseated.seat.as_ref()) else {
+            return;
+        };
+        for stood in &reseated.stood {
+            let plot = [stood.plot_x, stood.plot_y];
+            let link = self.keeper.world();
+            let held = link.and_then(|link| link.versions.get(&(seat, plot)));
+            if held.is_some_and(|held| held.checked_add(1) == Some(stood.version)) {
+                let stand = Stand {
+                    low: stood.low,
+                    height: stood.height,
+                };
+                self.reseat(seat, plot, stand);
+            }
+        }
+        self.counted(seat, &reseated.stood);
     }
 
     /// Chunks of a build landed, or were taken back or put back: they are as
@@ -2695,6 +2761,14 @@ impl Cells {
             None => return false,
         }
         true
+    }
+}
+
+/// How a volume stands that holds a box of cells.
+fn stand_of(held: Span) -> Stand {
+    Stand {
+        low: held.min[2],
+        height: held.size()[2],
     }
 }
 
@@ -3631,6 +3705,89 @@ mod tests {
         let room = room.unwrap();
         let [x, y, z] = [room.min[0] + 8, room.min[1] + 8, room.max[2] - 8];
         [[x, y, z], [x + 32, y, z], [x, y + 32, z]]
+    }
+
+    /// A volume as it stood when they went less deep, and a chunk at the
+    /// lowest of what one opened now has.
+    fn shallow(generator: &Generator, point: SurfacePoint) -> (Stand, [i32; 3]) {
+        let now = survey(generator, Seat::Sector(point.sector), point).unwrap();
+        let [x, y] = plot_of(point).map(|n| n << PLOT_BITS);
+        let chunk = CHUNK as i32;
+        let was = Stand {
+            low: (now.low.div_euclid(chunk) + 1) * chunk,
+            height: now.height,
+        };
+        (was, [x, y, was.low - chunk])
+    }
+
+    /// Alone, a build laid under a volume's floor takes it down as part of
+    /// that change, and what stood in it stays.
+    #[test]
+    fn a_build_laid_under_a_floor_takes_it_down_and_its_undo_brings_it_up() {
+        let (generator, point) = world();
+        let seat = Seat::Sector(point.sector);
+        let mut cells = Cells::default();
+        let (was, chunk) = shallow(&generator, point);
+        cells.stand(&generator, seat, plot_of(point), was);
+        let before = cells.bounds_over(seat, point).unwrap();
+        let post = [chunk[0] + 3, chunk[1] + 3, before.min[2]];
+        let made = Gesture::Create {
+            span: Span::between(post, post),
+            paint: 9,
+        };
+        assert!(cells.apply(seat, &[made]));
+        let room = cells.room(&generator, seat, point).unwrap();
+        assert_eq!(room.min[2], chunk[2], "a build has the room a new one has");
+        assert_eq!(room.max, before.max);
+
+        let deep = vec![(chunk, vec![Cell::solid(5); CHUNK_CELLS])];
+        cells.lay(&generator, seat, deep, false);
+        let holds = |cells: &Cells| {
+            let bounds = cells.bounds_over(seat, point).unwrap();
+            let solid = |at| !cells.cell(seat, at).is_air();
+            (bounds, solid(chunk), solid(post))
+        };
+        assert_eq!(holds(&cells), (room, true, true));
+        cells.take_back(&generator);
+        assert_eq!(holds(&cells), (before, false, true));
+        cells.put_back(&generator);
+        assert_eq!(holds(&cells), (room, true, true));
+    }
+
+    /// A world says a volume goes down: it does here, with nothing drawn
+    /// again, and one held at another version waits to be shown whole.
+    #[test]
+    fn a_floor_the_world_moves_moves_here_and_draws_nothing_again() {
+        let (generator, point) = world();
+        let seat = Seat::Sector(point.sector);
+        let mut cells = Cells::default();
+        cells.link(1);
+        let near = apart(&cells, &generator, point)[0];
+        let seen = shown(&generator, point, 3, &[near], Some(true));
+        cells.receive(&generator, wire::SEEN, &seen);
+        cells.settle(DVec3::ZERO);
+        cells.drain_changes();
+        let was = cells.bounds_over(seat, point).unwrap();
+        let mut said = |version| {
+            let [plot_x, plot_y] = plot_of(point);
+            let reseated = wire::Reseated {
+                seat: Some(seat.wire()),
+                stood: vec![wire::Stood {
+                    plot_x,
+                    plot_y,
+                    low: was.min[2] - CHUNK as i32,
+                    height: was.size()[2] + CHUNK,
+                    version,
+                }],
+            };
+            cells.receive(&generator, wire::RESEATED, &reseated.encode_to_vec());
+            cells.settle(DVec3::ZERO);
+            assert!(cells.drain_changes().is_empty());
+            assert!(!cells.cell(seat, near).is_air());
+            cells.bounds_over(seat, point).unwrap().min[2] - was.min[2]
+        };
+        assert_eq!(said(5), 0, "one between was missed");
+        assert_eq!(said(4), -(CHUNK as i32));
     }
 
     /// A volume shown in parts stands once the last of them came, and what

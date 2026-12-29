@@ -35,18 +35,18 @@ type Protocol int32
 
 const (
 	Protocol_PROTOCOL_NONE    Protocol = 0
-	Protocol_PROTOCOL_CURRENT Protocol = 6
+	Protocol_PROTOCOL_CURRENT Protocol = 7
 )
 
 // Enum value maps for Protocol.
 var (
 	Protocol_name = map[int32]string{
 		0: "PROTOCOL_NONE",
-		6: "PROTOCOL_CURRENT",
+		7: "PROTOCOL_CURRENT",
 	}
 	Protocol_value = map[string]int32{
 		"PROTOCOL_NONE":    0,
-		"PROTOCOL_CURRENT": 6,
+		"PROTOCOL_CURRENT": 7,
 	}
 )
 
@@ -2650,7 +2650,7 @@ const file_planet_v1_world_proto_rawDesc = "" +
 	"\amessageJ\x04\b\a\x10\b*3\n" +
 	"\bProtocol\x12\x11\n" +
 	"\rPROTOCOL_NONE\x10\x00\x12\x14\n" +
-	"\x10PROTOCOL_CURRENT\x10\x06*&\n" +
+	"\x10PROTOCOL_CURRENT\x10\a*&\n" +
 	"\x04Body\x12\x0f\n" +
 	"\vBODY_PLANET\x10\x00\x12\r\n" +
 	"\tBODY_MOON\x10\x01*m\n" +

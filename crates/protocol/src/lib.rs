@@ -65,6 +65,7 @@ pub mod cells {
     pub const OPENED: &str = "opened";
     pub const CHANGED: &str = "changed";
     pub const LAID: &str = "laid";
+    pub const RESEATED: &str = "reseated";
     pub const RESTORED: &str = "restored";
     pub const SEEN: &str = "seen";
 }

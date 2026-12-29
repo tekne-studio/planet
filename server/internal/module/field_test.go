@@ -59,7 +59,7 @@ func TestAVolumeOverTheEarthStandsWhereTheClientSeatsIt(t *testing.T) {
 		id := uint32(i + 1)
 		// The asker stands by the volume, and so is told where it stands.
 		a.say(&pb.ClientMessage{Message: &pb.ClientMessage_Stance{Stance: &pb.Stance{
-			Sector: place.Sector, U: float32(place.U), V: float32(place.V), HeightM: float32(place.Low+8) / 2, FacingZ: -1,
+			Sector: place.Sector, U: float32(place.U), V: float32(place.V), HeightM: float32(place.Low+32) / 2, FacingZ: -1,
 		}}})
 		a.asks(id, "open", &cells.Open{Seat: &cells.Seat{Seat: &cells.Seat_Sector{Sector: place.Sector}}, U: place.U, V: place.V})
 		if place.Refused != "" {
