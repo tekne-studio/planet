@@ -147,6 +147,9 @@ pub enum Refusal {
     /// The feet are over the top of the volume: it holds what is built from
     /// its lowest ground to a height over its highest, and no further.
     High,
+    /// The box from the lowest ground under it to its top is more than one
+    /// change may be.
+    Large,
     /// Building is a builder's and an admin's, and the world named this
     /// session a lower level.
     Level,
@@ -207,6 +210,7 @@ impl From<client::Refusal> for Refusal {
             client::Refusal::Sea => Refusal::Sea,
             client::Refusal::Seam => Refusal::Seam,
             client::Refusal::Busy => Refusal::Busy,
+            client::Refusal::Large => Refusal::Large,
         }
     }
 }

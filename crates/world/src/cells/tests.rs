@@ -389,7 +389,22 @@ fn a_change_is_bounded_and_what_is_no_message_is_refused() {
         point,
         &[Gesture::Delete { span: wide }],
     );
-    assert_eq!(stage.refused.as_deref(), Some("reach"));
+    assert_eq!(stage.refused.take().as_deref(), Some("reach"));
+    // A plot 128 m high is one change; a cell more is not, nor is as much
+    // again over the same cells.
+    let whole = boxed(&stage, point, [0, 0, 0], [63, 63, 255]);
+    let empty = |span| Gesture::Delete { span };
+    change(&mut cells, &mut stage, 1, point, &[empty(whole)]);
+    assert_eq!(stage.refused.take(), None);
+    let corners = [whole.min, whole.max].map(Span::cell);
+    let above = Span::cell(boxed(&stage, point, [0, 0, 256], [0, 0, 256]).min);
+    for large in [
+        vec![empty(corners[0]), empty(corners[1]), empty(above)],
+        vec![empty(whole), empty(corners[0])],
+    ] {
+        change(&mut cells, &mut stage, 1, point, &large);
+        assert_eq!(stage.refused.take().as_deref(), Some("size"));
+    }
     let who = stage.here[0].clone();
     for kind in [wire::OPEN, wire::CHANGE, wire::LOOK] {
         stage.refused = None;
@@ -489,6 +504,50 @@ fn taking_back_leaves_what_someone_else_changed_since() {
 }
 
 /// Razes the plot a point is on, whole.
+/// Noise takes two bytes a cell, so what would be told to take it back is
+/// more than a message carries: the change is refused, and what stood stands.
+#[test]
+fn a_change_that_no_undo_could_bring_back_is_refused_whole() {
+    let (mut stage, point) = stage();
+    let mut cells = Cells::default();
+    open(&mut cells, &mut stage, 1, point);
+    let size = [64, 64, 128];
+    // Chunks are named by the frame, which the ground does not stand level with.
+    let level = |span: Span| span.moved([0, 0, -span.min[2] & 15]);
+    let whole = level(boxed(&stage, point, [0, 0, 0], size.map(|n| n - 1)));
+    let noise: Vec<Cell> = (0..CHUNK_CELLS)
+        .map(|n| Cell::solid((n % 2) as u8))
+        .collect();
+    let noise = pack(&noise);
+    let mut chunks = Vec::new();
+    for x in (0..size[0]).step_by(16) {
+        for y in (0..size[1]).step_by(16) {
+            for z in (0..size[2]).step_by(16) {
+                chunks.push(wire::Chunk {
+                    x: whole.min[0] + x,
+                    y: whole.min[1] + y,
+                    z: whole.min[2] + z,
+                    cells: noise.clone(),
+                });
+            }
+        }
+    }
+    lay(&mut cells, &mut stage, point, &chunks, false);
+    assert_eq!(stage.refused, None);
+    let stood = shown(&mut cells, &mut stage, 1, whole);
+    let empty = |span| [Gesture::Delete { span }];
+    change(&mut cells, &mut stage, 1, point, &empty(whole));
+    assert_eq!(stage.refused.take().as_deref(), Some("size"));
+    assert!(shown(&mut cells, &mut stage, 1, whole) == stood);
+    // Most of it goes, and comes back.
+    let half = level(boxed(&stage, point, [0, 0, 0], [63, 63, 99]));
+    change(&mut cells, &mut stage, 1, point, &empty(half));
+    assert_eq!(stage.refused, None);
+    take_back(&mut cells, &mut stage);
+    assert_eq!(stage.refused, None);
+    assert!(shown(&mut cells, &mut stage, 1, whole) == stood);
+}
+
 fn raze(cells: &mut Cells, stage: &mut Stage, session: u32, point: SurfacePoint) {
     let [x, y] = seat::plot_of(point).map(|n| n << PLOT_BITS);
     let side = (1 << PLOT_BITS) - 1;

@@ -18,7 +18,7 @@ use protocol::Body;
 use protocol::cells as wire;
 use protocol::parts as parts_wire;
 use topology::{BLOCK_M, QuadSphere, Sector, SurfacePoint};
-use voxel::{Gesture, Span};
+use voxel::{Cell, Gesture, Span, Volumes, pack};
 use worldgen::Generator;
 
 /// Blocks along the side of a plot, as a power of two: 64 of them, 32 metres
@@ -39,9 +39,12 @@ pub fn height(body: Body) -> i32 {
         Body::Planet => HEIGHT,
     }
 }
-/// The most cells the box of one change holds: what is read of it to take
-/// it back, on both sides.
-pub const CHANGE_CELLS: u64 = 1 << 23;
+/// The most cells the box of one change holds: a plot 128 m high. All of it
+/// is read, on both sides, to make the change and to take it back.
+pub const CHANGE_CELLS: u64 = 1 << 20;
+/// The most bytes the cells of a change take when it is taken back or put
+/// back, in one message: under the megabyte the server takes of a reply.
+const RESTORED_BYTES: usize = 1_000_000;
 /// The most chunks of a build one `lay` carries, and the most of its parts
 /// one `place_all` does: each is read and kept within the call.
 pub const LAY_CHUNKS: usize = 256;
@@ -538,6 +541,28 @@ pub fn gesture_wire(gesture: Gesture) -> wire::Gesture {
         z1: span.max[2],
         paint: u32::from(paint),
     }
+}
+
+/// Whether the cells of a change's box are more than one message carries, so
+/// that no undo could bring them back: a cell takes two bytes at most, and
+/// only a box of much detail comes near that.
+pub fn is_too_detailed(cells: &[Cell]) -> bool {
+    cells.len() * 2 > RESTORED_BYTES && pack(cells).len() > RESTORED_BYTES
+}
+
+/// Whether gestures are more than one change may be: the box around them, or
+/// all of theirs together, over what volumes hold of each. It reads no cell.
+pub fn is_too_large(volumes: &Volumes, gestures: &[Gesture]) -> bool {
+    let cells = |span: Span| {
+        let held = volumes.held(span);
+        held.map_or(0, |held| {
+            held.size().iter().map(|&n| u64::from(n)).product()
+        })
+    };
+    let spans = || gestures.iter().map(|gesture| gesture.span());
+    let whole = spans().reduce(|a, b| a.with(b.min).with(b.max));
+    whole.is_some_and(|whole| cells(whole) > CHANGE_CELLS)
+        || spans().map(cells).sum::<u64>() > CHANGE_CELLS
 }
 
 /// The gesture a message says, when it says one.

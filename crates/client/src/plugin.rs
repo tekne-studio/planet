@@ -1334,6 +1334,10 @@ impl Host<'_> {
     /// one. `Ok(false)` when no cell changed.
     pub fn apply(&mut self, seat: impl Into<Seat>, gestures: &[Gesture]) -> Result<bool, Refusal> {
         self.permitted()?;
+        let seat = seat.into();
+        if self.lent.cells.is_too_large(seat, gestures) {
+            return Err(Refusal::Large);
+        }
         let changed = self.lent.cells.apply(seat, gestures);
         if changed {
             self.did_cells();

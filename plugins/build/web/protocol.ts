@@ -52,7 +52,7 @@ export type Footing = 'as_is' | 'pillars';
 export const footings = ['as_is', 'pillars'] as const satisfies readonly Footing[];
 
 /** Why what was asked for was not done: where the body stands, who it is, what is there, or what a file holds. */
-const refusals = ['sea', 'seam', 'high', 'low', 'level', 'empty', 'nothing', 'steps', 'far', 'size', 'much', 'busy', 'format', 'newer', 'damaged', 'world'] as const;
+const refusals = ['sea', 'seam', 'high', 'large', 'low', 'level', 'empty', 'nothing', 'steps', 'far', 'size', 'much', 'busy', 'format', 'newer', 'damaged', 'world'] as const;
 export type Refusal = (typeof refusals)[number];
 
 /** `build.hand`: the tool in hand, null when not building, the colour it lays, in which finish and with which edge, the side of the next platform, and how the next stairs are made. */

@@ -464,6 +464,34 @@ fn a_platform_over_the_top_of_its_volume_is_refused() {
     assert!(lay_from(&mut build, &mut client, point, near, Base::Floating).is_ok());
 }
 
+/// Its base is one change with its slab, and one change is a plot 128 m
+/// high: over that it is refused, and the body stays where it is.
+#[test]
+fn a_platform_far_over_the_ground_is_refused_for_its_base_alone() {
+    let (mut client, point) = world();
+    client.teleport(point);
+    let mut build = Build::default();
+    build.set_platform(64);
+    let ground_m = ground(&mut client, point.sector, point.u, point.v) * BLOCK_M;
+    let stands = client.host(NAME).feet().height_m;
+    let built = |client: &Client| client.cells().history().0;
+    for base in [Base::Deck, Base::Solid] {
+        let laid = lay_from(&mut build, &mut client, point, ground_m + 200.0, base);
+        assert_eq!(client.host(NAME).feet().height_m, stands, "{laid:?}");
+        assert!(!built(&client));
+    }
+    lay_from(
+        &mut build,
+        &mut client,
+        point,
+        ground_m + 200.0,
+        Base::Floating,
+    )
+    .unwrap();
+    assert!(built(&client));
+    lay_from(&mut build, &mut client, point, ground_m + 90.0, Base::Solid).unwrap();
+}
+
 #[test]
 fn a_platform_is_read_over_turns_and_lifts_the_body_onto_it() {
     let (mut client, point) = world();

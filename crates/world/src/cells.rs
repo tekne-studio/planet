@@ -250,6 +250,23 @@ impl Cells {
     /// The volumes that boxes of a seat's cells reach, each opened where it
     /// stands, with the chunks the boxes reach read from the store.
     fn load(&mut self, room: &mut dyn Room, seat: Seat, spans: &[Span]) -> Volumes {
+        let mut volumes = self.opened_over(room, seat, spans);
+        let chunks: BTreeSet<[i32; 3]> = spans
+            .iter()
+            .flat_map(|&span| volumes.chunks_in(span))
+            .collect();
+        for chunk in chunks {
+            let kept = room.get(&chunk_key(seat, chunk));
+            if let Some(cells) = kept.and_then(|packed| unpack(&packed, CHUNK_CELLS)) {
+                volumes.restore(Volumes::chunk_span(chunk), &cells);
+            }
+        }
+        volumes
+    }
+
+    /// The volumes that boxes of a seat's cells reach, each opened where it
+    /// stands, with none of their cells read.
+    fn opened_over(&mut self, room: &mut dyn Room, seat: Seat, spans: &[Span]) -> Volumes {
         let index = self.index(room);
         let mut volumes = Volumes::new(PLOT_BITS);
         for span in spans {
@@ -259,16 +276,6 @@ impl Cells {
                 if let Some(stood) = index.get(&(seat, plot)) {
                     volumes.open(plot, stood.stand.low, stood.stand.height);
                 }
-            }
-        }
-        let chunks: BTreeSet<[i32; 3]> = spans
-            .iter()
-            .flat_map(|&span| volumes.chunks_in(span))
-            .collect();
-        for chunk in chunks {
-            let kept = room.get(&chunk_key(seat, chunk));
-            if let Some(cells) = kept.and_then(|packed| unpack(&packed, CHUNK_CELLS)) {
-                volumes.restore(Volumes::chunk_span(chunk), &cells);
             }
         }
         volumes
@@ -357,6 +364,9 @@ impl Cells {
             return room.refuse("reach");
         }
         let spans: Vec<Span> = gestures.iter().map(|gesture| gesture.span()).collect();
+        if seat::is_too_large(&self.opened_over(room, seat, &spans), &gestures) {
+            return room.refuse("size");
+        }
         let mut volumes = self.load(room, seat, &spans);
         let reach = spans
             .iter()
@@ -366,9 +376,6 @@ impl Cells {
         let Some(span) = reach.and_then(|reach| volumes.held(reach)) else {
             return room.refuse("volume");
         };
-        if span.size().iter().map(|&n| u64::from(n)).product::<u64>() > seat::CHANGE_CELLS {
-            return room.refuse("reach");
-        }
         let before = volumes.cells(span);
         let changed = gestures
             .iter()
@@ -377,6 +384,9 @@ impl Cells {
         let Some(changed) = changed else {
             return;
         };
+        if seat::is_too_detailed(&before) || seat::is_too_detailed(&volumes.cells(span)) {
+            return room.refuse("size");
+        }
         let touched = self.save(room, seat, &volumes, changed);
         let history = self.histories.entry(who.session).or_default();
         history.undone.clear();
@@ -943,6 +953,11 @@ impl Cells {
         let next: Vec<Cell> = (0..count)
             .map(|at| if now[at] == from[at] { to[at] } else { now[at] })
             .collect();
+        // What others built there since may be more than a message carries:
+        // the change stays, and is no longer one to take back.
+        if seat::is_too_detailed(&next) {
+            return room.refuse("size");
+        }
         let touched = match volumes.restore(span, &next) {
             Some(changed) => self.save(room, seat, &volumes, changed),
             None => Vec::new(),

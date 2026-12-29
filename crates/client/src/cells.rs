@@ -190,6 +190,8 @@ pub enum Refusal {
     /// A build is being stood by this hand: nothing else changes until it
     /// has.
     Busy,
+    /// It is more than one change may be.
+    Large,
 }
 
 /// Where a volume over the plot a column of a seat is on starts and ends,
@@ -1613,6 +1615,21 @@ impl Cells {
         self.centre(seat.body()) + DVec3::from(from_centre)
     }
 
+    /// Whether gestures are more than one change of a seat's cells may be, or
+    /// over more detail than the world could bring back.
+    pub(crate) fn is_too_large(&self, seat: impl Into<Seat>, gestures: &[Gesture]) -> bool {
+        let Some(site) = self.site(seat.into()) else {
+            return false;
+        };
+        let volumes = &self.sites[site].volumes;
+        let spans = gestures.iter().map(|gesture| gesture.span());
+        let reach = spans.reduce(|a, b| a.with(b.min).with(b.max));
+        seat::is_too_large(volumes, gestures)
+            || reach
+                .and_then(|reach| volumes.held(reach))
+                .is_some_and(|span| seat::is_too_detailed(&volumes.cells(span)))
+    }
+
     /// Applies gestures to the cells of a seat as one change, taken back as
     /// one, and draws what it changed. False when no cell changed. In a
     /// world the change is asked of the world too, and pending until it
@@ -1631,8 +1648,8 @@ impl Cells {
         let Some(span) = reach.and_then(|reach| volumes.held(reach)) else {
             return false;
         };
-        // A box the world would not take is not made here either.
-        if span.size().iter().map(|&n| u64::from(n)).product::<u64>() > seat::CHANGE_CELLS {
+        // What the world would not take is not made here either.
+        if seat::is_too_large(volumes, gestures) {
             return false;
         }
         let before = volumes.cells(span);
@@ -2746,16 +2763,22 @@ impl Cells {
                     link.history = (link.history.0 + 1, 0);
                 }
             }
+            // Refused for its size, the change is let go; for any other why,
+            // there is none.
             Some(Waiting::TakeBack) => {
-                link.history = match landed {
-                    true => (link.history.0.saturating_sub(1), link.history.1 + 1),
-                    false => (0, link.history.1),
+                let (done, undone) = link.history;
+                link.history = match code {
+                    "" => (done.saturating_sub(1), undone + 1),
+                    "size" => (done.saturating_sub(1), undone),
+                    _ => (0, undone),
                 };
             }
             Some(Waiting::PutBack) => {
-                link.history = match landed {
-                    true => (link.history.0 + 1, link.history.1.saturating_sub(1)),
-                    false => (link.history.0, 0),
+                let (done, undone) = link.history;
+                link.history = match code {
+                    "" => (done + 1, undone.saturating_sub(1)),
+                    "size" => (done, undone.saturating_sub(1)),
+                    _ => (done, 0),
                 };
             }
             None => return false,
@@ -3448,7 +3471,8 @@ mod tests {
                 [
                     x + side / 2 - 1,
                     y + side - 1,
-                    stand.low + stand.height as i32 / 2,
+                    // As high as one change goes over half a plot.
+                    stand.low + 511,
                 ],
             );
             whole.apply(seat, &[Gesture::Create { span, paint: 0 }]);
@@ -3591,10 +3615,7 @@ mod tests {
             assert!((2..=far).contains(&near), "{near} trees near, {far} afar");
             // Half of it is cut, then it is left behind.
             let [x, y] = plot.map(|n| n << PLOT_BITS);
-            let half = Span::between(
-                [x, y, stand.low],
-                [x + 31, y + 31, stand.low + stand.height as i32 - 1],
-            );
+            let half = Span::between([x, y, stand.low], [x + 31, y + 31, stand.low + 511]);
             assert!((wood.cells).apply(seat, &[Gesture::Delete { span: half }]));
             wood.settle();
             assert!(wood.cleared() < near, "some stand again where it was cut");
