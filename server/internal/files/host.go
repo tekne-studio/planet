@@ -109,8 +109,8 @@ func (h *Host) Find(name string) Place {
 	}
 	h.mu.Lock()
 	defer h.mu.Unlock()
-	if _, there := h.there[name]; there || (!h.listed && named.MatchString(name)) {
-		return Place{URL: under(h.home.Base, name)}
+	if size, there := h.there[name]; there || (!h.listed && named.MatchString(name)) {
+		return Place{URL: under(h.home.Base, name), Bytes: size}
 	}
 	return Place{}
 }

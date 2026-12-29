@@ -102,6 +102,9 @@ func TestAWorldWhoseHostKeepsItsFiles(t *testing.T) {
 	if code, to := ask("HEAD", name); code != http.StatusOK || to != "" {
 		t.Fatalf("whether it is held is said here: %d %s", code, to)
 	}
+	if weighed, err := stay.Head(web.URL + "/files/" + name); err != nil || weighed.ContentLength != int64(len(model)) {
+		t.Fatalf("and what it weighs, with none of its bytes: %v %v", weighed, err)
+	}
 	for _, method := range []string{"GET", "HEAD"} {
 		if code, to := ask(method, unknown); code != http.StatusNotFound || to != "" {
 			t.Fatalf("%s of a file there is not is never sent on: %d %s", method, code, to)

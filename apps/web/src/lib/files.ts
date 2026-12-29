@@ -87,6 +87,16 @@ export async function isHeld(asset: Asset): Promise<boolean> {
 	return response.ok;
 }
 
+/**
+ * What an asset weighs, asked of the world, which says it with none of its
+ * bytes. One that does not say is read whole. Throws a `Refused`, `unreachable`.
+ */
+export async function lengthOf(asset: Asset, files: string): Promise<number> {
+	const response = await fetch(assetUrl(asset, '/files'), { method: 'HEAD', cache: 'no-store' }).catch(() => null);
+	const said = response?.ok ? Number(response.headers.get('content-length')) : 0;
+	return said > 0 ? said : (await download(asset, files)).size;
+}
+
 /** The bytes of an asset the world holds. Throws a `Refused`, `unreachable`, when it does not come whole. */
 export async function download(asset: Asset, files: string): Promise<Blob> {
 	const response = await fetch(assetUrl(asset, files)).catch(() => null);

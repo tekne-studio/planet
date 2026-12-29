@@ -6,6 +6,7 @@ import (
 	"log"
 	"net/http"
 	"os"
+	"strconv"
 
 	"github.com/tekne-studio/planet/server/internal/files"
 	"github.com/tekne-studio/planet/server/internal/world"
@@ -123,7 +124,7 @@ func (s *Server) held(w http.ResponseWriter, r *http.Request) {
 
 // file serves one file the world holds, or says where it is read. Its name is
 // its content, so a browser keeps it for good. A HEAD asks whether the world
-// holds it, and is answered here and never sent on: the place files are read
+// holds it, and what it weighs, and is answered here and never sent on: the place files are read
 // from may remember for long that it lacks one that is about to come.
 func (s *Server) file(w http.ResponseWriter, r *http.Request) {
 	name := r.PathValue("name")
@@ -132,6 +133,10 @@ func (s *Server) file(w http.ResponseWriter, r *http.Request) {
 	case place.URL != "" && r.Method == http.MethodHead:
 		if !s.files.Holds(name) {
 			http.NotFound(w, r)
+			return
+		}
+		if place.Bytes > 0 {
+			w.Header().Set("Content-Length", strconv.FormatInt(place.Bytes, 10))
 		}
 		return
 	case place.URL != "":

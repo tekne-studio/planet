@@ -2,7 +2,7 @@ import { describe, expect, test } from 'bun:test';
 import { readFileSync } from 'node:fs';
 import { Arriving, whole } from '$lib/arriving';
 import type { Seam } from '$lib/plugins/plugin';
-import { FORMAT, aloneFile, buildFile, filesOf, nameOf, openFile, sendOne } from './file';
+import { FORMAT, aloneFile, buildFile, buildHead, filesOf, nameOf, openFile, sendOne } from './file';
 import type { Copied } from './protocol';
 
 const copied: Copied = { cells: 9, parts: 2, cut: false, files: ['aa.webp', 'bb.png'], inside: [] };
@@ -22,7 +22,8 @@ function seamOf(...answers: [string, Record<string, unknown>][]) {
 			const answer = answers.length > 1 ? answers.shift()! : answers[0]!;
 			for (const hear of [...hearing]) hear(...answer);
 		},
-		read: async (asset) => new Blob([new Uint8Array(bytes[asset])])
+		read: async (asset) => new Blob([new Uint8Array(bytes[asset])]),
+		length: async (asset) => bytes[asset].length
 	} as Partial<Seam> as Seam;
 	return { seam, asked, hearing };
 }
@@ -34,6 +35,14 @@ describe('a copy saved to a file', () => {
 		expect([...new Uint8Array(await file.arrayBuffer())]).toEqual([0x89, 0x42, 0x4c, 0x44, 1, 2, 3, 4, 5]);
 		expect(asked).toEqual([['write', { lengths: [3, 2], whole: false }]]);
 		expect(hearing.size).toBe(0);
+	});
+
+	test('to be kept as a space is its head alone, and none of its files is read', async () => {
+		const { seam, asked } = seamOf(['written', { head: btoa('\x89BLD') }]);
+		seam.read = () => Promise.reject(new Error('read'));
+		const { head, files } = await buildHead(seam, copied);
+		expect([head.size, files]).toEqual([4, copied.files]);
+		expect(asked).toEqual([['write', { lengths: [3, 2], whole: false }]]);
 	});
 
 	test('is none when the engine refuses it', async () => {

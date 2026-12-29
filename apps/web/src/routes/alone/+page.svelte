@@ -129,6 +129,7 @@
 				owed = true;
 				return keep.upload(file);
 			},
+			length: async (asset) => (await keep.read(asset)).size,
 			holds: async (asset) => keep.holds(asset),
 			cover: covers((asset) => keep.read(asset)),
 			// No world names a page to bring one from: `spaces` says so.

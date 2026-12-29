@@ -2,7 +2,7 @@
 	import type { Snippet } from 'svelte';
 	import { Badge, Button, Icon, IconButton, Input, Panel, Side, Spinner } from '$lib/ds';
 	import { setAside, type Aside } from '$lib/aside';
-	import { download, give, isAsset, isHeld, upload } from '$lib/files';
+	import { download, give, isAsset, isHeld, lengthOf, upload } from '$lib/files';
 	import { t } from '$lib/i18n';
 	import { Refused, builds, type Link } from '$lib/instance';
 	import { forget, keep, keeps, kept } from '$lib/kept';
@@ -29,8 +29,9 @@
 	import Touch from './Touch.svelte';
 	import WorldBar from './WorldBar.svelte';
 	import { covers } from './judge';
+	import { wholeOf } from '$lib/spaces-view';
 	import Buttons from './Buttons.svelte';
-	import type { Brought, Keeping, Switched } from '$lib/plugins/plugin';
+	import type { Brought, Headed, Keeping, Switched } from '$lib/plugins/plugin';
 	import {
 		isPluginEvent,
 		lifeLine,
@@ -255,7 +256,8 @@
 		},
 		{
 			upload: (file) => upload(file, key),
-			read: (asset) => (isAsset(asset) && link ? download(asset, link.files) : Promise.reject(new Refused('unreachable'))),
+			read: (asset) => readFile(asset),
+			length: (asset) => (isAsset(asset) ? lengthOf(asset, link?.files ?? '/files') : Promise.reject(new Refused('unreachable'))),
 			holds: (asset) => (isAsset(asset) && link ? isHeld(asset) : Promise.reject(new Refused('unreachable'))),
 			cover: covers((cart) => (link ? download(cart, link.files) : Promise.reject(new Refused('unreachable')))),
 			space: bringSpace,
@@ -618,7 +620,7 @@
 	// svelte-ignore state_referenced_locally
 	let visiting = $state.raw<Visit | null>(
 		// The plugin that asked went with the page before: a file asked for in its place is given here.
-		aside && { format: aside.format, keep: aside, began: aside.who, done: (from) => from === 'file' && give(aside.file, `${title}.build`) }
+		aside && { format: aside.format, keep: aside, began: aside.who, done: (from) => from === 'file' && giveWhole(aside) }
 	);
 
 	/** The visits whose view is still there: the one open, and those left with a build still on its way. */
@@ -641,10 +643,20 @@
 		return from === 'file' ? null : from;
 	}
 
-	async function keepSpace(file: Blob, format: number): Promise<boolean> {
+	/** A file the world holds, wherever it has them read from. */
+	const readFile = (asset: string) => (isAsset(asset) ? download(asset, link?.files ?? '/files') : Promise.reject(new Refused('unreachable')));
+	const readNamed = (name: string) => readFile(`asset://${name}`);
+
+	/** A build given as a file, whole. One the world does not give is not given. */
+	async function giveWhole(build: Headed) {
+		const file = await wholeOf(build, readNamed).catch(() => null);
+		if (file) give(file, `${title}.build`);
+	}
+
+	async function keepSpace(build: Headed, format: number): Promise<boolean> {
 		// Seen as it is now, before a dialog stands over it.
 		const cover = (await view?.picture()) ?? null;
-		return (await visitSpaces(format, { file, cover })) === 'file';
+		return (await visitSpaces(format, { ...build, cover })) === 'file';
 	}
 
 	function leaveSpaces(from: FromVisit) {
@@ -662,7 +674,7 @@
 	/** The person enters again, and what they were keeping waits for them: as a file, where this browser keeps nothing. */
 	async function enterForSpaces(who: string) {
 		const { keep = null, format = 0 } = visiting ?? {};
-		if (keep && !(await setAside({ file: keep.file, cover: keep.cover, format, who }))) return endSpaces('file');
+		if (keep && !(await setAside({ ...keep, format, who }))) return endSpaces('file');
 		onspacesexpired?.();
 	}
 
@@ -751,6 +763,7 @@
 				token={spacesView.token}
 				format={visit.format}
 				keep={visit.keep}
+				read={readNamed}
 				began={visit.began}
 				onleave={leaveSpaces}
 				onover={() => (visits = visits.filter((other) => other !== visit))}

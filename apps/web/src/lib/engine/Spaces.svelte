@@ -6,7 +6,7 @@
 	import { viewAddress, WAITS, type Fit } from '$lib/framed';
 	import { t } from '$lib/i18n';
 	import type { Brought, Keeping } from '$lib/plugins/plugin';
-	import { helloSpaces, readSpaces } from '$lib/spaces-view';
+	import { fileSaid, helloSpaces, readsHeads, readSpaces, wholeOf } from '$lib/spaces-view';
 	import Framed from './Framed.svelte';
 
 	// Where a person brings a space of their own from, inside the world, or
@@ -23,6 +23,8 @@
 		format: number;
 		/** The build to be kept, and null where one is to be brought. */
 		keep: Keeping | null;
+		/** Reads a file of the build being kept, by its name. */
+		read: (name: string) => Promise<Blob>;
 		/** Who was keeping it before they entered again, as the view named them; null for one asked for now. */
 		began: string | null;
 		/** The one chosen, `file` for a file in place of one kept, or null for a dialog left. */
@@ -33,7 +35,7 @@
 		onexpired: (who: string) => void;
 	}
 
-	let { view, token, format, keep, began, onleave, onover, onexpired }: Props = $props();
+	let { view, token, format, keep, read, began, onleave, onover, onexpired }: Props = $props();
 
 	let open = $state(true);
 	let silent = $state(false);
@@ -56,9 +58,24 @@
 	const address = viewAddress(view, location.host, page.data.locale, theme.value);
 	const framed = $derived(address !== null && !silent);
 
-	function hear(data: unknown) {
+	/** A view that reads no heads waits for the whole build. One that cannot be read whole has the dialog say so. */
+	async function hello(ready: unknown) {
+		if (!keep) return helloSpaces(token, format, null, began);
+		const { cover } = keep;
+		if (readsHeads(ready)) return helloSpaces(token, format, { head: keep.head, cover }, began);
+		const file = await wholeOf(keep, read).catch(() => null);
+		if (!file) silent = true;
+		return helloSpaces(token, format, file && { file, cover }, began);
+	}
+
+	function hear(data: unknown, answer: (message: object) => void) {
 		const said = readSpaces(data);
 		if (!said) return;
+		if (said.type === 'want') {
+			// Only what the build being kept shows.
+			const asked = keep?.files.includes(said.name) ? read(said.name) : Promise.resolve(null);
+			return void asked.catch(() => null).then((file) => answer(fileSaid(said.name, file)));
+		}
 		if (coming) {
 			if (coming.over) return;
 			if (said.type === 'piece') coming.add(said.bytes);
@@ -77,7 +94,7 @@
 
 <Dialog bind:open title={t('engine.spaces')} large={framed} flush={framed} {fit}>
 	{#if framed && address}
-		<Framed {address} bind:fit title={t('engine.spaces')} hello={() => helloSpaces(token, format, keep, began)} onsay={hear} onsilent={() => (silent = true)} />
+		<Framed {address} bind:fit title={t('engine.spaces')} {hello} onsay={hear} onsilent={() => (silent = true)} />
 	{:else}
 		<Alert title={t('engine.spaces.failed.title')}>{t('engine.spaces.failed.body')}</Alert>
 	{/if}

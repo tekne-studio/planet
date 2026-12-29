@@ -9,7 +9,7 @@
 import type { Source } from '$lib/arriving';
 import { hashOf } from '$lib/files';
 import { Refused } from '$lib/instance';
-import type { AloneSeam, Seam } from '$lib/plugins/plugin';
+import type { AloneSeam, Headed, Seam } from '$lib/plugins/plugin';
 import { parseCopied, parseNeeds, parseRefused, parseWritten, type Copied, type Refusal } from './protocol';
 
 /** The latest format of build the engine reads, as its crate says it (`crates/buildfile`): the one a space may have to be brought. */
@@ -48,9 +48,24 @@ export interface Pieces {
 /** The pieces of what was copied, or of what was gathered, the `whole` of what is seen alone. Throws a `Refused`: `unreachable` when a file it shows could not be read. */
 async function pieces(seam: AloneSeam, copied: Copied, whole: boolean): Promise<Pieces> {
 	const files = await Promise.all(copied.files.map((name) => seam.read(`asset://${name}`)));
-	const lengths = files.map((file) => file.size);
+	const { head, at } = await written(
+		seam,
+		files.map((file) => file.size),
+		whole
+	);
+	return { head, at, files: new Map(copied.files.map((name, at) => [name, files[at]!])) };
+}
+
+/** The head of what was copied, which says how long each of its files is. */
+async function written(seam: AloneSeam, lengths: number[], whole: boolean): Promise<{ head: Blob; at: number | null }> {
 	const { head, at } = await ask(seam, ['write', { lengths, whole }], (kind, event) => (kind === 'written' ? parseWritten(event) : null), 'nothing');
-	return { head: new Blob([head]), at, files: new Map(copied.files.map((name, at) => [name, files[at]!])) };
+	return { head: new Blob([head]), at };
+}
+
+/** What was copied, by its head alone: its files stay where they are. Throws a `Refused`: `unreachable` when the world does not say what one weighs. */
+export async function buildHead(seam: Pick<Seam, 'command' | 'listen' | 'read' | 'length'>, copied: Copied): Promise<Headed> {
+	const lengths = await Promise.all(copied.files.map((name) => seam.length(`asset://${name}`)));
+	return { head: (await written(seam, lengths, false)).head, files: copied.files };
 }
 
 const joined = ({ head, files }: Pick<Pieces, 'head' | 'files'>) => new Blob([head, ...files.values()], { type: 'application/octet-stream' });

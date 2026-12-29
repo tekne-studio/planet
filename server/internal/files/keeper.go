@@ -41,6 +41,8 @@ type Keeper interface {
 type Place struct {
 	Path string
 	URL  string
+	// Bytes is what a file at an address weighs, 0 where nobody here knows.
+	Bytes int64
 }
 
 // Home says where a world's files go. Zero for a world that keeps them in its

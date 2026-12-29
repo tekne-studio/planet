@@ -39,6 +39,8 @@ export interface Seam {
 	 * world does not give it.
 	 */
 	read(asset: string): Promise<Blob>;
+	/** What a file the world holds weighs, by its name, with none of it read where the world says. Throws a `Refused`, `unreachable`. */
+	length(asset: string): Promise<number>;
 	/** Whether the world already holds a file, by its name. Throws a `Refused`, `unreachable`, when the world does not say. */
 	holds(asset: string): Promise<boolean>;
 	/**
@@ -71,12 +73,17 @@ export interface Seam {
 	 * same page, which says how it went. True when they would have a file in
 	 * its place. Only where the reading `spaces` says so.
 	 */
-	keep(file: Blob, format: number): Promise<boolean>;
+	keep(build: Headed, format: number): Promise<boolean>;
 }
 
-/** A build to keep as a space: the whole of it as a file, and a picture of it. */
-export interface Keeping {
-	file: Blob;
+/** A build of this world's by its head, which says all of it but the files it shows: those stay in the world, by their names, in the order they follow it. */
+export interface Headed {
+	head: Blob;
+	files: readonly string[];
+}
+
+/** A build to keep as a space, and a picture of it. */
+export interface Keeping extends Headed {
 	cover: Blob | null;
 }
 

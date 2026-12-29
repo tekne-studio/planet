@@ -14,7 +14,7 @@ export interface Hands {
 }
 
 /** What a page answers a plugin's seam with: the files, and the person's spaces. */
-export type Holdings = Pick<Seam, 'upload' | 'read' | 'holds' | 'cover' | 'space' | 'keep'>;
+export type Holdings = Pick<Seam, 'upload' | 'read' | 'length' | 'holds' | 'cover' | 'space' | 'keep'>;
 
 /** The readings that are the page's own to say; the rest the frame reads off the engine. */
 export type PageReads = Omit<Reads, 'touch' | 'palette' | 'anchors' | 'mode' | 'lent' | 'panel' | 'speed_mps' | 'altitude_m' | 'pace'>;

@@ -1,5 +1,5 @@
 import { expect, test } from 'bun:test';
-import { helloSpaces, readSpaces } from './spaces-view';
+import { fileSaid, helloSpaces, readsHeads, readSpaces, wholeOf } from './spaces-view';
 
 test('a space is brought in bytes, under its name', async () => {
 	const said = readSpaces({ v: 1, type: 'chosen', name: 'Sala', file: new Uint8Array([1, 2, 3]).buffer });
@@ -38,4 +38,14 @@ test('a space may come in pieces, which this page says it reads', () => {
 		{ v: 1, type: 'piece', bytes: 'https://elsewhere.example/a' }
 	])
 		expect(readSpaces(other)).toBeNull();
+});
+
+test('a view that reads heads asks for the files it lacks, and any other is given the whole', async () => {
+	expect(readsHeads({ v: 1, type: 'ready', heads: true })).toBe(true);
+	expect(readsHeads({ v: 1, type: 'ready' })).toBe(false);
+	expect(readSpaces({ v: 1, type: 'want', name: 'aa.png' })).toEqual({ type: 'want', name: 'aa.png' });
+	expect(fileSaid('aa.png', null)).toEqual({ v: 1, type: 'file', name: 'aa.png', file: null });
+	const build = { head: new Blob(['head']), files: ['b', 'c'] };
+	expect(await (await wholeOf(build, async (name) => new Blob([name]))).text()).toBe('headbc');
+	await expect(wholeOf(build, () => Promise.reject(new Error('gone')))).rejects.toThrow('gone');
 });

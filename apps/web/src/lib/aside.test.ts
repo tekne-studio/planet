@@ -1,7 +1,7 @@
 import { expect, test } from 'bun:test';
 import { setAside, takeAside, type Aside, type Shelf } from './aside';
 
-const build: Aside = { file: new Blob(['build']), cover: null, format: 4, who: 'ana' };
+const build: Aside = { head: new Blob(['build']), files: [], cover: null, format: 4, who: 'ana' };
 
 function tab() {
 	const held = new Map<string, string>();

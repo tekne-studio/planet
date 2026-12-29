@@ -15,10 +15,10 @@
 		title: string;
 		/** How much the view needs, as it last said; null for one that says none. */
 		fit?: Fit | null;
-		/** What the view is told once it is ready: what it may do in the person's name, and what it needs to know. */
-		hello: () => object;
-		/** A message of the view's, from its own window and origin. */
-		onsay: (data: unknown) => void;
+		/** What the view is told once it is ready, of what it said then: what it may do in the person's name, and what it needs to know. */
+		hello: (ready: unknown) => object | Promise<object>;
+		/** A message of the view's, from its own window and origin; `answer` says one back. */
+		onsay: (data: unknown, answer: (message: object) => void) => void;
 		/** The view did not say it is there. */
 		onsilent: () => void;
 	}
@@ -30,24 +30,29 @@
 
 	let frame: HTMLIFrameElement | undefined = $state();
 	let ready = $state(false);
+	/** Whether the view said it is there: what it is told may take longer to make ready. */
+	let heard = false;
 	/** Whether the view says its size: it does before it is ready. */
 	let fits = false;
 
 	onMount(() => {
 		const late = setTimeout(() => {
-			if (!ready) onsilent();
+			if (!heard) onsilent();
 		}, READY_MS);
 		return () => clearTimeout(late);
 	});
 
-	function hear(event: MessageEvent) {
+	const say = (message: object) => frame?.contentWindow?.postMessage(message, address.origin);
+
+	async function hear(event: MessageEvent) {
 		if (!frame?.contentWindow || event.source !== frame.contentWindow || event.origin !== address.origin) return;
 		const said = saidBy(event.data);
 		const asked = said && fitOf(said);
 		if (asked) return void ([fit, fits] = [asked, true]);
-		if (said?.type !== 'ready') return onsay(event.data);
+		if (said?.type !== 'ready') return onsay(event.data, say);
 		if (!fits) fit = null;
-		frame.contentWindow.postMessage(hello(), address.origin);
+		heard = true;
+		say(await hello(event.data));
 		ready = true;
 		// Hidden, it takes no focus: it is shown first.
 		void tick().then(() => frame?.focus());

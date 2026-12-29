@@ -43,7 +43,8 @@ export async function takeAside(tab: () => Tab = () => sessionStorage, on: Shelf
 		if (!name) return null;
 		const aside = await on.take(name, Date.now() - WAITS_MS);
 		tab().removeItem(NAME);
-		return aside;
+		// One that an earlier version of this page set aside is not read.
+		return aside?.head ? aside : null;
 	} catch {
 		return null;
 	}

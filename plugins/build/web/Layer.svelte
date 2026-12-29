@@ -6,7 +6,7 @@
 	import type { LayerProps } from '$lib/plugins/plugin';
 	import Panel from './Panel.svelte';
 	import Foot from './Foot.svelte';
-	import { buildFile, download, FORMAT, nameOf, openFile, type Along } from './file';
+	import { buildFile, buildHead, download, FORMAT, nameOf, openFile, type Along } from './file';
 	import { Following, type Follow } from './following';
 	import {
 		parseBrought,
@@ -167,27 +167,26 @@
 	}
 
 	async function save() {
-		await write('save', async (file) => download(await file, nameOf(new Date())));
+		await write('save', async (copied) => download(await buildFile(seam, copied), nameOf(new Date())));
 	}
 
 	/** Keeps the copy as a new space of the person's, or gives them the file they would have instead. */
 	function keep() {
-		return write('keep', async (building) => {
-			const file = await building;
-			if (await seam.keep(file, FORMAT)) download(file, nameOf(new Date()));
+		return write('keep', async (copied) => {
+			if (await seam.keep(await buildHead(seam, copied), FORMAT)) download(await buildFile(seam, copied), nameOf(new Date()));
 		});
 	}
 
 	function seeAlone() {
-		return write('save', (file) => openAlone(() => file));
+		return write('save', (copied) => openAlone(() => buildFile(seam, copied)));
 	}
 
-	/** Hands on the file of what was copied, the button waiting on it. */
-	async function write(what: 'save' | 'keep', hand: (file: Promise<Blob>) => Promise<void>) {
+	/** Hands on what was copied, the button waiting on it. */
+	async function write(what: 'save' | 'keep', hand: (copied: Copied) => Promise<void>) {
 		if (!copied) return;
 		[refused, failed, busy] = [null, null, what];
 		try {
-			await hand(buildFile(seam, copied));
+			await hand(copied);
 		} catch {
 			// What the engine refuses it says itself; the rest is a file the
 			// world did not give.
