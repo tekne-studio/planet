@@ -1,5 +1,5 @@
 /**
- * The files of a build that was kept, sent to the world one at a time, the
+ * The files of a build that was kept, sent to the world a few at a time, the
  * smallest first among those that are here, each said as it is there so the
  * item it shows may land. A world that cannot be reached or cannot keep a
  * file now is asked again, for a while. What will not go is set aside, and
@@ -23,6 +23,9 @@ export interface Follow {
 /** How long each try after a failed one waits, in milliseconds. After the last, it is for the person to ask. */
 const WAITS_MS = [1000, 2000, 4000, 8000, 15_000, 30_000];
 
+/** How many go at once: as many as a world hands on to its host. */
+const AT_ONCE = 2;
+
 const later = (ms: number) => new Promise<void>((go) => setTimeout(go, ms));
 
 /** What a code says: this file will not go, none goes until the person asks again, or not now. */
@@ -33,11 +36,17 @@ function meaning(code: string): 'never' | 'stop' | 'later' {
 
 export class Following {
 	#left = new Map<string, Carried>();
+	/** Those on their way now. */
+	readonly #under = new Set<string>();
 	/** Those that will not go. */
 	#aside = new Set<string>();
 	#done: (() => void)[] = [];
 	#count = 0;
 	#going = false;
+	/** One failed for now: no other sets out until its wait is over. */
+	#resting = false;
+	/** How many tries in a row failed. */
+	#failed = 0;
 	#over = false;
 
 	constructor(
@@ -71,7 +80,9 @@ export class Following {
 	again(): void {
 		if (this.#going) return;
 		this.#going = true;
-		void this.#send();
+		this.#failed = 0;
+		this.#tell();
+		this.#fill();
 	}
 
 	/** Sends only these from here on: the others are wanted no more. */
@@ -82,7 +93,7 @@ export class Following {
 			this.#aside.delete(name);
 			this.#count--;
 		}
-		if (this.#left.size === 0 && !this.#going) this.#release();
+		if (!this.#going) this.#fill();
 		this.#tell();
 	}
 
@@ -97,39 +108,56 @@ export class Following {
 		this.#release();
 	}
 
-	async #send(): Promise<void> {
-		let failed = 0;
-		this.#tell();
-		while (this.#left.size > 0 && !this.#over) {
-			const [name, file] = this.#next();
-			const code = await sendOne(this.seam, name, file).then(
-				() => null,
-				(error: unknown) => (error instanceof Refused ? error.code : 'unreachable')
-			);
-			if (this.#over) return;
-			const means = code === null ? 'here' : meaning(code);
-			if (means === 'here' || means === 'never') {
-				failed = 0;
-				// Wanted no more while it went, it is nobody's.
-				if (!this.#left.delete(name)) continue;
+	/** Has as many go as may, and ends once none is left. */
+	#fill(): void {
+		while (this.#going && !this.#resting && this.#under.size < AT_ONCE) {
+			const next = this.#next();
+			if (!next) break;
+			void this.#send(...next);
+		}
+		if (this.#left.size > 0 || this.#under.size > 0) return;
+		const went = this.#going;
+		this.#going = false;
+		this.#release();
+		if (went) this.#tell();
+	}
+
+	async #send(name: string, file: Carried): Promise<void> {
+		this.#under.add(name);
+		const failed = this.#failed;
+		const code = await sendOne(this.seam, name, file).then(
+			() => null,
+			(error: unknown) => (error instanceof Refused ? error.code : 'unreachable')
+		);
+		this.#under.delete(name);
+		if (this.#over) return;
+		const means = code === null ? 'here' : meaning(code);
+		if (means === 'here' || means === 'never') {
+			this.#failed = 0;
+			// Wanted no more while it went, it is nobody's.
+			if (this.#left.delete(name)) {
 				if (means === 'never') this.#aside.add(name);
 				else this.onhere(name);
 				this.#tell();
-			} else if (means === 'stop' || failed === WAITS_MS.length) {
-				this.#going = false;
-				return this.#tell();
-			} else await this.wait(WAITS_MS[failed++]!);
+			}
+		} else if (means === 'stop' || failed === WAITS_MS.length) {
+			this.#going = false;
+			this.#tell();
+		} else if (failed === this.#failed) {
+			// Two that set out together and failed are one failure.
+			this.#resting = true;
+			await this.wait(WAITS_MS[this.#failed++]!);
+			this.#resting = false;
+			if (this.#over) return;
 		}
-		this.#going = false;
-		this.#release();
-		this.#tell();
+		this.#fill();
 	}
 
 	/** The next to go: the smallest of those here or with the host, else the first to come, which is the first of its build. */
-	#next(): [string, Carried] {
-		const left = [...this.#left];
+	#next(): [string, Carried] | undefined {
+		const left = [...this.#left].filter(([name]) => !this.#under.has(name));
 		const here = left.filter(([, file]) => file.pass || file.here());
-		return here.length > 0 ? here.reduce((least, one) => (one[1].bytes < least[1].bytes ? one : least)) : left[0]!;
+		return here.length > 0 ? here.reduce((least, one) => (one[1].bytes < least[1].bytes ? one : least)) : left[0];
 	}
 
 	#clear(): void {

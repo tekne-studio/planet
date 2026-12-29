@@ -173,6 +173,10 @@ func TestAFileTheHostHasForSomebodyElseIsBroughtByAPass(t *testing.T) {
 	if left, _ := os.ReadDir(dir); len(left) != 0 {
 		t.Fatalf("the folder takes no copy: %v", left)
 	}
+	taker.says(http.StatusBadGateway)
+	if again, err := host.Bring(t.Context(), name, "a pass"); err != nil || again != kept {
+		t.Fatalf("one it holds is not asked for again: %v %v", again, err)
+	}
 	if _, err := host.Bring(t.Context(), "../x", "a pass"); !errors.Is(err, ErrNotThere) {
 		t.Fatalf("a name that is no file's is asked of nobody: %v", err)
 	}

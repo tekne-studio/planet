@@ -148,10 +148,10 @@ export async function filesOf(along: Along): Promise<Map<string, Blob>> {
 	return files;
 }
 
-/** Has this world hold a file a build brings, taken from its host where that has it and else sent, unless it holds it already. Throws a `Refused`: `lost` when the build stopped coming before the file did, `damaged` when it is not what its name says, or the world's code. */
+/** Has this world hold a file a build brings, taken from its host where that has it, and else sent, unless it holds it already. Throws a `Refused`: `lost` when the build stopped coming before the file did, `damaged` when it is not what its name says, or the world's code. */
 export async function sendOne(seam: Pick<Seam, 'holds' | 'bring' | 'upload'>, name: string, file: Carried): Promise<void> {
-	if (await seam.holds(`asset://${name}`)) return;
 	if (file.pass && (await seam.bring(`asset://${name}`, file.pass))) return;
+	if (await seam.holds(`asset://${name}`)) return;
 	const bytes = await file.read().catch((error: unknown) => {
 		throw error instanceof Refused && error.code === 'unreachable' ? new Refused('lost') : error;
 	});

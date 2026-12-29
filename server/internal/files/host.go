@@ -92,10 +92,14 @@ func (h *Host) Keep(ctx context.Context, content []byte) (Kept, bool, error) {
 }
 
 // Bring has the host copy a file it keeps for somebody else into this
-// world's, by the pass it gave them, and says what it weighs.
+// world's, by the pass it gave them, and says what it weighs. One the world
+// holds already is asked of nobody.
 func (h *Host) Bring(ctx context.Context, name, pass string) (Kept, error) {
 	if !named.MatchString(name) {
 		return Kept{}, ErrNotThere
+	}
+	if h.Holds(name) {
+		return Kept{Name: name, Bytes: h.weight(name)}, nil
 	}
 	select {
 	case h.turns <- struct{}{}:
@@ -118,6 +122,18 @@ func (h *Host) Bring(ctx context.Context, name, pass string) (Kept, error) {
 	defer h.mu.Unlock()
 	h.there[name] = said.Bytes
 	return Kept{Name: name, Bytes: said.Bytes}, nil
+}
+
+// weight is what a file the world holds weighs: 0 for one nobody can say.
+func (h *Host) weight(name string) int64 {
+	if path, held := h.folder.Path(name); held {
+		if info, err := os.Stat(path); err == nil {
+			return info.Size()
+		}
+	}
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	return h.there[name]
 }
 
 // Holds says whether the folder has a named file or the host is known to.

@@ -57,6 +57,31 @@ describe('the files of a build that was kept', () => {
 		expect(done).toBe(1);
 	});
 
+	test('go two at once and no more, and a long one holds up none of the others', async () => {
+		const going = new Map<string, () => void>();
+		let most = 0;
+		const seam = {
+			holds: async () => false,
+			upload: async () => 'asset://none',
+			bring: (asset: string) =>
+				new Promise<boolean>((done) => {
+					const name = asset.slice('asset://'.length);
+					going.set(name, () => done(going.delete(name)));
+					most = Math.max(most, going.size);
+				})
+		};
+		const here: string[] = [];
+		const following = new Following(seam, (name) => here.push(name));
+		following.add(new Map([...build({ film: 1, a: 2, b: 3, c: 4 })].map(([name, file]) => [name, { ...file, pass: 'good' }])));
+		for (const name of ['a', 'b', 'c', 'film']) {
+			expect(following.now?.stopped).toBe(false);
+			going.get(name)!();
+			await settled();
+		}
+		expect([here, most]).toEqual([['a', 'b', 'c', 'film'], 2]);
+		expect(following.now).toBeNull();
+	});
+
 	test('one the world holds already is said to be there, and not sent', async () => {
 		const { following, tries, here } = world();
 		following.add(build({ a: 1 }));
@@ -68,11 +93,12 @@ describe('the files of a build that was kept', () => {
 	});
 
 	test('are asked again while the world cannot take them, and then wait for the person', async () => {
-		const { following, tries, waits, here } = world({ a: Array(9).fill('unreachable') });
+		const down = () => Array(9).fill('unreachable');
+		const { following, tries, waits, here } = world({ a: down(), b: down() });
 		let done = 0;
 		following.add(build({ a: 1, b: 2 }), () => done++);
 		await settled();
-		expect(tries).toHaveLength(7);
+		expect(tries).toHaveLength(14);
 		expect(waits).toEqual([1000, 2000, 4000, 8000, 15_000, 30_000]);
 		expect(following.now).toEqual({ count: 2, come: 0, stopped: true, again: true });
 		expect(done).toBe(0);
@@ -87,11 +113,12 @@ describe('the files of a build that was kept', () => {
 		const { following, tries, waits } = world({ b: ['key'] });
 		following.add(build({ a: 1, b: 2, c: 3 }));
 		await settled();
-		expect([tries, waits]).toEqual([['a', 'b'], []]);
-		expect(following.now).toEqual({ count: 3, come: 1, stopped: true, again: true });
+		// c had set out as a landed.
+		expect([tries, waits]).toEqual([['a', 'b', 'c'], []]);
+		expect(following.now).toEqual({ count: 3, come: 2, stopped: true, again: true });
 		following.again();
 		await settled();
-		expect(tries).toEqual(['a', 'b', 'b', 'c']);
+		expect(tries).toEqual(['a', 'b', 'c', 'b']);
 		expect(following.now).toBeNull();
 	});
 
@@ -119,7 +146,7 @@ describe('the files of a build that was kept', () => {
 		following.add(build({ a: 1, b: 2, c: 3 }));
 		following.only(new Set(['c']));
 		await settled();
-		expect(tries).toEqual(['a', 'c']);
+		expect(tries).toEqual(['a', 'b', 'c']);
 		expect(here).toEqual(['c']);
 		expect(following.now).toBeNull();
 	});
@@ -129,6 +156,6 @@ describe('the files of a build that was kept', () => {
 		following.add(build({ a: 1, b: 2 }));
 		following.stop();
 		await settled();
-		expect([tries, here]).toEqual([['a'], []]);
+		expect([tries, here]).toEqual([['a', 'b'], []]);
 	});
 });
