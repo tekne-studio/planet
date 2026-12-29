@@ -14,7 +14,8 @@
 //! A picture that moves (`Media::moves`) is a poster far and mid, and near
 //! and in view it plays: its original is not fetched as pixels but opened by
 //! the shell ([`Moving`]), which decodes it and writes every frame into a
-//! texture the renderer holds, so the engine never sees a frame. It is a
+//! texture the renderer holds, so the engine never sees a frame. Until the
+//! first of them, and whenever it does not play, it is its poster. It is a
 //! live picture, in the budget it shares with the cabinets' games
 //! ([`crate::live`]): a few play at once, the tallest on the screen first;
 //! one unwanted for a second is closed, and its poster stays.
@@ -238,19 +239,21 @@ impl Pictures {
         shown.seen = frame;
         let showing = shown.level;
         // A picture that moves plays whenever it is in view, or heard, the
-        // budget allowing: its thumb is its poster, for out of view and over
-        // budget.
-        let wanted = if moving && (in_view || audible) {
+        // budget allowing.
+        let plays = moving && (in_view || audible);
+        // Its original is resident only while the shell plays it.
+        let wanted = if plays && self.resident.contains_key(&media.full) {
             Level::Full
         } else if !in_view {
             Level::Thumb
         } else if media.moves() {
-            // A still of what moves: its posters alone, never the file.
+            // A still of what moves, or what stands for it until it plays:
+            // its posters alone, never the file.
             pick(media, showing, px).min(Level::Low)
         } else {
             pick(media, showing, px)
         };
-        if wanted == Level::Full && media.moves() {
+        if plays {
             match eye_on {
                 true => live.want_first(Source::Moving(media.full), px),
                 false => live.want(Source::Moving(media.full), px),
@@ -350,16 +353,13 @@ impl Pictures {
     }
 
     /// Asks for a level nobody has asked for yet, while there is room in
-    /// flight. A level wanted and not asked for is asked for next frame. The
-    /// original of a picture that moves is not fetched: it is opened live
-    /// ([`Pictures::draw`]).
+    /// flight. A level wanted and not asked for is asked for next frame.
     fn want(&mut self, media: &Media, level: Level, requests: &mut Requests) {
         let id = media.id(level);
-        if (media.moves() && level == Level::Full)
-            || self
-                .failed
-                .get(&id)
-                .is_some_and(|&failed| self.frame.saturating_sub(failed) < RETRY_FRAMES)
+        if self
+            .failed
+            .get(&id)
+            .is_some_and(|&failed| self.frame.saturating_sub(failed) < RETRY_FRAMES)
         {
             return;
         }
@@ -997,6 +997,65 @@ mod tests {
         assert_eq!(pictures.heard()[0].volume, 0.5);
     }
 
+    /// Four films in view and room for three: the one left out is its
+    /// poster, and so is each of the others until its first frame.
+    #[test]
+    fn a_film_that_does_not_play_shows_its_poster() {
+        let films: Vec<Media> = (0..4u8)
+            .map(|n| Media {
+                thumb: id(100 + n),
+                low: id(110 + n),
+                full: id(120 + n),
+                kind: ImageKind::Mp4,
+                ..moving()
+            })
+            .collect();
+        let mut pictures = Held::default();
+        let mut requests = Requests::default();
+        // The first is the farthest, so the one with no place.
+        let draw = |pictures: &mut Held, requests: &mut Requests| -> Vec<Option<PictureId>> {
+            let shown = (films.iter().zip([2.3, 2.0, 2.0, 2.0]))
+                .map(|(film, apart)| {
+                    let placed = placed(ahead(apart), 0.0);
+                    pictures
+                        .draw(film, placed, &screen(1000.0), requests)
+                        .picture
+                })
+                .collect();
+            pictures.end_frame();
+            shown
+        };
+        assert_eq!(draw(&mut pictures, &mut requests), [None; 4]);
+        let asked: Vec<_> = requests.drain().into_iter().map(|r| r.path).collect();
+        assert_eq!(
+            asked,
+            films.iter().map(|f| f.name(Level::Low)).collect::<Vec<_>>(),
+            "the poster of each, and no film as pixels"
+        );
+        for film in &films {
+            pictures.arrived(film.low, Ok(pixels(1024, 682))).unwrap();
+        }
+        let posters: Vec<_> = (films.iter())
+            .map(|film| Some(pictures.resident[&film.low].id))
+            .collect();
+        assert_eq!(draw(&mut pictures, &mut requests), posters, "on their way");
+
+        let opened = pictures.drain_moving();
+        assert_eq!(opened.len(), 3);
+        for order in opened {
+            let Moving::Open { picture, .. } = order else {
+                panic!("none closes");
+            };
+            pictures.opened(picture, Ok((320, 240))).unwrap();
+        }
+        let shown = draw(&mut pictures, &mut requests);
+        assert_eq!(shown[0], posters[0], "with no place, still its poster");
+        for (film, shown) in films.iter().zip(&shown).skip(1) {
+            assert_eq!(*shown, Some(pictures.resident[&film.full].id), "it plays");
+        }
+        assert!(requests.drain().is_empty(), "nothing is asked for twice");
+    }
+
     #[test]
     fn past_the_play_distance_a_moving_picture_is_a_still() {
         let mut pictures = Held::default();
@@ -1045,7 +1104,8 @@ mod tests {
             &mut requests,
         );
         pictures.end_frame();
-        assert!(requests.drain().is_empty());
+        let asked: Vec<_> = requests.drain().into_iter().map(|r| r.path).collect();
+        assert_eq!(asked, [small.name(Level::Thumb)], "its poster meanwhile");
         assert!(matches!(
             pictures.drain_moving().as_slice(),
             [Moving::Open { .. }]
@@ -1062,10 +1122,13 @@ mod tests {
         pictures.end_frame();
         assert_eq!(requests.drain()[0].path, m.name(Level::Thumb));
         assert!(pictures.drain_moving().is_empty());
-        // Near: the original is opened, not fetched.
+        // Near: the original is opened, not fetched, and a poster as fine as
+        // it is seen stands for it meanwhile.
         pictures.draw(&m, placed(ahead(0.5), 0.0), &screen(2000.0), &mut requests);
-        assert!(
-            requests.drain().is_empty(),
+        let asked: Vec<_> = requests.drain().into_iter().map(|r| r.path).collect();
+        assert_eq!(
+            asked,
+            [m.name(Level::Low)],
             "the original is never asked as pixels"
         );
         assert!(
