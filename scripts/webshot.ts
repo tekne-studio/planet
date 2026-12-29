@@ -16,7 +16,7 @@
 //   bun run webshot --drive found.txt,walk.txt   (one after the other)
 //   bun run webshot --drive walk.txt --mp4 out/walk.mp4   (a film of them, with the time on it)
 //   bun run webshot --drive walk.txt --enter 'mundos agent enter box trial'   (opens the address this command prints, a secret, and asks it anew at each `enter`)
-//   bun run webshot --drive walk.txt --file house.build   (what a `file` step gives the page)
+//   bun run webshot --drive walk.txt --file house.build   (what a `file` step gives the page, and whose media a `media` step waits for)
 //   bun run webshot --flora out/flora   (what plants cost the browser's frame, where `bun run shot --flora` stood: scripts/flora.ts)
 //   bun run webshot --flora out/flora --software   (the same on SwiftShader, the CPU standing in for a GPU)
 import { mkdirSync } from 'node:fs';
@@ -192,7 +192,7 @@ if (script) {
 			if (text) print(`          ${text}`);
 		},
 		enter: open,
-		answered: (part) => [...came].filter((url) => url.includes(part)).length,
+		answered: () => came,
 		chooser: () => {
 			const input = chooser;
 			chooser = null;

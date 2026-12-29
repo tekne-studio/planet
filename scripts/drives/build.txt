@@ -145,7 +145,7 @@ say "A construção está lá: andar até ela"
 key ShiftLeft+KeyW 6
 wait 2
 # The model, the two films and the picture: a file that is asked for by nobody near is not there to be seen.
-answered "/files/" 4 60
+media 4 60
 say "E as mídias também"
 wait 5
 shot anew

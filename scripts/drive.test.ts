@@ -1,5 +1,5 @@
 import { expect, test } from 'bun:test';
-import { keyOf, same, steps } from './drive';
+import { keyOf, mediaOf, same, steps } from './drive';
 import { CLOCK, clock, reel } from './film';
 
 const only = (line: string) => steps(line)[0].step;
@@ -13,7 +13,7 @@ test('a script is read a line at a time, and what is no step is an error that na
 		{ does: 'key', codes: ['ShiftLeft', 'KeyW'], seconds: 2 }
 	]);
 	expect(only('click 640 360')).toEqual({ does: 'point', x: 640, y: 360 });
-	expect(only('answered "/files/" 11')).toEqual({ does: 'answered', part: '/files/', count: 11, seconds: 60 });
+	expect(only('media 11')).toEqual({ does: 'media', count: 11, seconds: 60 });
 	expect(only('enter')).toEqual({ does: 'enter' });
 	expect(only('look 300 -40')).toEqual({ does: 'look', x: 300, y: -40 });
 	for (const [wrong, line] of [
@@ -31,6 +31,18 @@ test('a key is said as the browser says it', () => {
 	expect(keyOf('Digit6')).toEqual({ key: '6', number: 54, bit: 0 });
 	expect(keyOf('ShiftRight')).toEqual({ key: 'Shift', number: 16, bit: 8 });
 	expect(() => keyOf('Shift')).toThrow('no key');
+});
+
+test('a file of a build is known by its name, wherever it is read from', () => {
+	const [one, two, other] = ['a', 'b', 'c'].map((digit) => digit.repeat(64));
+	const got = [
+		`https://world.example/files/${one}.png`,
+		`https://store.example/planets/w1/${one}.png`,
+		`https://store.example/planets/w1/${two}.mp4?at=0`,
+		`https://world.example/files/${other}.glb`,
+		'https://world.example/'
+	];
+	expect(mediaOf(`\x89BLD ${one}.png ${two}.mp4`, got)).toEqual(new Set([one, two]));
 });
 
 test('a name is the same however the style writes it', () => {

@@ -19,14 +19,14 @@
 //   say "Now we build"      what the film says under the page from here on; "" for nothing
 //   took "In hand: {s} s"   says how long it was since the last click, and prints it
 //   enter                   leaves and comes in anew, by the address `--enter` gives, nothing of the site's cached
-//   answered "/files/" 4    waits until so many addresses with this in them answered, since the page was entered
+//   media 4                 waits until the page got so many of the files `--file` brings, since it was entered
 //   # a line for whoever reads
 import type { Chrome } from './chrome';
 
 export type Step =
 	| { does: 'keep'; name: string; value: string }
 	| { does: 'until' | 'gone' | 'ready' | 'click'; name: string; seconds: number }
-	| { does: 'answered'; part: string; count: number; seconds: number }
+	| { does: 'media'; count: number; seconds: number }
 	| { does: 'enter' }
 	| { does: 'point' | 'look'; x: number; y: number }
 	| { does: 'key'; codes: string[]; seconds: number }
@@ -55,8 +55,8 @@ const LINES: [RegExp, (...words: string[]) => Step][] = [
 		})
 	],
 	[
-		RegExp(`^answered (${NAME}) (\\d+)(?: (\\d+))?$`),
-		(part, count, seconds) => ({ does: 'answered', part: text(part), count: Number(count), seconds: Number(seconds ?? LONGEST) })
+		/^media (\d+)(?: (\d+))?$/,
+		(count, seconds) => ({ does: 'media', count: Number(count), seconds: Number(seconds ?? LONGEST) })
 	],
 	[/^enter$/, () => ({ does: 'enter' })],
 	[
@@ -157,6 +157,16 @@ const IN_SIGHT = `function () {
 
 const LOOK_STEPS = 20;
 
+/**
+ * Which files of a build are at these addresses. A file is named by the hash of
+ * its bytes, and a build says the names of those it brings: so it is known
+ * wherever it is read from, a world or the store behind it.
+ */
+export function mediaOf(build: string, addresses: Iterable<string>): Set<string> {
+	const names = [...addresses].flatMap((address) => new URL(address).pathname.match(/[0-9a-f]{64}(?=\.\w+$)/) ?? []);
+	return new Set(names.filter((name) => build.includes(name)));
+}
+
 /** What a script needs of the browser its page is in. */
 export type Stage = {
 	/** The pages framed from other sites, each a target of its own: its session, by the frame it fills. */
@@ -171,8 +181,8 @@ export type Stage = {
 	say(text: string): void;
 	/** Comes in anew. */
 	enter(): Promise<void>;
-	/** How many addresses with `part` in them answered since the page was entered. */
-	answered(part: string): number;
+	/** Every address that answered since the page was entered, with no error. */
+	answered(): Iterable<string>;
 	/** The input whose chooser opened last, once; null while none did. */
 	chooser(): number | null;
 };
@@ -361,11 +371,14 @@ export function driver({ send }: Pick<Chrome, 'send'>, stage: Stage) {
 				if (error) throw new Error(`the chooser did not take the file: ${error.message}`);
 				return send('Page.setInterceptFileChooserDialog', { enabled: false });
 			}
-			case 'answered':
+			case 'media': {
+				if (!stage.file) throw new Error('media are those of a file: say which with --file');
+				const build = Buffer.from(await Bun.file(stage.file).arrayBuffer()).toString('latin1');
 				return until(async () => {
-					const came = stage.answered(step.part);
-					return came >= step.count ? null : `${came} of ${step.count} answered with "${step.part}"`;
+					const came = mediaOf(build, stage.answered()).size;
+					return came >= step.count ? null : `the page got ${came} of the file's media, not ${step.count}`;
 				}, step.seconds);
+			}
 			case 'enter':
 				return stage.enter();
 			case 'say':
