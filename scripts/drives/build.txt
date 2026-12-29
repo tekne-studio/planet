@@ -1,0 +1,151 @@
+# A build from a file, tried and kept, copied into the person's own spaces and
+# brought from there, and all of it there for one who comes in anew. The page
+# is in Portuguese (--lang pt-BR), whoever comes in builds there, nothing is
+# built around where they stand, and they keep no space copied from this world
+# yet. The file is --file's, with four media or more in it.
+until "Construir · B" 120
+gone "Colocando você no mundo"
+wait 2
+
+say "Trazer uma construção de um arquivo"
+click "Construir · B"
+wait 1
+key Digit6
+wait 1
+click "Trazer"
+wait 1
+file "De um arquivo"
+until "Colocar construção" 120
+took "Do arquivo à mão: {s} segundos"
+ready "Colocar" 120
+took "Do arquivo até poder colocar: {s} segundos"
+wait 2
+say "Levar para a frente, 130 blocos"
+click "Mover, em blocos X"
+wait 0.5
+type "130"
+key Enter
+wait 3
+shot hand
+say "Colocar"
+ready "Colocar" 120
+click "Colocar"
+until "Ajustar"
+wait 3
+say "Andar e olhar, antes de decidir"
+key ShiftLeft+KeyW 3
+wait 2
+shot tried
+key ShiftLeft+KeyS 3
+wait 1
+
+say "Ajustar: ainda dá para mover, 30 blocos para o lado"
+click "Ajustar"
+until "Colocar construção"
+wait 2
+click "Mover, em blocos Y"
+wait 0.5
+type "30"
+key Enter
+wait 3
+say "Colocar de novo"
+ready "Colocar" 120
+click "Colocar"
+until "Confirmar"
+wait 3
+say "Confirmar: as mídias chegam com a construção já de pé"
+click "Confirmar"
+wait 2
+gone "Trazendo as mídias*" 900
+gone "*não vieram.*"
+gone "*não veio.*"
+wait 4
+shot kept
+
+say "Copiar o que está em volta"
+click "128 m"
+wait 1
+click "Copiar"
+wait 1
+ready "Copiar" 120
+gone "Uma construção passa deste alcance*" 1
+wait 2
+say "Guardar nos seus spaces"
+click "Guardar"
+wait 1
+click "Guardar nos seus spaces"
+until "Guardado nos seus spaces" 900
+took "Guardado em {s} segundos"
+wait 3
+shot space
+click "Voltar ao planeta"
+wait 2
+
+say "Desfazer: sai inteira"
+click "Desfazer · Ctrl Z"
+wait 4
+shot undone
+
+say "Trazer dos seus spaces"
+click "Trazer"
+wait 1
+click "Dos seus spaces"
+until "Trazer De *" 60
+wait 3
+click "Trazer De *"
+until "Colocar construção" 300
+took "Do space à mão: {s} segundos"
+ready "Colocar" 120
+took "Do space até poder colocar: {s} segundos"
+wait 2
+click "Mover, em blocos X"
+wait 0.5
+type "130"
+key Enter
+wait 3
+say "Colocar"
+ready "Colocar" 120
+click "Colocar"
+until "Ajustar"
+wait 3
+say "Andar e olhar, antes de decidir"
+key ShiftLeft+KeyW 3
+wait 2
+key ShiftLeft+KeyS 3
+wait 1
+say "Ajustar: ainda dá para mover, 30 blocos para o outro lado"
+click "Ajustar"
+until "Colocar construção"
+wait 2
+click "Mover, em blocos Y"
+wait 0.5
+type "-30"
+key Enter
+wait 3
+say "Colocar de novo"
+ready "Colocar" 120
+click "Colocar"
+until "Confirmar"
+wait 3
+say "Confirmar"
+click "Confirmar"
+wait 2
+gone "Trazendo as mídias*" 900
+gone "*não vieram.*"
+gone "*não veio.*"
+wait 4
+shot again
+
+say "Sair e entrar de novo, sem nada guardado no navegador"
+enter
+until "Construir · B" 120
+gone "Colocando você no mundo"
+wait 5
+say "A construção está lá: andar até ela"
+key ShiftLeft+KeyW 6
+wait 2
+# The model, the two films and the picture: a file that is asked for by nobody near is not there to be seen.
+answered "/files/" 4 60
+say "E as mídias também"
+wait 5
+shot anew

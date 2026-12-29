@@ -1,0 +1,17 @@
+# Founds a world nobody chose a planet for yet, on flat ground, dry and with
+# room to build. The page is in Portuguese (--lang pt-BR), and whoever comes
+# in is an admin there.
+say "Escolher o planeta"
+until "Fundar o mundo" 120
+wait 2
+click "Semente"
+type "254ece8d83bf6563"
+key Enter
+gone "Colocando você no mundo"
+wait 4
+say "Fundar o mundo"
+click "Fundar o mundo"
+gone "Fundar este mundo"
+until "Construir · B" 120
+gone "Colocando você no mundo"
+wait 3

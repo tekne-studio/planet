@@ -7,8 +7,11 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
 export interface Chrome {
-	/** Asks the page: a command that fails answers its error in place of a result. */
-	send(method: string, params?: object): Promise<any>;
+	/**
+	 * Asks the page, or a target attached to it by its `session`: a command that
+	 * fails answers its error in place of a result.
+	 */
+	send(method: string, params?: object, session?: string): Promise<any>;
 	/** Asks the browser itself, past its pages, and waits for no answer. */
 	browser(method: string): Promise<void>;
 	/** The process its pages draw through; null while there is none. */
@@ -118,10 +121,10 @@ export async function openChrome(asked: {
 		whole.send(JSON.stringify({ id: 1, method }));
 	};
 	return {
-		send: (method, params = {}) =>
+		send: (method, params = {}, sessionId) =>
 			new Promise((done) => {
 				waiting.set(++sent, done);
-				socket.send(JSON.stringify({ id: sent, method, params }));
+				socket.send(JSON.stringify({ id: sent, method, params, sessionId }));
 			}),
 		browser,
 		gpu() {
@@ -140,13 +143,13 @@ export async function openChrome(asked: {
 }
 
 /** Prints what a page says: its console, its exceptions and the browser's own log. */
-export function said(method: string, params: any) {
+export function said(method: string, params: any, print: (line: string) => void = console.log) {
 	if (method === 'Runtime.consoleAPICalled') {
 		const text = params.args.map((arg: any) => arg.value ?? arg.description ?? '').join(' ');
-		console.log(`[${params.type}] ${text}`);
+		print(`[${params.type}] ${text}`);
 	} else if (method === 'Runtime.exceptionThrown') {
-		console.log(`[exception] ${JSON.stringify(params.exceptionDetails)}`);
+		print(`[exception] ${JSON.stringify(params.exceptionDetails)}`);
 	} else if (method === 'Log.entryAdded') {
-		console.log(`[${params.entry.level}] ${params.entry.text}`);
+		print(`[${params.entry.level}] ${params.entry.text}`);
 	}
 }
