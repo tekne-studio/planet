@@ -1,7 +1,8 @@
 import { describe, expect, test } from 'bun:test';
 import { readFileSync } from 'node:fs';
+import { Arriving, whole } from '$lib/arriving';
 import type { Seam } from '$lib/plugins/plugin';
-import { FORMAT, aloneFile, buildFile, nameOf, openFile, send } from './file';
+import { FORMAT, aloneFile, buildFile, filesOf, nameOf, openFile, send } from './file';
 import type { Copied } from './protocol';
 
 const copied: Copied = { cells: 9, parts: 2, cut: false, files: ['aa.webp', 'bb.png'], inside: [] };
@@ -86,18 +87,30 @@ describe('a build opened from a file', () => {
 
 	test('is read by its head, and brings the files inside', async () => {
 		const { seam, heads } = reading();
-		const { copied, along } = await openFile(seam, file([1, 2, 3]));
+		const { copied, along } = await openFile(seam, whole(file([1, 2, 3])));
 		expect(heads).toEqual([48, 100]);
 		expect(copied.cells).toBe(9);
-		expect([...new Uint8Array(await along.get(name)!.arrayBuffer())]).toEqual([1, 2, 3]);
+		expect(along.get(name)!.bytes).toBe(3);
+		expect([...new Uint8Array(await (await filesOf(along)).get(name)!.arrayBuffer())]).toEqual([1, 2, 3]);
 	});
 
-	test('is refused with a file inside that is not what its name says', async () => {
-		await expect(openFile(reading().seam, file([1, 2, 4]))).rejects.toThrow('damaged');
+	test('is read before the files inside are here', async () => {
+		const coming = new Arriving(103);
+		coming.add(new ArrayBuffer(100));
+		const { copied, along } = await openFile(reading().seam, coming);
+		expect(copied.cells).toBe(9);
+		const read = along.get(name)!.read();
+		coming.add(new Uint8Array([1, 2, 3]).buffer);
+		expect((await read).size).toBe(3);
+	});
+
+	test('gives no file inside that is not what its name says', async () => {
+		const { along } = await openFile(reading().seam, whole(file([1, 2, 4])));
+		await expect(filesOf(along)).rejects.toThrow('damaged');
 	});
 
 	test('sends the world only what it does not hold', async () => {
-		const along = new Map([[name, file([1])]]);
+		const along = new Map([[name, { bytes: 1, read: async () => file([1]) }]]);
 		const sent: string[] = [];
 		await send(reading(sent, true).seam, along);
 		expect(sent).toEqual([]);

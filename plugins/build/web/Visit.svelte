@@ -1,9 +1,10 @@
 <script lang="ts">
+	import { whole } from '$lib/arriving';
 	import { Alert, Bar, IconButton } from '$lib/ds';
 	import { Refused } from '$lib/instance';
 	import type { VisitProps } from '$lib/plugins/plugin';
 	import { onMount } from 'svelte';
-	import { openFile, seeAlone } from './file';
+	import { filesOf, openFile, seeAlone } from './file';
 	import { parseRefused, type Refusal } from './protocol';
 	import { t } from './words';
 
@@ -19,8 +20,8 @@
 
 	onMount(async () => {
 		try {
-			const { along } = await openFile(seam, file);
-			for (const [name, held] of along) give(name, held);
+			const { along } = await openFile(seam, whole(file));
+			for (const [name, held] of await filesOf(along)) give(name, held);
 			await seeAlone(seam);
 		} catch (error) {
 			failed = parseRefused({ reason: error instanceof Refused ? error.code : 'damaged' }) ?? 'damaged';

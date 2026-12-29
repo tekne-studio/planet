@@ -1,9 +1,9 @@
 import { expect, test } from 'bun:test';
-import { readSpaces } from './spaces-view';
+import { helloSpaces, readSpaces } from './spaces-view';
 
 test('a space is brought in bytes, under its name', async () => {
 	const said = readSpaces({ v: 1, type: 'chosen', name: 'Sala', file: new Uint8Array([1, 2, 3]).buffer });
-	if (said?.type !== 'chosen') throw new Error('not heard');
+	if (said?.type !== 'chosen' || !('file' in said)) throw new Error('not heard');
 	expect(said.name).toBe('Sala');
 	expect([...new Uint8Array(await said.file.arrayBuffer())]).toEqual([1, 2, 3]);
 });
@@ -24,4 +24,18 @@ test('an address in place of the bytes, or any other word, says nothing', () => 
 
 test('a build not kept may be asked for as a file', () => {
 	expect(readSpaces({ v: 1, type: 'close', reason: 'file' })).toEqual({ type: 'close', reason: 'file' });
+});
+
+test('a space may come in pieces, which this page says it reads', () => {
+	expect(helloSpaces('a.b.c', 1, null, null).pieces).toBe(true);
+	expect(readSpaces({ v: 1, type: 'chosen', name: 'Sala', bytes: 9 })).toEqual({ type: 'chosen', name: 'Sala', bytes: 9 });
+	const bytes = new ArrayBuffer(3);
+	expect(readSpaces({ v: 1, type: 'piece', bytes })).toEqual({ type: 'piece', bytes });
+	expect(readSpaces({ v: 1, type: 'close', reason: 'lost' })).toEqual({ type: 'close', reason: 'lost' });
+	for (const other of [
+		{ v: 1, type: 'chosen', name: 'Sala', bytes: 0 },
+		{ v: 1, type: 'chosen', name: 'Sala', bytes: 1.5 },
+		{ v: 1, type: 'piece', bytes: 'https://elsewhere.example/a' }
+	])
+		expect(readSpaces(other)).toBeNull();
 });

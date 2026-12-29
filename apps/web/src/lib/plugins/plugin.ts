@@ -4,6 +4,7 @@
  * plugin's own name.
  */
 import type { Component } from 'svelte';
+import type { Source } from '$lib/arriving';
 import type { IconName } from '$lib/ds';
 import type { Anchor, CabinetTemplate, CartridgeCover, Command, Mode, PeerInfo } from '$lib/engine';
 import type { Place } from '$lib/space';
@@ -59,8 +60,8 @@ export interface Seam {
 	cover(cart: string): Promise<CartridgeCover | null>;
 	/**
 	 * Opens the page the world names for it, for the person to choose a
-	 * space of their own, and resolves to its build: null when they leave
-	 * with none. `format` is the latest a build read here may have, so one
+	 * space of their own, and resolves to its build, which may still be on
+	 * its way: null when they leave with none. `format` is the latest a build read here may have, so one
 	 * later than it is shown as such and not chosen. Only where the reading
 	 * `spaces` says so.
 	 */
@@ -83,8 +84,8 @@ export interface Keeping {
 export interface Brought {
 	/** Empty for one its owner has not named. */
 	name: string;
-	/** Its whole build, as a file. */
-	file: Blob;
+	/** Its build, read as it comes. */
+	file: Source;
 }
 
 /** The seam of a plugin's view of a file alone: no world to ask, so what it reads is the files the page keeps. */

@@ -3,8 +3,10 @@
  * parts show are read from the world and follow it, byte for byte, so the
  * file opens with no world alive. They are joined as blobs, never held by
  * the engine. Opened again, the engine reads the head, and each file inside
- * is held to its name before anything of it is sent to a world.
+ * is held to its name before anything of it is sent to a world. The head
+ * comes first, so a build still on its way is read before its files are here.
  */
+import type { Source } from '$lib/arriving';
 import { hashOf } from '$lib/files';
 import { Refused } from '$lib/instance';
 import type { AloneSeam, Seam } from '$lib/plugins/plugin';
@@ -70,8 +72,15 @@ export async function seeAlone(seam: AloneSeam, stays = false): Promise<void> {
 	await ask(seam, ['alone', { stays }], (kind) => (kind === 'stood' ? true : null), 'damaged');
 }
 
-/** The files a build brings along, each by its name, `<sha256>.<kind>`. */
-export type Along = Map<string, Blob>;
+/** A file a build brings along: what it weighs, and its bytes once they are here and are what its name says. */
+export interface Carried {
+	bytes: number;
+	/** Throws a `Refused`: `damaged` when they are not what the name says, `unreachable` when they are not to come. */
+	read(): Promise<Blob>;
+}
+
+/** The files a build brings along, each by its name, `<sha256>.<kind>`, in the order they come. */
+export type Along = Map<string, Carried>;
 
 /** The first bytes that say how many more it takes to read a build. */
 const HEAD = 48;
@@ -85,32 +94,44 @@ async function base64(bytes: Blob): Promise<string> {
 }
 
 /** Asks the engine to read a build off the first bytes of a file: what it holds, or how many bytes it takes. */
-async function readHead(seam: AloneSeam, file: Blob, bytes: number): Promise<Copied | number> {
-	const head = await base64(file.slice(0, bytes));
+async function readHead(seam: AloneSeam, file: Source, bytes: number): Promise<Copied | number> {
+	const head = await base64(await file.read(0, bytes));
 	const read = (kind: string, event: Record<string, unknown>) => (kind === 'copied' ? parseCopied(event) : kind === 'needs' ? parseNeeds(event) : null);
 	return ask(seam, ['read', { head, length: file.size }], read, 'format');
 }
 
-/** Opens a build saved to a file: what it holds, and the files it brings. Throws a `Refused` with why it is none: `format`, `newer`, `damaged`, `size`, `nothing`. */
-export async function openFile(seam: AloneSeam, file: Blob): Promise<{ copied: Copied; along: Along }> {
+/** Opens a build saved to a file, or on its way: what it holds, and the files it brings. Throws a `Refused` with why it is none: `format`, `newer`, `damaged`, `size`, `nothing`, or `unreachable` when its head is not to come. */
+export async function openFile(seam: AloneSeam, file: Source): Promise<{ copied: Copied; along: Along }> {
 	let read = await readHead(seam, file, HEAD);
 	if (typeof read === 'number') read = await readHead(seam, file, read);
 	if (typeof read === 'number') throw new Refused('damaged');
 	const along: Along = new Map();
 	for (const [at, name] of read.files.entries()) {
 		const [from, bytes] = read.inside[at] ?? [0, 0];
-		const held = file.slice(from, from + bytes);
-		if ((await hashOf(held)) !== name.split('.')[0]) throw new Refused('damaged');
-		along.set(name, held);
+		along.set(name, {
+			bytes,
+			async read() {
+				const held = await file.read(from, from + bytes);
+				if ((await hashOf(held)) !== name.split('.')[0]) throw new Refused('damaged');
+				return held;
+			}
+		});
 	}
 	return { copied: read, along };
+}
+
+/** The files a build brings, once every one of them is here. Throws a `Refused`, as each does. */
+export async function filesOf(along: Along): Promise<Map<string, Blob>> {
+	const files = new Map<string, Blob>();
+	for (const [name, file] of along) files.set(name, await file.read());
+	return files;
 }
 
 /** Sends this world the files a build brings that it does not hold yet. Throws a `Refused` with the world's code. */
 export async function send(seam: Seam, along: Along): Promise<void> {
 	for (const [name, file] of along) {
 		if (await seam.holds(`asset://${name}`)) continue;
-		if ((await seam.upload(file)) !== `asset://${name}`) throw new Refused('kind');
+		if ((await seam.upload(await file.read())) !== `asset://${name}`) throw new Refused('kind');
 	}
 }
 

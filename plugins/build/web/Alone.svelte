@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { whole } from '$lib/arriving';
 	import { Alert, Badge, Bar, Button, Dialog, Field, IconButton, Input, Menu, RenameField } from '$lib/ds';
 	import { n } from '$lib/i18n';
 	import { Refused } from '$lib/instance';
@@ -6,7 +7,7 @@
 	import type { AloneProps, SpaceBefore } from '$lib/plugins/plugin';
 	import { onDestroy, onMount, untrack } from 'svelte';
 	import Before from './Before.svelte';
-	import { aloneFile, alonePieces, download, nameOf, openFile, seeAlone } from './file';
+	import { aloneFile, alonePieces, download, nameOf, filesOf, openFile, seeAlone } from './file';
 	import { parseRefused, type Refusal } from './protocol';
 	import { Saver, type Standing } from './saver';
 	import { t } from './words';
@@ -106,8 +107,8 @@
 		if (busy) return;
 		[busy, failed, unmet] = ['open', null, ''];
 		try {
-			const { along } = await openFile(seam, from);
-			for (const [name, held] of along) give(name, held);
+			const { along } = await openFile(seam, whole(from));
+			for (const [name, held] of await filesOf(along)) give(name, held);
 			await seeAlone(seam, own);
 			if (own) name = space?.name ?? name;
 			opened++;

@@ -614,18 +614,26 @@
 	/** What a visit to the person's spaces ends with: one brought, a file in place of one kept, or neither. */
 	type FromVisit = Brought | 'file' | null;
 	/** A plugin sent the person to their spaces: the latest format it reads, what is to be kept, and who waits. */
+	type Visit = { format: number; keep: Keeping | null; began: string | null; done: (from: FromVisit) => void };
 	// svelte-ignore state_referenced_locally
-	let visiting = $state.raw<{ format: number; keep: Keeping | null; began: string | null; done: (from: FromVisit) => void } | null>(
+	let visiting = $state.raw<Visit | null>(
 		// The plugin that asked went with the page before: a file asked for in its place is given here.
 		aside && { format: aside.format, keep: aside, began: aside.who, done: (from) => from === 'file' && give(aside.file, `${title}.build`) }
 	);
+
+	/** The visits whose view is still there: the one open, and those left with a build still on its way. */
+	// svelte-ignore state_referenced_locally
+	let visits = $state.raw<Visit[]>(visiting ? [visiting] : []);
 
 	/** Opens the page of the person's spaces: to bring one, or to keep a build as one. */
 	function visitSpaces(format: number, keep: Keeping | null): Promise<FromVisit> {
 		if (visiting) return Promise.resolve(null);
 		frame.show(null);
 		view?.release();
-		return new Promise((done) => (visiting = { format, keep, began: null, done }));
+		return new Promise((done) => {
+			visiting = { format, keep, began: null, done };
+			visits = [...visits, visiting];
+		});
 	}
 
 	async function bringSpace(format: number): Promise<Brought | null> {
@@ -645,10 +653,16 @@
 		view?.take();
 	}
 
+	/** Leaves the spaces, view and all. */
+	function endSpaces(from: FromVisit) {
+		visits = visits.filter((visit) => visit !== visiting);
+		leaveSpaces(from);
+	}
+
 	/** The person enters again, and what they were keeping waits for them: as a file, where this browser keeps nothing. */
 	async function enterForSpaces(who: string) {
 		const { keep = null, format = 0 } = visiting ?? {};
-		if (keep && !(await setAside({ file: keep.file, cover: keep.cover, format, who }))) return leaveSpaces('file');
+		if (keep && !(await setAside({ file: keep.file, cover: keep.cover, format, who }))) return endSpaces('file');
 		onspacesexpired?.();
 	}
 
@@ -730,16 +744,19 @@
 			onexpired={() => onavatarexpired?.()}
 		/>
 	{/if}
-	{#if visiting && spacesView.token}
-		<Spaces
-			view={spacesView.address}
-			token={spacesView.token}
-			format={visiting.format}
-			keep={visiting.keep}
-			began={visiting.began}
-			onleave={leaveSpaces}
-			onexpired={enterForSpaces}
-		/>
+	{#if spacesView.token}
+		{#each visits as visit (visit)}
+			<Spaces
+				view={spacesView.address}
+				token={spacesView.token}
+				format={visit.format}
+				keep={visit.keep}
+				began={visit.began}
+				onleave={leaveSpaces}
+				onover={() => (visits = visits.filter((other) => other !== visit))}
+				onexpired={enterForSpaces}
+			/>
+		{/each}
 	{/if}
 	{#if link}
 		<Nametags anchors={frame.anchors} {peers} {me} />

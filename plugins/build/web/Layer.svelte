@@ -1,5 +1,6 @@
 <script lang="ts">
 	import { openAlone } from '$lib/alone';
+	import { whole, type Source } from '$lib/arriving';
 	import { Refused } from '$lib/instance';
 	import type { LayerProps } from '$lib/plugins/plugin';
 	import Panel from './Panel.svelte';
@@ -55,11 +56,13 @@
 	let cuts = $state.raw<Cuts | null>(null);
 	// The files the build read from a file brings, for a world without them.
 	let along: Along = new Map();
+	// Where that build is read from: it may still be on its way.
+	let source: Source | null = null;
 	// The build in hand to be stood, null when there is none.
 	let brought = $state<Brought | null>(null);
 	// What is under way with the copy or the build, for its button to wait on.
 	let busy = $state<Busy>(null);
-	let failed = $state<'unread' | 'unsent' | null>(null);
+	let failed = $state<'unread' | 'unsent' | 'lost' | null>(null);
 
 	$effect(() => {
 		const stop = seam.listen((kind, event) => {
@@ -81,6 +84,8 @@
 			else if (kind === 'copied') {
 				copied = parseCopied(event);
 				along = new Map();
+				source?.leave();
+				source = null;
 				if (busy === 'copy') busy = null;
 			} else if (kind === 'brought') {
 				brought = parseBrought(event);
@@ -168,16 +173,17 @@
 		else busy = null;
 	}
 
-	async function openBuild(file: Blob) {
+	async function openBuild(from: Source) {
 		[refused, failed, busy] = [null, null, 'open'];
 		try {
-			const opened = await openFile(seam, file);
-			({ copied, along } = opened);
+			({ copied, along } = await openFile(seam, from));
+			source = from;
 			seam.command('bring');
 		} catch (error) {
-			// The engine says its own refusals; a file inside that is not what
-			// its name says is found here.
-			refused = parseRefused({ reason: error instanceof Refused ? error.code : 'damaged' });
+			from.leave();
+			const code = error instanceof Refused ? error.code : 'damaged';
+			if (code === 'unreachable') failed = 'lost';
+			else refused = parseRefused({ reason: code });
 		} finally {
 			busy = null;
 		}
@@ -255,7 +261,7 @@
 		onsave={save}
 		onkeep={spaces ? keep : undefined}
 		onalone={seeAlone}
-		onopenfile={openBuild}
+		onopenfile={(file) => openBuild(whole(file))}
 		onspace={spaces ? openSpace : undefined}
 		onbring={() => change('bring', {})}
 		onturn={(quarters) => change('turn', { quarters })}

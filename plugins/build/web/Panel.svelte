@@ -58,7 +58,7 @@
 		/** What is under way with the copy or the build. */
 		busy: Busy;
 		/** Whether the world did not give a file the copy shows, or take one the build brings. */
-		failed: 'unread' | 'unsent' | null;
+		failed: 'unread' | 'unsent' | 'lost' | null;
 		/** Whether the link to the world dropped: nothing is asked of it until it is back. */
 		dropped: boolean;
 		/** Whether what is built is seen alone already: a copy is not opened so again, and the page saves all of it. */
@@ -306,7 +306,7 @@
 				</section>
 			{/if}
 			{#if failed}
-				<Alert variant="danger">{t(failed === 'unread' ? 'copy.unread' : 'bring.unsent')}</Alert>
+				<Alert variant="danger">{t(failed === 'unread' ? 'copy.unread' : `bring.${failed}`)}</Alert>
 			{/if}
 			{#if refused && refused !== brought?.refusal}
 				<Alert variant="info">{t(`refused.${refused}`)}</Alert>

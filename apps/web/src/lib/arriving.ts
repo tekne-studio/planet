@@ -1,0 +1,74 @@
+/**
+ * A file read before all of it is here: some bytes of it are asked for, and
+ * given once they have come. A file from the disk is one that is here whole,
+ * so what reads the one reads the other.
+ */
+import { Refused } from './instance';
+
+export interface Source {
+	/** The bytes of the whole file. */
+	readonly size: number;
+	/** The bytes from the first to before the second. Throws a `Refused`, `unreachable`, when they are not to come. */
+	read(from: number, to: number): Promise<Blob>;
+	/** Nothing more of it is wanted: what is still on its way stops. */
+	leave(): void;
+}
+
+/** A file that is here whole. */
+export const whole = (file: Blob): Source => ({ size: file.size, read: async (from, to) => file.slice(from, to), leave: () => {} });
+
+/** A file on its way: what arrives is added in order, until it is all here or no more is to come. */
+export class Arriving implements Source {
+	#parts: { at: number; bytes: Blob }[] = [];
+	#here = 0;
+	#over = false;
+	#waiting: { to: number; go: () => void }[] = [];
+
+	constructor(
+		readonly size: number,
+		private readonly onleave: () => void = () => {}
+	) {}
+
+	/** Whether nothing more of it is to come: it is all here, was lost on the way, or is not wanted. */
+	get over(): boolean {
+		return this.#over;
+	}
+
+	/** Adds the next bytes. More than the file said it holds is no such file, and it is lost. */
+	add(bytes: ArrayBuffer): void {
+		if (this.#over) return;
+		if (this.#here + bytes.byteLength > this.size) return this.end();
+		// A blob, so a browser may keep what came out of its memory.
+		this.#parts.push({ at: this.#here, bytes: new Blob([bytes]) });
+		this.#here += bytes.byteLength;
+		if (this.#here === this.size) this.#over = true;
+		this.#wake();
+	}
+
+	/** No more of it is to come. */
+	end(): void {
+		this.#over = true;
+		this.#wake();
+	}
+
+	leave(): void {
+		if (this.#over) return;
+		this.end();
+		this.onleave();
+	}
+
+	async read(from: number, to: number): Promise<Blob> {
+		const last = Math.min(to, this.size);
+		if (this.#here < last && !this.#over) await new Promise<void>((go) => this.#waiting.push({ to: last, go }));
+		if (this.#here < last) throw new Refused('unreachable');
+		const within = this.#parts.filter(({ at, bytes }) => at < last && at + bytes.size > from);
+		const first = within[0]?.at ?? 0;
+		return new Blob(within.map(({ bytes }) => bytes)).slice(from - first, last - first);
+	}
+
+	#wake(): void {
+		const ready = this.#waiting.filter(({ to }) => this.#over || to <= this.#here);
+		this.#waiting = this.#waiting.filter((one) => !ready.includes(one));
+		for (const { go } of ready) go();
+	}
+}
