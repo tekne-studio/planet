@@ -58,6 +58,19 @@ impl History {
         });
     }
 
+    /// The same, going on with the change that stands at `mark`: the two are
+    /// taken back as one while nothing landed between them.
+    pub(crate) fn did_after(&mut self, mark: u64, owner: Owner, ask: Option<u32>) {
+        let joins = self.done.last().is_some_and(|last| last.count == mark);
+        self.record(Entry {
+            owner,
+            set_of: None,
+            ask,
+            joins,
+            count: 0,
+        });
+    }
+
     /// A change that took several of the owners' landed, whose each was, in
     /// order.
     pub(crate) fn did_all(&mut self, owners: &[Owner]) {
@@ -150,6 +163,12 @@ impl History {
         self.done.last().map_or(self.oldest, |last| last.count)
     }
 
+    /// Whether the change that stood at `mark` when it landed stands still,
+    /// asked before a hundred more land: one too old to take back does.
+    pub(crate) fn stands(&self, mark: u64) -> bool {
+        mark <= self.oldest || self.done.iter().any(|entry| entry.count == mark)
+    }
+
     /// What the changes were made to is gone, and they go with it.
     pub(crate) fn clear(&mut self) {
         self.count += 1;
@@ -226,6 +245,29 @@ mod tests {
         let emptied = history.mark();
         history.clear();
         assert_ne!(history.mark(), emptied);
+    }
+
+    #[test]
+    fn what_lands_after_a_change_goes_back_with_it_unless_another_came_between() {
+        use Owner::{Cells, Parts};
+        let mut history = History::default();
+        history.did(Cells, None);
+        history.did_all(&[Cells, Parts]);
+        let build = history.mark();
+        history.did_after(build, Parts, Some(1));
+        let last = history.mark();
+        history.did(Cells, None);
+        history.did_after(last, Parts, None);
+        assert!(history.stands(build));
+        assert_eq!(history.take_back(), [Parts]);
+        assert_eq!(history.take_back(), [Cells]);
+        assert_eq!(history.take_back(), [Parts, Parts, Cells]);
+        assert!(!history.stands(build));
+        assert_eq!(history.put_back(), [Cells, Parts, Parts]);
+        assert!(history.stands(build));
+        // The world is gone, and what stood there stands.
+        history.clear();
+        assert!(history.stands(build));
     }
 
     #[test]

@@ -2,7 +2,7 @@ import { describe, expect, test } from 'bun:test';
 import { readFileSync } from 'node:fs';
 import { Arriving, whole } from '$lib/arriving';
 import type { Seam } from '$lib/plugins/plugin';
-import { FORMAT, aloneFile, buildFile, filesOf, nameOf, openFile, send } from './file';
+import { FORMAT, aloneFile, buildFile, filesOf, nameOf, openFile, sendOne } from './file';
 import type { Copied } from './protocol';
 
 const copied: Copied = { cells: 9, parts: 2, cut: false, files: ['aa.webp', 'bb.png'], inside: [] };
@@ -109,14 +109,16 @@ describe('a build opened from a file', () => {
 		await expect(filesOf(along)).rejects.toThrow('damaged');
 	});
 
-	test('sends the world only what it does not hold', async () => {
-		const along = new Map([[name, { bytes: 1, read: async () => file([1]) }]]);
+	test('sends the world only what it does not hold, and the file its name says', async () => {
+		const carried = { bytes: 1, here: () => true, read: async () => file([1]) };
 		const sent: string[] = [];
-		await send(reading(sent, true).seam, along);
+		await sendOne(reading(sent, true).seam, name, carried);
 		expect(sent).toEqual([]);
-		await send(reading(sent).seam, along);
+		await sendOne(reading(sent).seam, name, carried);
 		expect(sent).toEqual([name]);
+		await expect(sendOne(reading(sent).seam, 'another.png', carried)).rejects.toThrow('kind');
 	});
+
 });
 
 test('the format said to be read is the one the crate reads', () => {

@@ -41,6 +41,7 @@
 		Table,
 		Tabs,
 		ThemeToggle,
+		Toast,
 		Topbar,
 		Veil
 	} from '$lib/ds';
@@ -702,6 +703,21 @@
 					<span>11:00</span>
 					{#snippet quiet()}<span>N 0°</span><span>12.5 m</span>{/snippet}
 				</Bar>
+			</div>
+		</section>
+
+		<section>
+			<h2>Toast</h2>
+			<p class="muted">What goes on by itself, said over the world. It goes when that ends, and waits on the person only when it stopped.</p>
+			<div class="row">
+				<Toast busy>Bringing the media, 8 of 11. Keep this page open.</Toast>
+				<Toast>
+					2 media files did not come.
+					{#snippet actions()}
+						<Button variant="ghost" type="button">Try again</Button>
+						<IconButton icon="x" label="Close" />
+					{/snippet}
+				</Toast>
 			</div>
 		</section>
 

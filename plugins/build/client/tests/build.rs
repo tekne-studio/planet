@@ -366,18 +366,17 @@ fn a_world_that_switches_building_off_takes_the_tool_and_leaves_what_stands() {
     let frame = client.settled_frame();
     assert!(!frame.volumes.is_empty());
     assert_eq!(frame.ghost, None);
-    // And on again, the hand is empty and says so when asked.
+    // And on again, the hand is empty, no build is tried, and it says so when asked.
     let on = protocol::Plugins {
         plugins: build_on(),
     };
     client.receive(&server(server_message::Message::Plugins(on)));
     client.drain_events();
     client.command_json(r#"{"type":"build.state"}"#);
-    let kinds: Vec<String> = said(&mut client)
-        .into_iter()
-        .map(|(kind, _)| kind)
-        .collect();
-    assert_eq!(kinds, ["hand", "over", "history"]);
+    let said = said(&mut client);
+    let kinds: Vec<&str> = said.iter().map(|(kind, _)| kind.as_str()).collect();
+    assert_eq!(kinds, ["hand", "over", "history", "trying"]);
+    assert!(said[3].1["now"].is_null());
 }
 
 /// Lives a few frames with nothing held down.

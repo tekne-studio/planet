@@ -51,6 +51,7 @@ export { default as VectorInput } from './VectorInput.svelte';
 export { default as WorldBadge } from './WorldBadge.svelte';
 export { default as WorldCard } from './WorldCard.svelte';
 export { default as Veil } from './Veil.svelte';
+export { default as Toast } from './Toast.svelte';
 export { default as Topbar } from './Topbar.svelte';
 export { theme } from './theme.svelte';
 export type { Theme } from './theme';

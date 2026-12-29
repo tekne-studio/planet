@@ -75,6 +75,8 @@ export async function seeAlone(seam: AloneSeam, stays = false): Promise<void> {
 /** A file a build brings along: what it weighs, and its bytes once they are here and are what its name says. */
 export interface Carried {
 	bytes: number;
+	/** Whether they are here, and reading them waits on nothing. */
+	here(): boolean;
 	/** Throws a `Refused`: `damaged` when they are not what the name says, `unreachable` when they are not to come. */
 	read(): Promise<Blob>;
 }
@@ -110,6 +112,7 @@ export async function openFile(seam: AloneSeam, file: Source): Promise<{ copied:
 		const [from, bytes] = read.inside[at] ?? [0, 0];
 		along.set(name, {
 			bytes,
+			here: () => file.has(from + bytes),
 			async read() {
 				const held = await file.read(from, from + bytes);
 				if ((await hashOf(held)) !== name.split('.')[0]) throw new Refused('damaged');
@@ -127,12 +130,13 @@ export async function filesOf(along: Along): Promise<Map<string, Blob>> {
 	return files;
 }
 
-/** Sends this world the files a build brings that it does not hold yet. Throws a `Refused` with the world's code. */
-export async function send(seam: Seam, along: Along): Promise<void> {
-	for (const [name, file] of along) {
-		if (await seam.holds(`asset://${name}`)) continue;
-		if ((await seam.upload(await file.read())) !== `asset://${name}`) throw new Refused('kind');
-	}
+/** Sends this world a file a build brings, unless it holds it already. Throws a `Refused`: `lost` when the build stopped coming before the file did, `damaged` when it is not what its name says, or the world's code. */
+export async function sendOne(seam: Pick<Seam, 'holds' | 'upload'>, name: string, file: Carried): Promise<void> {
+	if (await seam.holds(`asset://${name}`)) return;
+	const bytes = await file.read().catch((error: unknown) => {
+		throw error instanceof Refused && error.code === 'unreachable' ? new Refused('lost') : error;
+	});
+	if ((await seam.upload(bytes)) !== `asset://${name}`) throw new Refused('kind');
 }
 
 /** Gives a file to the person, the browser's download. */

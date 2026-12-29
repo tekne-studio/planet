@@ -10,12 +10,14 @@ export interface Source {
 	readonly size: number;
 	/** The bytes from the first to before the second. Throws a `Refused`, `unreachable`, when they are not to come. */
 	read(from: number, to: number): Promise<Blob>;
+	/** Whether every byte before one is here, and reading them waits on nothing. */
+	has(to: number): boolean;
 	/** Nothing more of it is wanted: what is still on its way stops. */
 	leave(): void;
 }
 
 /** A file that is here whole. */
-export const whole = (file: Blob): Source => ({ size: file.size, read: async (from, to) => file.slice(from, to), leave: () => {} });
+export const whole = (file: Blob): Source => ({ size: file.size, read: async (from, to) => file.slice(from, to), has: () => true, leave: () => {} });
 
 /** A file on its way: what arrives is added in order, until it is all here or no more is to come. */
 export class Arriving implements Source {
@@ -49,6 +51,10 @@ export class Arriving implements Source {
 	end(): void {
 		this.#over = true;
 		this.#wake();
+	}
+
+	has(to: number): boolean {
+		return this.#here >= Math.min(to, this.size);
 	}
 
 	leave(): void {

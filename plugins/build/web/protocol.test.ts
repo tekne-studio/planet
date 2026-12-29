@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test';
-import { parseBrought, parseCopied, parseCuts, parseHand, parseHistory, parseOver, parseRefused, parseStroke, parseWithin } from './protocol';
+import { parseBrought, parseCopied, parseCuts, parseHand, parseHistory, parseOver, parseRefused, parseStroke, parseTrying, parseWaits, parseWithin } from './protocol';
 
 describe('building at the seam', () => {
 	test('reads the hand, with a tool or without', () => {
@@ -7,6 +7,13 @@ describe('building at the seam', () => {
 		expect(parseHand({ type: 'build.hand', tool: 'paint', paint: 4, platform: 16, ...look })).toEqual({ tool: 'paint', paint: 4, platform: 16, ...look });
 		expect(parseHand({ tool: null, paint: 0, platform: 8, ...look })).toEqual({ tool: null, paint: 0, platform: 8, ...look });
 		expect(parseHand({ tool: 'volume', paint: 0, platform: 8, ...look })?.tool).toBe('volume');
+	});
+
+	test('reads the build being tried, and what those kept still wait for', () => {
+		expect(parseTrying({ type: 'build.trying', now: { adjusts: true } })).toEqual({ adjusts: true });
+		expect(parseTrying({ now: null })).toBeNull();
+		expect(parseWaits({ type: 'build.waits', files: ['aa.png'] })).toEqual(new Set(['aa.png']));
+		expect(parseWaits({ files: 'aa.png' })).toBeNull();
 	});
 
 	test('refuses what is no hand', () => {

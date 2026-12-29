@@ -148,6 +148,15 @@ pub struct Standing {
     stage: Stage,
     /// Whether it lands as soon as it is worked out.
     wanted: bool,
+    /// The files that came with it: a part that shows one waits for it.
+    brings: BTreeSet<String>,
+}
+
+/// A build that is to land: what lands at once, and the parts that wait.
+pub struct Landing {
+    pub seat: Seat,
+    pub build: Brought,
+    pub waiting: Vec<Part>,
 }
 
 /// What a front end is told of a build in hand.
@@ -201,7 +210,7 @@ fn around_feet(host: &Host<'_>) -> Place {
 }
 
 impl Standing {
-    pub fn of(build: Build) -> Standing {
+    pub fn of(build: Build, brings: BTreeSet<String>) -> Standing {
         let mut standing = Standing {
             build,
             quarters: 0,
@@ -217,6 +226,7 @@ impl Standing {
             feet: Vec::new(),
             stage: Stage::Moving { for_s: 0.0 },
             wanted: false,
+            brings,
         };
         standing.read_build();
         standing
@@ -235,7 +245,7 @@ impl Standing {
         before: Option<[i32; 3]>,
     ) -> Result<(Brought, Span, Stood), Refusal> {
         let (ground, generator) = (build.ground.clone(), build.generator);
-        let mut standing = Standing::of(build);
+        let mut standing = Standing::of(build, BTreeSet::new());
         let size = standing.size();
         let middle = |axis: usize| (size.min[axis] + size.max[axis]).div_euclid(2);
         let before = before.filter(|at| at[2] + size.min[2] >= over[2]);
@@ -458,14 +468,29 @@ impl Standing {
         self.wanted = true;
     }
 
-    /// What is to land now, and where, or why it cannot.
-    pub fn take_wanted(&mut self) -> Option<Result<(Seat, Brought), Refusal>> {
+    /// What is to land now, or why it cannot. What shows a file that came
+    /// with it lands later: no part names a file the world lacks.
+    pub fn take_wanted(&mut self) -> Option<Result<Landing, Refusal>> {
         let (seat, _) = self.at?;
         let Stage::Done(done) = &self.stage else {
             return None;
         };
-        let wanted = core::mem::take(&mut self.wanted);
-        wanted.then(|| done.clone().map(|build| (seat, build)))
+        if !core::mem::take(&mut self.wanted) {
+            return None;
+        }
+        Some(done.clone().map(|mut build| {
+            let waits = |part: &Part| {
+                let files = part.shape.files();
+                files.iter().any(|name| self.brings.contains(name))
+            };
+            let (waiting, parts) = build.parts.into_iter().partition(waits);
+            build.parts = parts;
+            Landing {
+                seat,
+                build,
+                waiting,
+            }
+        }))
     }
 
     /// Whether some of its place is still to be worked out, now that it is

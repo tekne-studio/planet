@@ -261,7 +261,16 @@ fn a_build_is_carried_to_another_world_and_taken_back_whole() {
     }
     assert_eq!(stands.len(), build.len());
 
-    // Its picture, and neither the landmark nor the portal.
+    // Kept, its picture lands once the world holds the last of its files, and
+    // neither the landmark nor the portal does.
+    let files = carried.build.files();
+    ask(&mut world, a, json!({"type": "build.keep"}));
+    for file in &files {
+        world.live(0.1);
+        assert_eq!(host(&mut world, b).parts().all().count(), 0);
+        arrived(&mut world, a, file);
+    }
+    world.live(0.5);
     let parts: Vec<Shape> = (host(&mut world, b).parts().all())
         .map(|(.., part)| part.shape)
         .collect();
@@ -368,7 +377,14 @@ fn a_file_that_is_no_build_is_refused_and_changes_nothing() {
 
 #[test]
 fn a_build_the_world_refuses_on_the_way_leaves_nothing() {
-    let (head, _) = carried();
+    let (_, carried) = carried();
+    // An item that shows no file lands with the cells.
+    let mut build = carried.build.clone();
+    let picture = build.parts()[0];
+    let mut cube = picture;
+    cube.shape = Shape::Cube;
+    build.take_parts(&[(PartId(1), picture), (PartId(2), cube)]);
+    let head = build_client::base64(&build.write(&[10, 20, 30]).unwrap());
     let (mut world, a, _) = elsewhere();
     let feet = host(&mut world, a).feet();
     bring(&mut world, a, &head, 60);
@@ -387,6 +403,7 @@ fn a_build_the_world_refuses_on_the_way_leaves_nothing() {
     ask(&mut world, a, json!({"type": "build.stand"}));
     world.live(1.0);
     assert_eq!(heard(&mut world, a, "stood").len(), 1);
+    assert_eq!(host(&mut world, a).parts().all().count(), 1, "the cube");
 }
 
 #[test]
@@ -759,6 +776,143 @@ fn a_build_of_many_ops_is_one_change_or_none() {
     ask(&mut world, a, json!({"type": "build.redo"}));
     world.live(1.0);
     assert_eq!(solid(world.client(a), seat).len(), cells);
+}
+
+/// The world holds a file, as the page says once it sent it.
+fn arrived(world: &mut World, at: usize, file: &str) {
+    ask(world, at, json!({"type": "build.arrived", "file": file}));
+}
+
+/// Whether a build is being tried, and may be adjusted, as last said.
+fn trying(world: &mut World, at: usize) -> Value {
+    ask(world, at, json!({"type": "build.state"}));
+    heard(world, at, "trying").last().expect("said")["now"].clone()
+}
+
+#[test]
+fn a_build_is_adjusted_as_often_as_it_takes_and_comes_back_in_hand_as_it_was() {
+    let (head, _) = carried();
+    let (mut world, a, b) = elsewhere();
+    let seat = host(&mut world, a).feet().seat;
+    bring(&mut world, a, &head, 60);
+    ask(&mut world, a, json!({"type": "build.turn", "quarters": 1}));
+    ask(
+        &mut world,
+        a,
+        json!({"type": "build.shift", "by": [3, -2, 4]}),
+    );
+    ask(&mut world, a, json!({"type": "build.hold", "on": true}));
+    world.live(0.5);
+    let in_hand = heard(&mut world, a, "brought").last().unwrap()["now"].clone();
+    assert_eq!(in_hand["ready"], true);
+
+    let mut stood = Vec::new();
+    for round in 0..3 {
+        ask(&mut world, a, json!({"type": "build.stand"}));
+        world.live(0.5);
+        assert_eq!(trying(&mut world, a), json!({"adjusts": true}));
+        stood.push(solid(world.client(b), seat));
+        assert!(!stood[round].is_empty());
+        assert_eq!(stood[round], stood[0]);
+        // It is tried where it stands, by a body that walks.
+        walk(&mut world, a, 6.0);
+        world.client(a).drain_events();
+        // An undo is an adjusting too.
+        let back = ["build.adjust", "build.undo"][round % 2];
+        ask(&mut world, a, json!({ "type": back }));
+        let again = heard(&mut world, a, "brought").last().unwrap()["now"].clone();
+        assert_eq!(again, in_hand);
+        world.live(0.5);
+        assert!(solid(world.client(a), seat).is_empty());
+        assert!(solid(world.client(b), seat).is_empty());
+        ask(&mut world, a, json!({"type": "build.state"}));
+        let said = said(&mut world, a);
+        assert_eq!(named(&said, "trying").last().unwrap()["now"], Value::Null);
+        assert_eq!(named(&said, "history").last().unwrap()["redo"], false);
+    }
+
+    // Let go in hand, nothing of it is left, and nothing comes for it.
+    ask(&mut world, a, json!({"type": "build.drop"}));
+    world.live(0.5);
+    assert!(solid(world.client(b), seat).is_empty());
+    assert_eq!(host(&mut world, b).parts().all().count(), 0);
+}
+
+#[test]
+fn a_change_made_while_a_build_is_tried_is_never_taken_back_with_it() {
+    let (head, opened) = carried();
+    let (mut world, a, b) = elsewhere();
+    let seat = host(&mut world, a).feet().seat;
+    bring(&mut world, a, &head, 60);
+    ask(&mut world, a, json!({"type": "build.stand"}));
+    world.live(0.5);
+    let mut cube = opened.build.parts()[0];
+    cube.shape = Shape::Cube;
+    let feet = host(&mut world, a).feet().point;
+    cube.pose.at = [feet.u, feet.v, cube.pose.at[2]];
+    host(&mut world, a).place_part(seat, cube).unwrap();
+    world.live(0.5);
+    assert_eq!(trying(&mut world, a), json!({"adjusts": false}));
+    ask(&mut world, a, json!({"type": "build.adjust"}));
+    world.live(0.5);
+    assert_eq!(host(&mut world, b).parts().all().count(), 1);
+    assert!(!solid(world.client(b), seat).is_empty());
+    // Taken back by hand, the build may be adjusted again.
+    ask(&mut world, a, json!({"type": "build.undo"}));
+    world.live(0.5);
+    assert_eq!(trying(&mut world, a), json!({"adjusts": true}));
+}
+
+#[test]
+fn what_waits_for_its_files_lands_once_whatever_the_link_does() {
+    let (head, opened) = carried();
+    let files = opened.build.files();
+    let (mut world, a, b) = elsewhere();
+    let seat = host(&mut world, a).feet().seat;
+    bring(&mut world, a, &head, 60);
+    ask(&mut world, a, json!({"type": "build.stand"}));
+    world.live(0.5);
+    ask(&mut world, a, json!({"type": "build.keep"}));
+    assert_eq!(trying(&mut world, a), Value::Null);
+    // The link drops with the build standing, and the files come meanwhile.
+    world.drop_link(a);
+    for file in files.iter().chain(&files) {
+        arrived(&mut world, a, file);
+    }
+    world.live(0.5);
+    assert_eq!(host(&mut world, b).parts().all().count(), 0);
+    world.raise_link(a);
+    world.live(1.0);
+    for file in &files {
+        arrived(&mut world, a, file);
+    }
+    world.live(0.5);
+    assert_eq!(host(&mut world, b).parts().all().count(), 1);
+    assert!(!solid(world.client(b), seat).is_empty());
+}
+
+#[test]
+fn a_build_undone_before_its_files_came_leaves_nothing_to_land() {
+    let (head, opened) = carried();
+    let files = opened.build.files();
+    let (mut world, a, b) = elsewhere();
+    let seat = host(&mut world, a).feet().seat;
+    bring(&mut world, a, &head, 60);
+    ask(&mut world, a, json!({"type": "build.stand"}));
+    world.live(0.5);
+    ask(&mut world, a, json!({"type": "build.keep"}));
+    arrived(&mut world, a, &files[0]);
+    world.client(a).drain_events();
+    ask(&mut world, a, json!({"type": "build.undo"}));
+    world.live(0.5);
+    let waits = heard(&mut world, a, "waits");
+    assert_eq!(waits.last().unwrap()["files"], json!([]));
+    for file in &files {
+        arrived(&mut world, a, file);
+    }
+    world.live(0.5);
+    assert!(solid(world.client(b), seat).is_empty());
+    assert_eq!(host(&mut world, b).parts().all().count(), 0);
 }
 
 /// What was last said to stand within reach of a client.

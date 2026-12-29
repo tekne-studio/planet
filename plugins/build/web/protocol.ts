@@ -3,9 +3,9 @@
  * `build.finish`, `build.edge`, `build.platform`, `build.lay`, `build.stairs`, `build.climb`, `build.open`, `build.raze`, `build.outline`,
  * `build.undo`, `build.redo`, `build.reach`, `build.copy`, `build.write`, `build.read`,
  * `build.bring`, `build.turn`, `build.shift`, `build.meet`, `build.hold`,
- * `build.stand`, `build.drop` and `build.state`, and the events `build.hand`, `build.over`, `build.stroke`,
+ * `build.stand`, `build.adjust`, `build.keep`, `build.arrived`, `build.drop` and `build.state`, and the events `build.hand`, `build.over`, `build.stroke`,
  * `build.refused`, `build.history`, `build.copied`, `build.written`,
- * `build.needs`, `build.brought`, `build.stood`, `build.within` and `build.razed`, as the plugin's crate
+ * `build.needs`, `build.brought`, `build.stood`, `build.trying`, `build.waits`, `build.within` and `build.razed`, as the plugin's crate
  * writes them. Pure: no WASM, no DOM.
  */
 
@@ -141,6 +141,23 @@ export function parseStroke(event: Record<string, unknown>): [number, number, nu
 /** Reads a `refused` event. Null for a reason this front end has no words for. */
 export function parseRefused(event: Record<string, unknown>): Refusal | null {
 	return refusals.find((reason) => reason === event.reason) ?? null;
+}
+
+/** `build.trying`: a build that landed and is not kept yet, and whether it may be taken back in hand: not once something else was changed after it. */
+export interface Tried {
+	adjusts: boolean;
+}
+
+/** Reads a `trying` event: the build being tried, null for none. */
+export function parseTrying(event: Record<string, unknown>): Tried | null {
+	const { adjusts } = (event.now ?? {}) as Record<string, unknown>;
+	return typeof adjusts === 'boolean' ? { adjusts } : null;
+}
+
+/** Reads a `waits` event: the files the builds kept still wait for, once one was undone. Null for one that does not say. */
+export function parseWaits(event: Record<string, unknown>): ReadonlySet<string> | null {
+	const { files } = event;
+	return Array.isArray(files) && files.every((name) => typeof name === 'string') ? new Set<string>(files) : null;
 }
 
 /** Reads a `history` event. Null for one that is not a history. */

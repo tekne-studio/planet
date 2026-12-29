@@ -6,6 +6,8 @@
 //! for; the ground under them is read a few rows a turn after.
 
 use buildfile::{Build, Ground};
+use std::collections::BTreeSet;
+
 use client::{Feet, Host, PartId, Seat};
 use part::Part;
 use topology::SurfacePoint;
@@ -59,6 +61,9 @@ pub struct Copied {
     pub build: Build,
     /// Whether something built goes on past the reach, and is cut there.
     pub cut: bool,
+    /// The files it shows that came with it in a file, by their names: the
+    /// world may lack them. None of a copy of what stands here.
+    pub brings: BTreeSet<String>,
 }
 
 /// A copy whose ground is still being read.
@@ -161,7 +166,11 @@ impl Copying {
                 heights: Vec::with_capacity((across(0) * across(1)) as usize),
             },
             rows: across(1),
-            copied: Copied { build, cut },
+            copied: Copied {
+                build,
+                cut,
+                brings: BTreeSet::new(),
+            },
         })
     }
 

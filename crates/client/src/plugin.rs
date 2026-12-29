@@ -1516,6 +1516,24 @@ impl Host<'_> {
         Ok(id)
     }
 
+    /// The same, going on with the change made here that stood at `mark`
+    /// ([`Host::history_mark`]): the two are taken back as one while nothing
+    /// was changed between them. Where the changes stand now.
+    pub fn place_after(&mut self, mark: u64, seat: Seat, part: Part) -> Result<u64, PartRefusal> {
+        self.may_place()?;
+        self.sound(seat, &part)?;
+        self.lent.parts.place(self.lent.generator, seat, part);
+        let ask = self.lent.parts.last_ask();
+        self.lent.history.did_after(mark, Owner::Parts, ask);
+        Ok(self.lent.history.mark())
+    }
+
+    /// Whether the change that stood at a mark when it was made stands still:
+    /// false once it is taken back.
+    pub fn stands(&self, mark: u64) -> bool {
+        self.lent.history.stands(mark)
+    }
+
     /// Sets a part by its name: moved, turned, stretched, repainted, made
     /// solid or not, or seated elsewhere.
     pub fn set_part(&mut self, id: PartId, seat: Seat, part: Part) -> Result<(), PartRefusal> {

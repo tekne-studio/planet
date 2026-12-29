@@ -255,6 +255,30 @@ impl Shape {
         let hex: String = hash.iter().map(|byte| format!("{byte:02x}")).collect();
         Some(format!("asset://{hex}.{kind}"))
     }
+
+    /// The files it shows, by the name a world keeps them under,
+    /// `<sha256>.<kind>`: a picture its three sizes, a cabinet its game and
+    /// its skin.
+    pub fn files(&self) -> Vec<String> {
+        let picture = |media: &Media| {
+            [PictureLevel::Thumb, PictureLevel::Low, PictureLevel::Full]
+                .map(|level| media.name(level))
+                .to_vec()
+        };
+        let assets = match self {
+            Shape::Cube | Shape::Landmark(_) | Shape::Portal(_) => Vec::new(),
+            Shape::Vox(_) | Shape::Glb(_) => self.asset().into_iter().collect(),
+            Shape::Image(media) => picture(media),
+            Shape::Sound(clip) => vec![clip.name()],
+            Shape::Cabinet(cabinet) => {
+                let cart = cabinet.cart.map(Cabinet::cart_name);
+                let skin = cabinet.skin.as_ref().map(picture).unwrap_or_default();
+                cart.into_iter().chain(skin).collect()
+            }
+        };
+        let named = |name: String| name.trim_start_matches("asset://").to_owned();
+        assets.into_iter().map(named).collect()
+    }
 }
 
 /// The kind of a cartridge's file, the extension the world keeps it by: a

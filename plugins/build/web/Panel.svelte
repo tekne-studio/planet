@@ -57,8 +57,8 @@
 		brought: Brought | null;
 		/** What is under way with the copy or the build. */
 		busy: Busy;
-		/** Whether the world did not give a file the copy shows, or take one the build brings. */
-		failed: 'unread' | 'unsent' | 'lost' | null;
+		/** Whether the world did not give a file the copy shows, or the build stopped on its way. */
+		failed: 'unread' | 'lost' | null;
 		/** Whether the link to the world dropped: nothing is asked of it until it is back. */
 		dropped: boolean;
 		/** Whether what is built is seen alone already: a copy is not opened so again, and the page saves all of it. */

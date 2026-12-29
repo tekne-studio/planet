@@ -11,6 +11,7 @@ describe('a file on its way', () => {
 		file.add(bytes(1, 2));
 		file.add(bytes(3, 4));
 		expect(await first).toEqual([2, 3]);
+		expect([file.has(4), file.has(5)]).toEqual([true, false]);
 		expect(file.over).toBe(false);
 		file.add(bytes(5, 6));
 		expect(await read(file.read(3, 5))).toEqual([4, 5]);

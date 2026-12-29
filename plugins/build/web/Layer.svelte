@@ -1,10 +1,13 @@
 <script lang="ts">
+	import { untrack } from 'svelte';
 	import { openAlone } from '$lib/alone';
 	import { whole, type Source } from '$lib/arriving';
 	import { Refused } from '$lib/instance';
 	import type { LayerProps } from '$lib/plugins/plugin';
 	import Panel from './Panel.svelte';
-	import { buildFile, download, FORMAT, nameOf, openFile, send, type Along } from './file';
+	import Foot from './Foot.svelte';
+	import { buildFile, download, FORMAT, nameOf, openFile, type Along } from './file';
+	import { Following, type Follow } from './following';
 	import {
 		parseBrought,
 		parseCopied,
@@ -14,6 +17,8 @@
 		parseOver,
 		parseRefused,
 		parseStroke,
+		parseTrying,
+		parseWaits,
 		parseWithin,
 		type Base,
 		type Brought,
@@ -25,6 +30,7 @@
 		type Refusal,
 		type Stairs,
 		type Tool,
+		type Tried,
 		type Within
 	} from './protocol';
 
@@ -54,15 +60,35 @@
 	let copied = $state<Copied | null>(null);
 	// The cut set across what is seen alone, null while none is.
 	let cuts = $state.raw<Cuts | null>(null);
-	// The files the build read from a file brings, for a world without them.
-	let along: Along = new Map();
-	// Where that build is read from: it may still be on its way.
-	let source: Source | null = null;
+	/** The files a build read from a file brings, and where it is read from: it may still be on its way. */
+	interface Files {
+		along: Along;
+		source: Source;
+		/** Whether they are being sent. */
+		going: boolean;
+	}
+	// Those of what was copied last, of the build in hand and of the one
+	// tried: null of a copy of what stands here.
+	let read: Files | null = null;
+	let hand: Files | null = null;
+	let trial: Files | null = null;
+	// The build that stands and is not kept yet, null while none is.
+	let tried = $state<Tried | null>(null);
+	let follow = $state.raw<Follow | null>(null);
+	const following = untrack(
+		() =>
+			new Following(
+				seam,
+				(file) => seam.command('arrived', { file }),
+				(now) => (follow = now)
+			)
+	);
+	$effect(() => () => following.stop());
 	// The build in hand to be stood, null when there is none.
 	let brought = $state<Brought | null>(null);
 	// What is under way with the copy or the build, for its button to wait on.
 	let busy = $state<Busy>(null);
-	let failed = $state<'unread' | 'unsent' | 'lost' | null>(null);
+	let failed = $state<'unread' | 'lost' | null>(null);
 
 	$effect(() => {
 		const stop = seam.listen((kind, event) => {
@@ -83,14 +109,20 @@
 			} else if (kind === 'cuts') cuts = parseCuts(event);
 			else if (kind === 'copied') {
 				copied = parseCopied(event);
-				along = new Map();
-				source?.leave();
-				source = null;
+				const before = read;
+				read = null;
+				letGo(before);
 				if (busy === 'copy') busy = null;
 			} else if (kind === 'brought') {
 				brought = parseBrought(event);
 				if (!brought && busy === 'stand') busy = null;
+			} else if (kind === 'stood') [trial, hand] = [hand, null];
+			else if (kind === 'trying') {
+				tried = parseTrying(event);
+				// Not kept by a hand here, it is back in hand.
+				if (!tried && trial) [hand, trial] = [trial, null];
 			}
+			else if (kind === 'waits') following.only(parseWaits(event) ?? new Set());
 			else if (kind === 'history') history = parseHistory(event) ?? history;
 		});
 		// What is in hand was said before this layer listened: ask for it.
@@ -176,9 +208,10 @@
 	async function openBuild(from: Source) {
 		[refused, failed, busy] = [null, null, 'open'];
 		try {
-			({ copied, along } = await openFile(seam, from));
-			source = from;
-			seam.command('bring');
+			const opened = await openFile(seam, from);
+			copied = opened.copied;
+			read = { along: opened.along, source: from, going: false };
+			bring();
 		} catch (error) {
 			from.leave();
 			const code = error instanceof Refused ? error.code : 'damaged';
@@ -194,19 +227,37 @@
 		seam.command(kind, body);
 	}
 
-	// Its files go first, so nothing that lands shows a picture the world
-	// does not hold. It stays where it is seen meanwhile.
-	async function stand() {
+	/** Takes what was copied in hand. A build still tried is kept: there is one or the other. */
+	function bring() {
+		if (tried) keepIt();
+		const before = hand;
+		hand = read;
+		letGo(before);
+		change('bring', {});
+	}
+
+	function stand() {
 		change('hold', { on: true });
 		busy = 'stand';
-		try {
-			await send(seam, along);
-			// Dropped while its files went, there is nothing to stand.
-			if (brought) seam.command('stand');
-			else busy = null;
-		} catch {
-			[failed, busy] = ['unsent', null];
-		}
+		seam.command('stand');
+	}
+
+	/** Keeps the build tried: its files go now, and each item lands as its own are there. */
+	function keepIt() {
+		change('keep', {});
+		const files = trial;
+		trial = null;
+		if (!files || files.along.size === 0) return;
+		files.going = true;
+		following.add(files.along, () => {
+			files.going = false;
+			letGo(files);
+		});
+	}
+
+	/** Stops a build still on its way, once nothing here has a use for it. */
+	function letGo(files: Files | null) {
+		if (files && !files.going && files !== read && files !== hand && files !== trial) files.source.leave();
 	}
 
 	/** Sets a cut, or none. The engine lets go of the copy's reach for it. */
@@ -227,7 +278,8 @@
 	}
 </script>
 
-{#if builds || fingers}
+<!-- A build tried is walked through: the panel is out of the way, its tool in hand. -->
+{#if (builds || fingers) && !(tried && tool === 'volume')}
 	<Panel
 		{fingers}
 		{tool}
@@ -263,7 +315,7 @@
 		onalone={seeAlone}
 		onopenfile={(file) => openBuild(whole(file))}
 		onspace={spaces ? openSpace : undefined}
-		onbring={() => change('bring', {})}
+		onbring={bring}
 		onturn={(quarters) => change('turn', { quarters })}
 		onshift={(by) => change('shift', { by })}
 		onmeet={(footing) => change('meet', { footing })}
@@ -282,3 +334,13 @@
 		onredo={() => seam.command('redo')}
 	/>
 {/if}
+
+<Foot
+	{tried}
+	{follow}
+	{dropped}
+	onkeep={keepIt}
+	onadjust={() => change('adjust', {})}
+	onagain={() => following.again()}
+	ondismiss={() => following.dismiss()}
+/>

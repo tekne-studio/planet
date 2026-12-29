@@ -19,7 +19,7 @@ mod manifest;
 use std::collections::{BTreeMap, BTreeSet};
 use std::ops::Range;
 
-use part::{Part, PartId, PictureLevel, Shape};
+use part::{Part, PartId, Shape};
 use sha2::{Digest, Sha256};
 use voxel::{CHUNK, CHUNK_BITS, Cell, Span};
 
@@ -205,8 +205,7 @@ impl Build {
     pub fn files(&self) -> Vec<String> {
         let mut seen = BTreeSet::new();
         (self.parts.iter())
-            .flat_map(|part| shown(&part.shape))
-            .map(|name| name.trim_start_matches("asset://").to_owned())
+            .flat_map(|part| part.shape.files())
             .filter(|name| seen.insert(name.clone()))
             .collect()
     }
@@ -300,26 +299,6 @@ fn span_of(chunk: [i32; 3]) -> Span {
     Span {
         min,
         max: min.map(|n| n + CHUNK as i32 - 1),
-    }
-}
-
-/// The asset names of the files a shape shows.
-fn shown(shape: &Shape) -> Vec<String> {
-    let picture = |media: &part::Media| {
-        [PictureLevel::Thumb, PictureLevel::Low, PictureLevel::Full]
-            .map(|level| media.name(level))
-            .to_vec()
-    };
-    match shape {
-        Shape::Cube | Shape::Landmark(_) | Shape::Portal(_) => Vec::new(),
-        Shape::Vox(_) | Shape::Glb(_) => shape.asset().into_iter().collect(),
-        Shape::Image(media) => picture(media),
-        Shape::Sound(clip) => vec![clip.name()],
-        Shape::Cabinet(cabinet) => {
-            let cart = cabinet.cart.map(part::Cabinet::cart_name);
-            let skin = cabinet.skin.as_ref().map(picture).unwrap_or_default();
-            cart.into_iter().chain(skin).collect()
-        }
     }
 }
 

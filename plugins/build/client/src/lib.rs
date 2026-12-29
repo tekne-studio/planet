@@ -65,9 +65,13 @@ mod raze;
 mod stairs;
 mod stand;
 mod stroke;
+mod trial;
+
+use std::collections::BTreeSet;
 
 use build_world::Platform;
 use client::{Aim, Feet, Guide, Host, KeyAsk, PartId, Plugin, Seat, Turn};
+use part::Part;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use topology::{BLOCK_M, SurfacePoint};
@@ -82,8 +86,9 @@ use cut::{Cuts, Cutting};
 use raze::{Counting, Within};
 use stairs::{Flight, Stairs};
 pub use stand::Footing;
-use stand::{Standing, Stands, Stood};
+use stand::{Landing, Standing, Stands, Stood};
 use stroke::Stroke;
+use trial::{Trial, Tried, Waiting};
 
 /// The plugin's name, its version and the sides a platform can have are said
 /// once, by its world half.
@@ -301,20 +306,37 @@ pub const MEET: &str = "meet";
 /// `build.hold`: holds the build in hand where it is, or lets it follow the
 /// body again. One that is held stays where it was held.
 pub const HOLD: &str = "hold";
-/// `build.stand`: stands the build in hand where it is shown, as one change.
-/// Answered with [`STOOD`], or refused, and then nothing of it stands.
+/// `build.stand`: stands the build in hand where it is shown, as one change:
+/// its blocks and the items that show no file it brought. Answered with
+/// [`STOOD`], or refused, and then nothing of it stands. It is tried from
+/// then on, as [`TRYING`] says, until it is kept or adjusted.
 pub const STAND: &str = "stand";
+/// `build.adjust`: takes the build being tried back in hand, where it stood
+/// and as it was turned, and nothing of it stands.
+pub const ADJUST: &str = "adjust";
+/// `build.keep`: keeps the build being tried. What of it shows a file it
+/// brought lands from then on, each item once the world holds its files.
+pub const KEEP: &str = "keep";
+/// `build.arrived`: the world holds a file, by its name, `<sha256>.<kind>`.
+pub const ARRIVED: &str = "arrived";
 /// `build.drop`: puts the build in hand down. What was copied stays.
 pub const DROP: &str = "drop";
-/// `build.state`: asks what is in hand, what the body is over and what there
-/// is to take back. It changes nothing, and is answered with [`HAND`],
-/// [`OVER`] and [`HISTORY`].
+/// `build.state`: asks what is in hand, what the body is over what there is
+/// to take back and what is being tried. It changes nothing, and is answered
+/// with [`HAND`], [`OVER`], [`HISTORY`] and [`TRYING`].
 pub const STATE: &str = "state";
 
 /// `build.hand`: the tool in hand, `null` when not building, the colour it
 /// lays, in which finish and with which edge, and the side of the platform
 /// laid next, whenever one changes.
 pub const HAND: &str = "hand";
+/// `build.trying`: the build that landed and is not kept yet, and whether it
+/// may be adjusted: not once something else was changed after it. `null` with
+/// none. Whenever that changes.
+pub const TRYING: &str = "trying";
+/// `build.waits`: the files the builds kept still wait for, once one of them
+/// was undone: what only it showed is wanted no more.
+pub const WAITS: &str = "waits";
 /// `build.over`: whether a volume stands under the body, whenever that
 /// changes while building.
 pub const OVER: &str = "over";
@@ -466,6 +488,21 @@ struct Meet {
 #[derive(Deserialize)]
 struct Hold {
     on: bool,
+}
+
+#[derive(Deserialize)]
+struct Arrived {
+    file: String,
+}
+
+#[derive(Serialize)]
+struct Trying {
+    now: Option<Tried>,
+}
+
+#[derive(Serialize)]
+struct Waits<'a> {
+    files: BTreeSet<&'a String>,
 }
 
 #[derive(Serialize)]
@@ -748,8 +785,14 @@ pub struct Build {
     /// The build in hand to be stood, and what was last said of it.
     standing: Option<Standing>,
     stands: Option<Stands>,
-    /// Whether the world is standing it.
-    landing: bool,
+    /// The parts of it that wait for a file, and where the changes stood
+    /// before it, while the world is standing it.
+    landing: Option<(Seat, Vec<Part>, u64)>,
+    /// The build that landed and is not kept yet, and what was last said.
+    trial: Option<Trial>,
+    tried: Option<Tried>,
+    /// What of the builds kept still waits for its files.
+    waiting: Vec<Waiting>,
     /// What stands alone as it came from its file.
     stood: Option<Stood>,
     /// All that stands alone, gathered to be saved, and where the changes
@@ -806,7 +849,10 @@ impl Default for Build {
             copied: None,
             standing: None,
             stands: None,
-            landing: false,
+            landing: None,
+            trial: None,
+            tried: None,
+            waiting: Vec::new(),
             asked: false,
             razing: false,
             stairs: Stairs::default(),
@@ -897,6 +943,13 @@ impl Build {
 
     fn undo(&mut self, host: &mut Host<'_>) {
         self.stroke = None;
+        // Undone as it is tried, it is back in hand, as any adjusting is.
+        if self.adjusts(host) {
+            if let Err(refusal) = self.adjust(host) {
+                refuse(host, refusal);
+            }
+            return self.say_trying(host);
+        }
         if let Err(refusal) = host.take_back() {
             refuse(host, refusal.into());
         }
@@ -905,6 +958,9 @@ impl Build {
 
     fn redo(&mut self, host: &mut Host<'_>) {
         self.stroke = None;
+        if self.standing.is_some() {
+            return;
+        }
         if let Err(refusal) = host.put_back() {
             refuse(host, refusal.into());
         }
@@ -954,7 +1010,7 @@ impl Build {
         if !host.may_change() {
             return Err(Refusal::Level);
         }
-        if self.asked || self.landing {
+        if self.asked || self.landing.is_some() {
             return Err(Refusal::Busy);
         }
         let flight = self.flight.as_ref().ok_or(Refusal::Steps)?;
@@ -975,7 +1031,7 @@ impl Build {
         if !host.may_change() {
             return Err(Refusal::Level);
         }
-        if self.asked || self.landing {
+        if self.asked || self.landing.is_some() {
             return Err(Refusal::Busy);
         }
         let feet = host.feet();
@@ -1175,6 +1231,7 @@ impl Build {
         let copied = Copied {
             build: opened.build,
             cut: false,
+            brings: files.into_iter().collect(),
         };
         self.copying = None;
         self.take_copied(copied, inside, host);
@@ -1186,7 +1243,7 @@ impl Build {
         if !host.may_change() {
             return Err(Refusal::Level);
         }
-        if self.landing {
+        if self.landing.is_some() {
             return Err(Refusal::Busy);
         }
         let copied = self.copied.as_ref().ok_or(Refusal::Nothing)?;
@@ -1194,7 +1251,10 @@ impl Build {
         if build.is_empty() {
             return Err(Refusal::Nothing);
         }
-        self.standing = Some(Standing::of(build));
+        let brings = copied.brings.clone();
+        // One still tried is kept: there is one in hand, or one tried.
+        self.keep(host);
+        self.standing = Some(Standing::of(build, brings));
         self.cancel();
         self.reaching = false;
         self.set_cut(None, host);
@@ -1216,6 +1276,7 @@ impl Build {
         let (build, span, stood) = Standing::stood(copied.build.clone(), host, over, before)?;
         let tool = self.tool.filter(|_| stays && host.has_body());
         self.rest(host);
+        self.waiting.clear();
         self.stood = Some(stood);
         host.see_alone(build, span, stays);
         if tool.is_some() {
@@ -1323,7 +1384,7 @@ impl Build {
     /// Does something to the build in hand, unless the world is standing it.
     fn on_standing(&mut self, host: &mut Host<'_>, act: impl FnOnce(&mut Standing, &Host<'_>)) {
         match &mut self.standing {
-            _ if self.landing => refuse(host, Refusal::Busy),
+            _ if self.landing.is_some() => refuse(host, Refusal::Busy),
             Some(standing) => act(standing, host),
             None => refuse(host, Refusal::Nothing),
         }
@@ -1332,11 +1393,80 @@ impl Build {
     /// Puts the build in hand down.
     fn put_down(&mut self, host: &mut Host<'_>) {
         if self.standing.take().is_some() {
-            host.show_build(None);
-            host.guide(&[]);
-            host.point(self.tool.is_some());
+            self.show_none(host);
         }
         self.say_standing(host);
+    }
+
+    /// Shows no build in hand.
+    fn show_none(&mut self, host: &mut Host<'_>) {
+        host.show_build(None);
+        host.guide(&[]);
+        host.point(self.tool.is_some());
+        self.say_standing(host);
+    }
+
+    /// Whether the build being tried may be taken back in hand.
+    fn adjusts(&self, host: &Host<'_>) -> bool {
+        let trial = self.trial.as_ref();
+        trial.is_some_and(|trial| trial.state(host).adjusts)
+    }
+
+    /// Takes the build being tried back in hand, where it stood.
+    fn adjust(&mut self, host: &mut Host<'_>) -> Result<(), Refusal> {
+        if !self.adjusts(host) {
+            return Err(Refusal::Nothing);
+        }
+        if self.trial.as_ref().is_some_and(Trial::landed) {
+            host.take_back()?;
+        }
+        self.standing = self.trial.take().map(|trial| trial.standing);
+        self.cancel();
+        host.preview(None);
+        host.point(false);
+        if let Some(standing) = &self.standing {
+            host.show_build(standing.shown());
+        }
+        self.say_standing(host);
+        self.say_history(host);
+        Ok(())
+    }
+
+    /// Keeps the build being tried, if one is: what of it waits for a file
+    /// lands as the files come.
+    fn keep(&mut self, host: &mut Host<'_>) {
+        if let Some(trial) = self.trial.take() {
+            self.waiting.push(trial.waiting);
+        }
+        self.say_trying(host);
+    }
+
+    /// Lands what waited for a file that came, and lets go of what waits for
+    /// a build that was undone.
+    fn land_waiting(&mut self, host: &mut Host<'_>) {
+        let kept = self.waiting.len();
+        self.waiting.retain(|waiting| waiting.stands(host));
+        if self.waiting.len() < kept {
+            self.say_waits(host);
+        }
+        for waiting in &mut self.waiting {
+            waiting.land(host);
+        }
+        self.waiting.retain(|waiting| !waiting.is_empty());
+    }
+
+    fn say_waits(&self, host: &mut Host<'_>) {
+        let files = self.waiting.iter().flat_map(Waiting::files).collect();
+        host.emit(WAITS, &Waits { files });
+    }
+
+    /// Says whether a build is being tried, when that changed.
+    fn say_trying(&mut self, host: &mut Host<'_>) {
+        let now = self.trial.as_ref().map(|trial| trial.state(host));
+        if now != self.tried {
+            self.tried = now;
+            host.emit(TRYING, &Trying { now });
+        }
     }
 
     /// Works out where the build in hand would stand, `columns` columns of
@@ -1354,18 +1484,24 @@ impl Build {
                 (_, Err(code)) => refuse(host, refused_by(&code)),
             }
         }
-        let ended = self.landing.then(|| host.take_brought()).flatten();
-        if let Some(ended) = ended {
-            self.landing = false;
+        if self.landing.is_some()
+            && let Some(ended) = host.take_brought()
+            && let Some((seat, parts, before)) = self.landing.take()
+        {
             match ended {
                 Ok(()) => {
-                    self.put_down(host);
+                    self.trial = self.standing.take().map(|standing| Trial {
+                        standing,
+                        waiting: Waiting::of(seat, parts, before, host),
+                    });
+                    self.show_none(host);
                     host.emit(STOOD, &Empty {});
                 }
                 Err(code) => refuse(host, refused_by(&code)),
             }
         }
-        let Some(standing) = self.standing.as_mut().filter(|_| !self.landing) else {
+        let landing = self.landing.is_some();
+        let Some(standing) = self.standing.as_mut().filter(|_| !landing) else {
             return;
         };
         if standing.turn_over(host, dt_s, columns) {
@@ -1380,10 +1516,17 @@ impl Build {
         });
         host.guide(boxed.as_slice());
         match standing.take_wanted() {
-            Some(Ok((seat, build))) => match host.bring(seat, build) {
-                Ok(()) => self.landing = true,
-                Err(refusal) => refuse(host, refusal.into()),
-            },
+            Some(Ok(Landing {
+                seat,
+                build,
+                waiting,
+            })) => {
+                let before = host.history_mark();
+                match host.bring(seat, build) {
+                    Ok(()) => self.landing = Some((seat, waiting, before)),
+                    Err(refusal) => refuse(host, refusal.into()),
+                }
+            }
             Some(Err(refusal)) => refuse(host, refusal),
             None => {}
         }
@@ -1424,8 +1567,15 @@ impl Build {
 
     /// Says whether there is a change to take back or to put back, when that
     /// changed.
+    /// Whether there is a change to take back, and one to put back: what is
+    /// in hand again is not put back beside itself.
+    fn changes(&self, host: &Host<'_>) -> (bool, bool) {
+        let (undo, redo) = host.history();
+        (undo, redo && self.standing.is_none())
+    }
+
     fn say_history(&mut self, host: &mut Host<'_>) {
-        let history = host.history();
+        let history = self.changes(host);
         if history != self.history {
             self.history = history;
             let (undo, redo) = history;
@@ -1665,8 +1815,23 @@ impl Plugin for Build {
                     self.on_standing(host, |standing, host| standing.hold(on, host));
                 }
             }
+            ADJUST => {
+                if let Err(reason) = self.adjust(host) {
+                    refuse(host, reason);
+                }
+                self.say_trying(host);
+            }
+            KEEP => self.keep(host),
+            ARRIVED => {
+                if let Some(Arrived { file }) = read(body, host) {
+                    for waiting in &mut self.waiting {
+                        waiting.arrived(&file);
+                    }
+                    self.land_waiting(host);
+                }
+            }
             STAND => self.on_standing(host, |standing, host| standing.want(host)),
-            DROP => match self.landing {
+            DROP => match self.landing.is_some() {
                 true => refuse(host, Refusal::Busy),
                 false => self.put_down(host),
             },
@@ -1676,9 +1841,11 @@ impl Plugin for Build {
                 self.say_hand(host);
                 self.over = Build::is_over(host);
                 host.emit(OVER, &Over { volume: self.over });
-                let (undo, redo) = host.history();
-                self.history = (undo, redo);
+                self.history = self.changes(host);
+                let (undo, redo) = self.history;
                 host.emit(HISTORY, &History { undo, redo });
+                self.tried = self.trial.as_ref().map(|trial| trial.state(host));
+                host.emit(TRYING, &Trying { now: self.tried });
                 if host.is_alone() {
                     if let Some(unsaved) = &self.unsaved {
                         host.emit(UNSAVED, unsaved);
@@ -1723,7 +1890,7 @@ impl Plugin for Build {
             // A build in hand goes first, then a stroke half drawn, then the
             // tool itself.
             key::CANCEL if self.standing.is_some() => {
-                if !self.landing {
+                if self.landing.is_none() {
                     self.put_down(host);
                 }
             }
@@ -1747,6 +1914,8 @@ impl Plugin for Build {
         }
         self.say_stroke(host);
         self.stand(host, dt_s, GROUND_COLUMNS_PER_TURN);
+        self.land_waiting(host);
+        self.say_trying(host);
         self.read_ground(host, GROUND_ROWS_PER_TURN);
         self.read_copy(host, GROUND_COLUMNS_PER_TURN);
         self.guide(host, GROUND_ROWS_PER_TURN);
@@ -1762,7 +1931,7 @@ impl Plugin for Build {
         let reading = |survey: &Survey| survey.room.is_some() && !survey.read();
         let placing = self.standing.as_ref().is_some_and(Standing::working);
         placing
-            || self.landing
+            || self.landing.is_some()
             || self.asked
             || self.laying.is_some()
             || self.copying.is_some()
@@ -1786,9 +1955,11 @@ impl Plugin for Build {
     fn rest(&mut self, host: &mut Host<'_>) {
         self.laying = None;
         self.copying = None;
-        self.landing = false;
+        self.landing = None;
         (self.asked, self.razing) = (false, false);
         self.put_down(host);
+        // What waits for a file waits for a hand that may place it.
+        self.keep(host);
         self.using = false;
         self.over = false;
         if self.tool.is_some() {
@@ -1802,7 +1973,7 @@ impl Plugin for Build {
     fn lost(&mut self, host: &mut Host<'_>) {
         self.laying = None;
         self.copying = None;
-        self.landing = false;
+        self.landing = None;
         (self.asked, self.razing) = (false, false);
         self.using = false;
         self.over = false;
