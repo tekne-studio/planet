@@ -5,14 +5,15 @@
  * nothing it was told: they are read as a file from the disk is. Handed a
  * build of this world's, the view keeps it as a new space instead.
  */
-import { closeOf, saidBy, type Close } from '$lib/framed';
+import { closeOf, saidBy } from '$lib/framed';
 import type { Brought, Keeping } from '$lib/plugins/plugin';
 
-/** What the view says to the page. */
-export type FromSpaces = ({ type: 'chosen' } & Brought) | Close | { type: 'close'; reason: 'file' };
+/** What the view says to the page. One whose token ran out names who it was for, by a mark this page only hands back; empty for none. */
+export type FromSpaces = ({ type: 'chosen' } & Brought) | { type: 'close'; reason: 'done' | 'file' } | { type: 'close'; reason: 'expired'; who: string };
 
-/** What the page answers a view that is ready: what reads the person's spaces, the latest format of build read here, and what is to be kept, which `returns` with a person who enters again. */
-export const helloSpaces = (token: string, format: number, keep: Keeping | null) => ({ v: 1, type: 'hello', token, format, keep, returns: true }) as const;
+/** What the page answers a view that is ready: what reads the person's spaces, the latest format of build read here, and what is to be kept, which `returns` with a person who enters again. Back from there, `began` is who was keeping it, for the view to ask before another account takes it. */
+export const helloSpaces = (token: string, format: number, keep: Keeping | null, began: string | null) =>
+	({ v: 1, type: 'hello', token, format, keep, returns: true, began }) as const;
 
 /** Reads a message of the view's; null for anything else a window can say. */
 export function readSpaces(data: unknown): FromSpaces | null {
@@ -22,5 +23,7 @@ export function readSpaces(data: unknown): FromSpaces | null {
 		return { type: 'chosen', name: said.name, file: new Blob([said.file]) };
 	// Not kept, for a file in its place.
 	if (said.type === 'close' && said.reason === 'file') return { type: 'close', reason: 'file' };
-	return closeOf(said);
+	const close = closeOf(said);
+	if (close?.reason !== 'expired') return close && { type: 'close', reason: 'done' };
+	return { type: 'close', reason: 'expired', who: typeof said.who === 'string' ? said.who : '' };
 }

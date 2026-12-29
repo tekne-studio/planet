@@ -615,9 +615,9 @@
 	type FromVisit = Brought | 'file' | null;
 	/** A plugin sent the person to their spaces: the latest format it reads, what is to be kept, and who waits. */
 	// svelte-ignore state_referenced_locally
-	let visiting = $state.raw<{ format: number; keep: Keeping | null; done: (from: FromVisit) => void } | null>(
+	let visiting = $state.raw<{ format: number; keep: Keeping | null; began: string | null; done: (from: FromVisit) => void } | null>(
 		// The plugin that asked went with the page before: a file asked for in its place is given here.
-		aside && { format: aside.format, keep: aside, done: (from) => from === 'file' && give(aside.file, `${title}.build`) }
+		aside && { format: aside.format, keep: aside, began: aside.who, done: (from) => from === 'file' && give(aside.file, `${title}.build`) }
 	);
 
 	/** Opens the page of the person's spaces: to bring one, or to keep a build as one. */
@@ -625,7 +625,7 @@
 		if (visiting) return Promise.resolve(null);
 		frame.show(null);
 		view?.release();
-		return new Promise((done) => (visiting = { format, keep, done }));
+		return new Promise((done) => (visiting = { format, keep, began: null, done }));
 	}
 
 	async function bringSpace(format: number): Promise<Brought | null> {
@@ -646,9 +646,9 @@
 	}
 
 	/** The person enters again, and what they were keeping waits for them: as a file, where this browser keeps nothing. */
-	async function enterForSpaces() {
+	async function enterForSpaces(who: string) {
 		const { keep = null, format = 0 } = visiting ?? {};
-		if (keep && !(await setAside({ ...keep, format }))) return leaveSpaces('file');
+		if (keep && !(await setAside({ file: keep.file, cover: keep.cover, format, who }))) return leaveSpaces('file');
 		onspacesexpired?.();
 	}
 
@@ -736,6 +736,7 @@
 			token={spacesView.token}
 			format={visiting.format}
 			keep={visiting.keep}
+			began={visiting.began}
 			onleave={leaveSpaces}
 			onexpired={enterForSpaces}
 		/>

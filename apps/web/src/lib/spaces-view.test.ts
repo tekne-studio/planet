@@ -18,7 +18,8 @@ test('an address in place of the bytes, or any other word, says nothing', () => 
 		'chosen'
 	])
 		expect(readSpaces(other)).toBeNull();
-	expect(readSpaces({ v: 1, type: 'close', reason: 'expired' })).toEqual({ type: 'close', reason: 'expired' });
+	expect(readSpaces({ v: 1, type: 'close', reason: 'expired' })).toEqual({ type: 'close', reason: 'expired', who: '' });
+	expect(readSpaces({ v: 1, type: 'close', reason: 'expired', who: 'ana' })).toEqual({ type: 'close', reason: 'expired', who: 'ana' });
 });
 
 test('a build not kept may be asked for as a file', () => {

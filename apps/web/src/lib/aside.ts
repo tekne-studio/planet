@@ -6,8 +6,8 @@
  */
 import type { Keeping } from '$lib/plugins/plugin';
 
-/** What waits: the build, and the format it is written in. */
-export type Aside = Keeping & { format: number };
+/** What waits: the build, the format it is written in, and who was keeping it, as the view named them; empty when it did not. */
+export type Aside = Keeping & { format: number; who: string };
 
 /** Where builds wait, each under its name. */
 export interface Shelf {
