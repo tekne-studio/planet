@@ -7,6 +7,7 @@
 //   gone "Bringing *"       waits for it to leave; a * stands for whatever is there
 //   ready "Place" 120       waits until it could be clicked
 //   click "Build"           clicks the one thing by that name, once it is there, enabled and in sight
+//   first "Bring *"         clicks the first of the things by that name
 //   file "From a file"      clicks it, and gives the file of `--file` to the chooser it opens
 //   click 640 360           clicks a point of the page, in its pixels
 //   key Escape              gives the mouse back to the page, where the view has it
@@ -25,7 +26,7 @@ import type { Chrome } from './chrome';
 
 export type Step =
 	| { does: 'keep'; name: string; value: string }
-	| { does: 'until' | 'gone' | 'ready' | 'click'; name: string; seconds: number }
+	| { does: 'until' | 'gone' | 'ready' | 'click' | 'first'; name: string; seconds: number }
 	| { does: 'media'; count: number; seconds: number }
 	| { does: 'enter' }
 	| { does: 'point' | 'look'; x: number; y: number }
@@ -47,11 +48,11 @@ const CLICK_WAITS = 10;
 const LINES: [RegExp, (...words: string[]) => Step][] = [
 	[RegExp(`^keep ([\\w.-]+) (${NAME})$`), (name, value) => ({ does: 'keep', name, value: text(value) })],
 	[
-		RegExp(`^(until|gone|ready|click) (${NAME})(?: (\\d+))?$`),
+		RegExp(`^(until|gone|ready|click|first) (${NAME})(?: (\\d+))?$`),
 		(does, name, seconds) => ({
 			does: does as 'until',
 			name: text(name),
-			seconds: Number(seconds ?? (does === 'click' ? CLICK_WAITS : LONGEST))
+			seconds: Number(seconds ?? (does === 'click' || does === 'first' ? CLICK_WAITS : LONGEST))
 		})
 	],
 	[
@@ -271,8 +272,8 @@ export function driver({ send }: Pick<Chrome, 'send'>, stage: Stage) {
 		clicked = performance.now();
 	}
 
-	/** The middle of the one thing by this name, or why it cannot be clicked yet. */
-	async function middle(name: string): Promise<[number, number] | string> {
+	/** The middle of the one thing by this name, or the `first` of them, or why it cannot be clicked yet. */
+	async function middle(name: string, first: boolean): Promise<[number, number] | string> {
 		if (await taken()) return 'the view has the mouse, and "key Escape" gives it back';
 		const all = await called(name);
 		const used = all.filter((n) => USED.has(n.role));
@@ -280,7 +281,7 @@ export function driver({ send }: Pick<Chrome, 'send'>, stage: Stage) {
 		const meant = used.length ? used : all.filter((n) => n.role === 'StaticText');
 		const [one, ...more] = meant;
 		if (!one) return nothing(name);
-		if (more.length) return `${meant.length} things are called "${name}"`;
+		if (more.length && !first) return `${meant.length} things are called "${name}"`;
 		if (one.disabled) return `"${name}" is disabled`;
 		const node = { backendNodeId: one.node };
 		await send('DOM.scrollIntoViewIfNeeded', node, one.session);
@@ -300,9 +301,9 @@ export function driver({ send }: Pick<Chrome, 'send'>, stage: Stage) {
 	}
 
 	/** Where to click a thing, once it can be. */
-	async function place(name: string, seconds: number): Promise<[number, number]> {
+	async function place(name: string, seconds: number, first = false): Promise<[number, number]> {
 		let at: [number, number] | string = '';
-		await until(async () => (typeof (at = await middle(name)) === 'string' ? at : null), seconds);
+		await until(async () => (typeof (at = await middle(name, first)) === 'string' ? at : null), seconds);
 		return at as unknown as [number, number];
 	}
 
@@ -361,6 +362,8 @@ export function driver({ send }: Pick<Chrome, 'send'>, stage: Stage) {
 				return void (await place(step.name, step.seconds));
 			case 'click':
 				return press(...(await place(step.name, step.seconds)));
+			case 'first':
+				return press(...(await place(step.name, step.seconds, true)));
 			case 'file': {
 				if (!stage.file) throw new Error('a chooser wants a file: say which with --file');
 				await send('Page.setInterceptFileChooserDialog', { enabled: true });

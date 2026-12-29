@@ -1,0 +1,74 @@
+# What stands around where a person comes in, kept as one of their spaces by
+# one who leaves at once, and brought by the same person back: its media are
+# whole though no page was open while they were copied. The page is in
+# Portuguese (--lang pt-BR), whoever comes in builds there, and a construction
+# with media stands within the copy's reach. It leaves the world as it was.
+until "Construir · B" 120
+gone "Colocando você no mundo"
+wait 5
+
+say "Copiar o que está em volta"
+click "Construir · B"
+wait 1
+key Digit6
+wait 1
+click "128 m"
+wait 1
+click "Copiar"
+wait 1
+ready "Copiar" 120
+gone "Uma construção passa deste alcance*" 1
+wait 2
+say "Guardar nos seus spaces"
+click "Guardar"
+wait 1
+click "Guardar nos seus spaces"
+until "Guardado nos seus spaces" 300
+took "Guardado em {s} segundos"
+say "Fechar a página na hora, e voltar"
+enter
+until "Construir · B" 120
+gone "Colocando você no mundo"
+wait 2
+
+say "Nos seus spaces: quanto falta, até estar inteiro"
+click "Construir · B"
+wait 1
+key Digit6
+wait 1
+click "Trazer"
+wait 1
+click "Dos seus spaces"
+until "Meus *" 60
+wait 1
+shot coming
+gone "Faltam *" 600
+took "Inteiro {s} segundos depois de aberta a lista"
+wait 2
+shot whole
+# The one kept last is the first of the list.
+first "Trazer De *"
+until "Colocar construção" 300
+ready "Colocar" 120
+wait 2
+click "Mover, em blocos X"
+wait 0.5
+type "-130"
+key Enter
+wait 3
+say "Colocar e confirmar"
+ready "Colocar" 120
+click "Colocar"
+until "Confirmar"
+wait 3
+click "Confirmar"
+wait 2
+gone "Trazendo as mídias*" 900
+gone "*não vieram.*"
+gone "*não veio.*"
+wait 4
+shot brought
+say "Desfazer: sai inteira"
+click "Desfazer · Ctrl Z"
+wait 4
+shot left

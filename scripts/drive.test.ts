@@ -13,6 +13,7 @@ test('a script is read a line at a time, and what is no step is an error that na
 		{ does: 'key', codes: ['ShiftLeft', 'KeyW'], seconds: 2 }
 	]);
 	expect(only('click 640 360')).toEqual({ does: 'point', x: 640, y: 360 });
+	expect(only('first "Bring *"')).toEqual({ does: 'first', name: 'Bring *', seconds: 10 });
 	expect(only('media 11')).toEqual({ does: 'media', count: 11, seconds: 60 });
 	expect(only('enter')).toEqual({ does: 'enter' });
 	expect(only('look 300 -40')).toEqual({ does: 'look', x: 300, y: -40 });
