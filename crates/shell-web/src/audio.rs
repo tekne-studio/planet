@@ -646,6 +646,10 @@ impl Audio {
         element.set_muted(true);
         element.set_autoplay(true);
         element.set_preload("auto");
+        // Asked for as one another site may read: the files may be read from
+        // an address that is not the page's, and in the graph an element that
+        // did not ask plays silence.
+        element.set_cross_origin(Some("anonymous"));
         element.set_src(url);
         if let Ok(playing) = element.play() {
             let quiet = wasm_bindgen::closure::Closure::<dyn FnMut(JsValue)>::new(|_| ());

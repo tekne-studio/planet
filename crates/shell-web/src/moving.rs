@@ -292,6 +292,10 @@ fn video(url: &str) -> Result<HtmlVideoElement, String> {
     element
         .set_attribute("playsinline", "")
         .map_err(|e| format!("{e:?}"))?;
+    // Asked for as one another site may read: the files may be read from an
+    // address that is not the page's, and a video that did not ask gives
+    // the browser no picture to draw.
+    element.set_cross_origin(Some("anonymous"));
     element.set_src(url);
     // The promise rejects when the browser holds back; `autoplay` tries
     // again when it may, so the rejection is heard and let go.
