@@ -1,0 +1,22 @@
+[package]
+name = "meter"
+description = "Puts a budget into a WASM module: a count of the work a call may do, which stops one that never returns."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[dependencies]
+# The release of wasm-tools the interpreter reads modules with.
+wasmparser = { version = "0.228", default-features = false, features = ["std", "validate", "features"] }
+wasm-encoder = { version = "0.228", default-features = false }
+
+# The cases are modules in the text format, run on an interpreter.
+[dev-dependencies]
+wasmi = { version = "2.0.2", default-features = false, features = ["std", "validate", "auto-dispatch"] }
+wat = "1.228"
+
+[lints]
+workspace = true

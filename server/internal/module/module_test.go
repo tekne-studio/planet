@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"math"
 	"os"
 	"slices"
 	"strings"
@@ -17,6 +18,8 @@ import (
 	pb "github.com/tekne-studio/planet/server/internal/protocol"
 	"github.com/tekne-studio/planet/server/internal/protocol/cells"
 	bridge "github.com/tekne-studio/planet/server/internal/protocol/module"
+	"github.com/tekne-studio/planet/server/internal/store"
+	w "github.com/tekne-studio/planet/server/internal/wasmtest"
 	"github.com/tekne-studio/planet/server/internal/world"
 )
 
@@ -279,41 +282,17 @@ func TestARecipeTheGeneratorCannotReadStillHostsItsPlugins(t *testing.T) {
 	}
 }
 
-// A module of two functions and a page of memory, written by hand: `reserve`
-// answers address zero, and `call` is the body given.
-func faulty(call ...byte) []byte {
-	wasm := []byte{
-		0x00, 0x61, 0x73, 0x6d, 0x01, 0x00, 0x00, 0x00, // \0asm, version 1
-		0x01, 0x09, 0x02, 0x60, 0x01, 0x7f, 0x01, 0x7f, 0x60, 0x00, 0x00, // types: (i32) -> i32, () -> ()
-		0x03, 0x03, 0x02, 0x00, 0x01, // functions: reserve, call
-		0x05, 0x03, 0x01, 0x00, 0x01, // memory: one page
-		0x07, 0x1b, 0x03, // exports
-		0x06, 'm', 'e', 'm', 'o', 'r', 'y', 0x02, 0x00,
-		0x07, 'r', 'e', 's', 'e', 'r', 'v', 'e', 0x00, 0x00,
-		0x04, 'c', 'a', 'l', 'l', 0x00, 0x01,
-	}
-	reserve := []byte{0x04, 0x00, 0x41, 0x00, 0x0b} // i32.const 0
-	body := append([]byte{byte(len(call) + 2), 0x00}, append(call, 0x0b)...)
-	code := append([]byte{0x02}, append(reserve, body...)...)
-	return append(wasm, append([]byte{0x0a, byte(len(code))}, code...)...)
-}
-
 func TestAFaultReplacesTheInstanceAndTheServerLives(t *testing.T) {
-	describe := &bridge.Call{Call: &bridge.Call_Describe{Describe: &bridge.Describe{}}}
 	for name, body := range map[string][]byte{
-		"a world half that panics":        {0x00},                         // unreachable
-		"a world half that never returns": {0x03, 0x40, 0x0c, 0x00, 0x0b}, // loop, br 0, end
+		"a world half that panics":        {0x00}, // unreachable
+		"a world half that never returns": forever(),
 	} {
-		m, err := open(context.Background(), faulty(body...))
+		m, err := open(context.Background(), hostile(1, nil, w.I32(0), body))
 		if err != nil {
 			t.Fatalf("%s: %v", name, err)
 		}
-		began := time.Now()
 		if _, err := m.call(context.Background(), describe); err == nil {
 			t.Fatalf("%s: the call is an error", name)
-		}
-		if took := time.Since(began); took > 4*deadline {
-			t.Fatalf("%s: stopped within the deadline: %v", name, took)
 		}
 		if m.born != 2 || m.instance == nil || m.started != nil {
 			t.Fatalf("%s: a new instance stands in its place, and the world starts again in it: born %d", name, m.born)
@@ -406,6 +385,70 @@ func opens(t testing.TB, m *Module, east, north int) bool {
 		t.Fatal(err)
 	}
 	return !slices.ContainsFunc(replies, func(r *bridge.Reply) bool { return r.GetAnswered() != nil })
+}
+
+// The most one change may hold is filled, emptied and taken back within the
+// budget of a call, half of it to spare for what stands in the box to be
+// harder to read than one paint.
+func TestTheLargestChangeThereIsLandsWithinItsBudget(t *testing.T) {
+	held := store.Open(t.TempDir())
+	t.Cleanup(func() { held.Close() })
+	m, err := Load(context.Background(), held, fields.Open(""))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { m.Close(context.Background()) })
+	seat := &cells.Seat{Seat: &cells.Seat_Sector{Sector: 4}}
+	// A plot on dry land, by its corner.
+	const x, y = 420 << 6, 379 << 6
+	who := world.Who{Session: 1, Stance: &pb.Stance{Sector: 4, U: x, V: y, HeightM: 300}}
+	who.Identity.Level = world.LevelAdmin
+	r := &dry{room{now: time.Unix(1790000000, 0), here: []world.Who{who}, heard: map[uint32][]string{}}}
+	ask := func(kind string, op proto.Message) {
+		t.Helper()
+		payload, err := proto.Marshal(op)
+		if err != nil {
+			t.Fatal(err)
+		}
+		r.refused = ""
+		carried(t, m, "cells").Do(r, who, kind, payload)
+		if r.refused != "" {
+			t.Fatalf("%s is refused %q", kind, r.refused)
+		}
+		if took := budget - int64(m.left.Get()); took > budget/2 {
+			t.Errorf("%s takes %d million of the %d there are", kind, took/1e6, int64(budget/1e6))
+		}
+	}
+	low := int32(math.MinInt32)
+	ask("open", &cells.Open{Seat: seat, U: x, V: y})
+	for _, told := range r.heard[1] {
+		var opened cells.Opened
+		if err := proto.Unmarshal([]byte(strings.TrimPrefix(told, "opened:")), &opened); err != nil {
+			t.Fatal(err)
+		}
+		low = max(low, opened.Stood.Low)
+	}
+	box := func(kind cells.Kind) *cells.Change {
+		return &cells.Change{Seat: seat, Gestures: []*cells.Gesture{{
+			Kind: kind, X0: x, Y0: y, Z0: low, X1: x + 63, Y1: y + 63, Z1: low + 255, Paint: 5,
+		}}}
+	}
+	ask("change", box(cells.Kind_KIND_CREATE))
+	if rows, _ := held.Scan("cells", []byte("c")); len(rows) < 256 {
+		t.Fatalf("it is kept whole: %d chunks", len(rows))
+	}
+	ask("change", box(cells.Kind_KIND_DELETE))
+	ask("take_back", &cells.TakeBack{})
+	ask("take_back", &cells.TakeBack{})
+	ask("put_back", &cells.PutBack{})
+}
+
+// dry is a room of a world with land where the tests build.
+type dry struct{ room }
+
+func (r *dry) Recipe() world.Recipe {
+	recipe, _ := world.NewRecipe("0000000000000001", 3, []byte("{}"))
+	return recipe
 }
 
 func TestANewInstanceStartsOnTheFieldAgain(t *testing.T) {

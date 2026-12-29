@@ -7,8 +7,8 @@ import (
 	"os"
 	"regexp"
 	"runtime"
+	"strings"
 	"testing"
-	"time"
 
 	"google.golang.org/protobuf/proto"
 
@@ -29,8 +29,19 @@ var (
 	askStore = []byte{0x10, 0x01, 0x1a}
 )
 
-// hostile is a module with `pages` of memory, `data` at address zero, and the
-// two exports as the bodies given.
+// forever is a loop of `body` with no end but its budget's, counted as
+// crates/meter counts one: global 0 gives nine at each turn, one for the
+// branch and eight for the counting, and below zero is a trap.
+func forever(body ...[]byte) []byte {
+	turn := []byte{
+		0x23, 0x00, 0x42, 0x09, 0x7d, 0x24, 0x00, // budget = budget - 9
+		0x23, 0x00, 0x42, 0x00, 0x53, 0x04, 0x40, 0x00, 0x0b, // if budget < 0, unreachable
+	}
+	return w.Join([]byte{0x03, 0x40}, turn, w.Join(body...), []byte{0x0c, 0x00, 0x0b})
+}
+
+// hostile is a module with `pages` of memory, `data` at address zero, a
+// budget, and the two exports as the bodies given.
 func hostile(pages uint32, data, reserve, call []byte) []byte {
 	module := w.Join(
 		[]byte(w.Header),
@@ -41,7 +52,9 @@ func hostile(pages uint32, data, reserve, call []byte) []byte {
 			w.Name("host"), w.Name("ask"), []byte{0x00, 0x03})),
 		w.Section(3, []byte{0x02, 0x00, 0x01}),
 		w.Section(5, w.Join([]byte{0x01, 0x00}, w.Leb(pages))),
-		w.Section(7, w.Join([]byte{0x03},
+		w.Section(6, []byte{0x01, 0x7e, 0x01, 0x42, 0x00, 0x0b}), // a mutable i64, zero
+		w.Section(7, w.Join([]byte{0x04},
+			w.Name("budget"), []byte{0x03, 0x00},
 			w.Name("memory"), []byte{0x02, 0x00},
 			w.Name("reserve"), []byte{0x00, 0x02},
 			w.Name("call"), []byte{0x00, 0x03})),
@@ -100,15 +113,11 @@ func TestAQuestionTheServerCannotTakeIsAFault(t *testing.T) {
 		"a question longer than one may be":         hostile(4, nil, w.I32(0), w.Join(w.I32(0), w.I32(maxAskSize+1), askStore)),
 		"a question of another owner's store":       hostile(1, another, w.I32(0), w.Join(w.I32(0), w.I32(int32(len(another))), askStore)),
 		"an answer with no inbox to be written in":  hostile(1, nil, outside, w.Join(w.I32(0), w.I32(0), askStore)),
-		"questions without end":                     hostile(1, nil, w.I32(0), w.Join([]byte{0x03, 0x40}, w.I32(0), w.I32(0), askStore, []byte{0x0c, 0x00, 0x0b})),
+		"questions without end":                     hostile(1, nil, w.I32(0), forever(w.I32(0), w.I32(0), askStore)),
 	} {
 		m := opened(t, wasm)
-		began := time.Now()
-		if _, err := m.call(context.Background(), describe); err == nil {
-			t.Fatalf("%s: the call is a fault", name)
-		}
-		if took := time.Since(began); took > deadline/2 {
-			t.Fatalf("%s: it is stopped long before the deadline: %v", name, took)
+		if _, err := m.call(context.Background(), describe); err == nil || spent(err) {
+			t.Fatalf("%s: the call is a fault, long before its budget is spent: %v", name, err)
 		}
 		if m.born != 2 {
 			t.Fatalf("%s: and the instance is replaced: born %d", name, m.born)
@@ -126,17 +135,13 @@ func TestAModuleThatRepliesWithoutEndIsStopped(t *testing.T) {
 	// An empty reply is a message, so each one is kept: a loop of them is
 	// memory taken on the server's side of the bridge, outside the module's
 	// ceiling.
-	flood := hostile(1, nil, w.I32(0), w.Join([]byte{0x03, 0x40}, w.I32(0), w.I32(0), sayReply, []byte{0x0c, 0x00, 0x0b}))
+	flood := hostile(1, nil, w.I32(0), forever(w.I32(0), w.I32(0), sayReply))
 	m := opened(t, flood)
 	before := heap()
-	began := time.Now()
-	if _, err := m.call(context.Background(), describe); err == nil {
-		t.Fatal("the call is a fault")
+	if _, err := m.call(context.Background(), describe); err == nil || spent(err) {
+		t.Fatalf("it is stopped at the limit of replies, long before its budget is spent: %v", err)
 	}
-	took, grew := time.Since(began), int64(heap())-int64(before)
-	if took > deadline/2 {
-		t.Fatalf("it is stopped at the limit of replies, long before the deadline: %v", took)
-	}
+	grew := int64(heap()) - int64(before)
 	if grew > 8<<20 {
 		t.Fatalf("and the server holds none of the flood: %d bytes", grew)
 	}
@@ -155,11 +160,7 @@ func TestAModuleTakesNoMoreMemoryThanItsCeiling(t *testing.T) {
 	// Grows a page at a time until it is refused, then returns.
 	hog := hostile(1, nil, w.I32(0), w.Join([]byte{0x03, 0x40}, w.I32(1), []byte{0x40, 0x00}, w.I32(-1), []byte{0x47, 0x0d, 0x00, 0x0b}))
 	m := opened(t, hog)
-	// The ceiling is what is held here, not the clock: a thousand growths
-	// take a slow machine longer than a call's deadline.
-	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
-	defer cancel()
-	if err := m.ask(ctx, nil); err != nil {
+	if err := m.ask(context.Background(), nil, budget); err != nil {
 		t.Fatalf("it returns once it is refused: %v", err)
 	}
 	if size := m.instance.Memory().Size(); size != memoryPages*65536 {
@@ -171,13 +172,13 @@ func TestALongCallIsToldInTheLog(t *testing.T) {
 	var told bytes.Buffer
 	log.SetOutput(&told)
 	defer log.SetOutput(os.Stderr)
-	// A call that never returns, stopped at its deadline.
-	m := opened(t, hostile(1, nil, w.I32(0), []byte{0x03, 0x40, 0x0c, 0x00, 0x0b}))
+	// A call that never returns, stopped by its budget.
+	m := opened(t, hostile(1, nil, w.I32(0), forever()))
 	op := &bridge.Call{Call: &bridge.Call_Op{Op: &bridge.Op{Plugin: "cells", Kind: "lay"}}}
 	if _, err := m.call(context.Background(), op); err == nil {
 		t.Fatal("the call is a fault")
 	}
-	if !regexp.MustCompile(`module: cells\.lay took \d{3} ms\n`).MatchString(told.String()) {
+	if !regexp.MustCompile(`module: cells\.lay took \d+ ms\n`).MatchString(told.String()) {
 		t.Fatalf("its kind and its time: %q", told.String())
 	}
 	told.Reset()
@@ -211,6 +212,68 @@ func TestAModuleWithoutTheNamesIsNoModule(t *testing.T) {
 	empty := []byte{0x00, 0x61, 0x73, 0x6d, 0x01, 0x00, 0x00, 0x00}
 	if _, err := open(context.Background(), empty); err == nil {
 		t.Fatal("a module that exports neither name is refused when it is opened")
+	}
+}
+
+func TestAModuleThatCountsNoBudgetIsRefused(t *testing.T) {
+	// The module as the compiler leaves it: the same names, with nothing to
+	// stop a call by. Whoever built it is told how to build one.
+	for name, wasm := range map[string][]byte{
+		"none":                  uncounted(nil, nil),
+		"one nobody can set":    uncounted([]byte{0x01, 0x7e, 0x00, 0x42, 0x00, 0x0b}, []byte{0x03, 0x00}),
+		"one of another number": uncounted([]byte{0x01, 0x7f, 0x01, 0x41, 0x00, 0x0b}, []byte{0x03, 0x00}),
+	} {
+		_, err := open(context.Background(), wasm)
+		if err == nil || !strings.Contains(err.Error(), "bun run module") {
+			t.Fatalf("%s: refused, and says how: %v", name, err)
+		}
+	}
+}
+
+// uncounted is a module of the two exports that do nothing, with the globals
+// and the export of `budget` given.
+func uncounted(globals, budget []byte) []byte {
+	count, exports := byte(3), w.Join(
+		w.Name("memory"), []byte{0x02, 0x00}, w.Name("reserve"), []byte{0x00, 0x00}, w.Name("call"), []byte{0x00, 0x01})
+	if budget != nil {
+		count, exports = 4, w.Join(exports, w.Name("budget"), budget)
+	}
+	if globals == nil {
+		globals = []byte{0x00}
+	}
+	return w.Module(
+		w.Section(1, []byte{0x02, 0x60, 0x01, 0x7f, 0x01, 0x7f, 0x60, 0x00, 0x00}),
+		w.Section(3, []byte{0x02, 0x00, 0x01}),
+		w.Section(5, []byte{0x01, 0x00, 0x01}),
+		w.Section(6, globals),
+		w.Section(7, w.Join([]byte{count}, exports)),
+		w.Section(10, w.Join([]byte{0x02}, w.Body(w.I32(0)), w.Body(nil))),
+	)
+}
+
+func TestTheRealModuleStopsWhereItsBudgetEnds(t *testing.T) {
+	// The same call takes the same from its budget each time, and one short
+	// of that stops it, whatever the machine is doing.
+	m := loaded(t)
+	frame, _ := proto.Marshal(describe)
+	ctx := context.Background()
+	took := func() int64 {
+		m.replies = nil
+		if err := m.ask(ctx, frame, budget); err != nil {
+			t.Fatal(err)
+		}
+		return budget - int64(m.left.Get())
+	}
+	took() // the first makes room it keeps
+	first, again := took(), took()
+	if first != again || first <= 0 {
+		t.Fatalf("the same call takes the same: %d and %d", first, again)
+	}
+	if err := m.ask(ctx, frame, first); err != nil {
+		t.Fatalf("to the last of it: %v", err)
+	}
+	if err := m.ask(ctx, frame, first-1); err == nil || !spent(err) {
+		t.Fatalf("one short stops it: %v", err)
 	}
 }
 
@@ -256,10 +319,11 @@ func TestTheRealModuleAskedWrong(t *testing.T) {
 // raw runs bytes as a call, as they are, and gives what the module said.
 func raw(m *Module, frame []byte) ([]*bridge.Reply, error) {
 	m.replies, m.fault = nil, nil
-	ctx, cancel := context.WithTimeout(context.Background(), deadline)
-	defer cancel()
-	err := m.ask(ctx, frame)
+	err := m.ask(context.Background(), frame, budget)
 	return m.replies, err
 }
+
+// spent says whether a call was stopped for its budget.
+func spent(err error) bool { return strings.Contains(err.Error(), "million instructions") }
 
 var _ = world.LevelAnonymous

@@ -32,16 +32,16 @@ import (
 var built []byte
 
 const (
-	// A call ends within this long, or the instance is replaced: a world
-	// half that never returns stops no world.
-	deadline = 250 * time.Millisecond
-	// A start runs once an instance and makes the ground of a world shaped by
-	// a field from its file, many times an op's work: the Earth's takes 43 to
-	// 48 ms on a laptop and nears `deadline` on a box five times slower, so
-	// it has a deadline of its own.
-	startDeadline = time.Second
-	// A call this long is told in the log: it nears `deadline`, and the
-	// world answers nobody else meanwhile.
+	// The work a call may do, a start's among them, or it is stopped and the
+	// instance is replaced: a world half that never returns stops no world.
+	// It is counted in the module's own instructions (crates/meter), so what
+	// is allowed is the same on every machine, and a busy one drops nothing.
+	// It is twice what the heaviest op there is takes: 8192 gestures over the
+	// largest box, full of detail, 2540 million. The tallest platform
+	// taken back takes 980 million, a city laid 110, the Earth's start 305.
+	budget = 5_000_000_000
+	// A call this long is told in the log: the world answers nobody else
+	// meanwhile.
 	longCall = 50 * time.Millisecond
 	// The most a module holds, in pages of 64 KiB: 64 MB. A world on the
 	// Earth holds 17.1 MB of it, one with no field 1.2.
@@ -77,6 +77,9 @@ type Fields interface {
 // memory.
 type lane struct {
 	instance api.Module
+	// What is left of the running call's budget, below zero once it was
+	// stopped for it.
+	left api.MutableGlobal
 	// The owner the running call belongs to, and what it has asked of its
 	// store so far.
 	owner   string
@@ -115,7 +118,7 @@ type Module struct {
 	// and again once the instance is replaced.
 	started *world.Recipe
 	// Why the world did not start, once a Start failed. What failed it, its
-	// field, its memory or its deadline, fails it again, so it is not tried
+	// field, its memory or its budget, fails it again, so it is not tried
 	// twice: every op is refused until the server restarts, and there the
 	// Start runs before the world serves and stops it, saying why.
 	unstarted error
@@ -146,9 +149,10 @@ func Load(ctx context.Context, keeper Keeper, fields Fields) (*Module, error) {
 // open compiles a module and starts its first instance.
 func open(ctx context.Context, wasm []byte) (*Module, error) {
 	m := &Module{}
-	// A call ends when its context does, and a module's memory has a ceiling.
+	// A module's memory has a ceiling. Its calls are ended by their budget:
+	// wazero ends one with its context by leaving the module at each turn of
+	// each loop, which costs more than the turns do.
 	m.runtime = wazero.NewRuntimeWithConfig(ctx, wazero.NewRuntimeConfig().
-		WithCloseOnContextDone(true).
 		WithMemoryLimitPages(memoryPages))
 	if _, err := m.runtime.NewHostModuleBuilder("host").
 		NewFunctionBuilder().WithFunc(m.reply).Export("reply").
@@ -201,22 +205,24 @@ func (m *Module) replace(ctx context.Context) error {
 	if err != nil {
 		return fmt.Errorf("module: %w", err)
 	}
-	m.instance = instance
+	left, counted := instance.ExportedGlobal("budget").(api.MutableGlobal)
+	if !counted || left.Type() != api.ValueTypeI64 {
+		_ = instance.Close(ctx)
+		return errors.New("module: it counts no budget, so nothing would stop a call that never returns: build it by `bun run module`")
+	}
+	m.instance, m.left = instance, left
 	return nil
 }
 
 // reply is what the module calls to hand over one reply, whole. The bytes
 // are read within the module's memory or refused, and copied before the
-// module runs again. The first reply that cannot be taken ends the call: the
-// instance is closed where it stands, so a module that goes on saying is not
-// heard until its deadline.
+// module runs again. The first reply that cannot be taken ends the call
+// where it stands, so a module that goes on saying is heard no more.
 func (m *Module) reply(ctx context.Context, instance api.Module, at, size uint32) {
 	l := laneOf(ctx)
-	if l.fault != nil {
-		return
-	}
 	if l.fault = l.take(instance, at, size); l.fault != nil {
-		_ = instance.CloseWithExitCode(ctx, 1)
+		// wazero hands it back as the call's error.
+		panic(l.fault)
 	}
 }
 
@@ -242,12 +248,9 @@ func (l *lane) take(instance api.Module, at, size uint32) error {
 // asked answers what an owner asks of its store while a call runs: the rows
 // are written in the module's inbox, which the module sizes itself, and
 // their length is handed back. A question that cannot be taken or answered
-// ends the instance, as a reply that cannot be taken does.
+// ends the call, as a reply that cannot be taken does.
 func (m *Module) asked(ctx context.Context, instance api.Module, at, size uint32) uint32 {
 	l := laneOf(ctx)
-	if l.fault != nil {
-		return 0
-	}
 	rows, err := m.answer(l, instance, at, size)
 	if err == nil {
 		var where []uint64
@@ -258,8 +261,7 @@ func (m *Module) asked(ctx context.Context, instance api.Module, at, size uint32
 	}
 	if err != nil {
 		l.fault = err
-		_ = instance.CloseWithExitCode(ctx, 1)
-		return 0
+		panic(err)
 	}
 	return uint32(len(rows))
 }
@@ -315,7 +317,7 @@ func (m *Module) answer(l *lane, instance api.Module, at, size uint32) ([]byte, 
 }
 
 // call asks the world's lane one thing and gathers what it says back.
-// After any fault, a trap, a deadline or a reply that cannot be read, the
+// After any fault, a trap, a budget spent or a reply that cannot be read, the
 // instance is replaced and the call is lost.
 func (m *Module) call(ctx context.Context, call *bridge.Call) ([]*bridge.Reply, error) {
 	if m.instance == nil {
@@ -333,7 +335,7 @@ func (m *Module) call(ctx context.Context, call *bridge.Call) ([]*bridge.Reply, 
 	return replies, nil
 }
 
-// run asks the lane's instance one thing, within the deadline of its kind,
+// run asks the lane's instance one thing, within the budget of a call,
 // and gathers what it says back.
 func (l *lane) run(ctx context.Context, call *bridge.Call) ([]*bridge.Reply, error) {
 	frame, err := proto.Marshal(call)
@@ -342,14 +344,8 @@ func (l *lane) run(ctx context.Context, call *bridge.Call) ([]*bridge.Reply, err
 	}
 	l.replies, l.fault = nil, nil
 	l.asks, l.weighed = 0, 0
-	within := deadline
-	if call.GetStart() != nil {
-		within = startDeadline
-	}
-	ctx, cancel := context.WithTimeout(ctx, within)
-	defer cancel()
 	began := time.Now()
-	err = l.ask(ctx, frame)
+	err = l.ask(ctx, frame, budget)
 	if took := time.Since(began); took >= longCall {
 		log.Printf("module: %s took %d ms", nameOf(call), took.Milliseconds())
 	}
@@ -374,9 +370,10 @@ func nameOf(call *bridge.Call) string {
 }
 
 // ask writes a call into the inbox the module sized for it, and runs it
-// until the context is done.
-func (l *lane) ask(ctx context.Context, frame []byte) error {
+// until it returns or has spent its budget.
+func (l *lane) ask(ctx context.Context, frame []byte, work int64) error {
 	ctx = context.WithValue(ctx, laneKey{}, l)
+	l.left.Set(uint64(work))
 	at, err := l.instance.ExportedFunction("reserve").Call(ctx, uint64(len(frame)))
 	if err != nil {
 		return err
@@ -385,9 +382,13 @@ func (l *lane) ask(ctx context.Context, frame []byte) error {
 		return errors.New("an inbox outside the module's memory")
 	}
 	_, err = l.instance.ExportedFunction("call").Call(ctx)
-	// What went wrong hearing a reply says more than the exit it caused.
+	// What went wrong hearing a reply, and a budget spent, say more than the
+	// trap they caused.
 	if l.fault != nil {
 		return l.fault
+	}
+	if err != nil && int64(l.left.Get()) < 0 {
+		return fmt.Errorf("it is not done in %d million instructions", work/1e6)
 	}
 	return err
 }
