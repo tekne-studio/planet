@@ -1,7 +1,8 @@
 //! What stands within reach of the body, counted before it is deleted: the
 //! cells and the parts a copy with that reach would take, and the landmarks
 //! and the portals it would leave. The cells are counted a few chunks a turn,
-//! and again once the reach goes elsewhere or one of them changes.
+//! and all of it again only once the reach goes elsewhere, or a cell or a part
+//! changes: a turn where nothing did reads nothing.
 
 use client::{Host, PartId, Seat};
 use part::Shape;
@@ -24,31 +25,67 @@ pub struct Within {
     pub empty: usize,
 }
 
-/// The cells of a box being counted.
+/// What the client holds a count was made of: how many changes the cells had
+/// taken and how many the parts, and whether all that is near had come.
+type Held = (u64, u64, bool);
+
+/// What stands over a box of columns, being counted.
 pub struct Counting {
     seat: Seat,
     span: Span,
-    /// How many changes the cells had taken when it began.
-    revision: u64,
+    held: Held,
     /// The chunks left to count.
     left: Vec<Span>,
     cells: usize,
+    /// All that is said of it, its cells once they are counted.
+    within: Within,
 }
 
 impl Counting {
     fn begin(seat: Seat, span: Span, host: &Host<'_>) -> Counting {
         let cells = host.cells();
+        let mut within = Within {
+            empty: cells.empties(seat, span).count(),
+            ..Within::default()
+        };
+        for (_, part) in parts_over(seat, span, host) {
+            *match part.shape {
+                Shape::Landmark(_) => &mut within.landmarks,
+                Shape::Portal(_) => &mut within.portals,
+                _ => &mut within.parts,
+            } += 1;
+        }
         Counting {
             seat,
             span,
-            revision: cells.revision(),
+            held: Counting::held(host),
             left: cells.stored_in(seat, span).collect(),
             cells: 0,
+            within,
         }
     }
 
+    fn held(host: &Host<'_>) -> Held {
+        let cells = host.cells();
+        (cells.revision(), host.parts().changed(), cells.come())
+    }
+
     fn is_of(&self, seat: Seat, span: Span, host: &Host<'_>) -> bool {
-        (self.seat, self.span, self.revision) == (seat, span, host.cells().revision())
+        (self.seat, self.span, self.held) == (seat, span, Counting::held(host))
+    }
+
+    /// Counts up to `chunks` more chunks of the cells.
+    fn more(&mut self, host: &Host<'_>, chunks: usize) {
+        let cells = host.cells();
+        let from = self.left.len().saturating_sub(chunks);
+        for chunk in self.left.drain(from..) {
+            let read = cells.read(self.seat, chunk);
+            self.cells += read.iter().filter(|cell| !cell.is_air()).count();
+        }
+        let come = cells.come() && !cells.wanting(self.seat, self.span);
+        if come && self.left.is_empty() {
+            self.within.cells = Some(self.cells);
+        }
     }
 
     /// Whether some of it is still to be counted.
@@ -90,31 +127,13 @@ pub fn count(
     host: &Host<'_>,
     chunks: Option<usize>,
 ) -> Within {
-    if !counting
-        .as_ref()
-        .is_some_and(|held| held.is_of(seat, span, host))
-    {
+    let known = (counting.as_ref()).is_some_and(|counting| counting.is_of(seat, span, host));
+    if !known {
         *counting = None;
     }
-    let held = counting.get_or_insert_with(|| Counting::begin(seat, span, host));
-    let chunks = chunks.unwrap_or(CHUNKS_A_TURN);
-    let from = held.left.len().saturating_sub(chunks);
-    for chunk in held.left.drain(from..) {
-        let cells = host.cells().read(seat, chunk);
-        held.cells += cells.iter().filter(|cell| !cell.is_air()).count();
+    let counting = counting.get_or_insert_with(|| Counting::begin(seat, span, host));
+    if !known || counting.working() {
+        counting.more(host, chunks.unwrap_or(CHUNKS_A_TURN));
     }
-    let come = host.cells().come() && !host.cells().wanting(seat, span);
-    let mut within = Within {
-        cells: (come && !held.working()).then_some(held.cells),
-        empty: host.cells().empties(seat, span).count(),
-        ..Within::default()
-    };
-    for (_, part) in parts_over(seat, span, host) {
-        *match part.shape {
-            Shape::Landmark(_) => &mut within.landmarks,
-            Shape::Portal(_) => &mut within.portals,
-            _ => &mut within.parts,
-        } += 1;
-    }
-    within
+    counting.within
 }

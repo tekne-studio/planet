@@ -711,7 +711,8 @@ impl Cells {
     }
 
     /// How many times what the cells hold has changed: a volume opened or
-    /// closed, a cell made, emptied or repainted. What was read of them at
+    /// closed, one held as it is seen from afar come or gone, a cell made,
+    /// emptied or repainted. What was read of them at
     /// one count stands until the next.
     pub fn revision(&self) -> u64 {
         self.revision
@@ -2399,6 +2400,7 @@ impl Cells {
         scale: i32,
         blocks: &[([i32; 3], Vec<Cell>)],
     ) -> usize {
+        self.revision += 1;
         let site = match self.site_at(seat, scale) {
             Some(site) => site,
             None => {
@@ -2521,6 +2523,7 @@ impl Cells {
             self.stale.remove(&(site, chunk));
         }
         self.sites[site].volumes.close(plot);
+        self.revision += 1;
     }
 
     /// Takes away every copy afar of the volume over a plot.
