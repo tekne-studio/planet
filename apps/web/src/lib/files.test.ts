@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test';
-import { assetUrl, isAsset, kindOf } from './files';
+import { assetUrl, isAsset, isHeld, kindOf } from './files';
 
 const bytes = (text: string, ...rest: number[]) => new Uint8Array([...[...text].map((c) => c.charCodeAt(0)), ...rest]);
 const hash = '0'.repeat(64);
@@ -43,5 +43,22 @@ describe('assetUrl', () => {
 	test('puts the name under the base the world names', () => {
 		expect(assetUrl(`asset://${hash}.vox`, '/files')).toBe(`/files/${hash}.vox`);
 		expect(assetUrl(`asset://${hash}.png`, 'https://cdn.example/w1/')).toBe(`https://cdn.example/w1/${hash}.png`);
+	});
+});
+
+describe('isHeld', () => {
+	test('asks the world, never the address its files are read from', async () => {
+		const real = globalThis.fetch;
+		const asked: string[] = [];
+		globalThis.fetch = (async (url: string, init?: RequestInit) => {
+			asked.push(`${init?.method} ${url}`);
+			return new Response(null, { status: 404 });
+		}) as unknown as typeof fetch;
+		try {
+			expect(await isHeld(`asset://${hash}.png`)).toBe(false);
+			expect(asked).toEqual([`HEAD /files/${hash}.png`]);
+		} finally {
+			globalThis.fetch = real;
+		}
 	});
 });

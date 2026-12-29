@@ -3,7 +3,8 @@
 // its content and never changed.
 // A session that may build sends one; the world reads its kind off its bytes,
 // names it and keeps it. Alone, the files sit in the world folder and the
-// server serves them; mundos's bucket takes them when it hands a world one.
+// server serves them ([Files]); a world whose host keeps files hands it each
+// one, and is told where they are read ([Host]).
 // Every world holds the files its version carries too, the games it ships:
 // copied into the folder when the world opens, and a file added there later
 // the first time it is asked for, so a record that names one still finds it
@@ -12,6 +13,7 @@ package files
 
 import (
 	"bytes"
+	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
@@ -86,6 +88,9 @@ type Files struct {
 	// carried is the folder of the files the version carries, read only; ""
 	// carries none.
 	carried string
+	// elsewhere is the address of the files a host took before the folder
+	// kept them again; "" for a world that never had one.
+	elsewhere string
 }
 
 // Open makes the folder when it is missing, and keeps in it every file the
@@ -146,7 +151,7 @@ func (f *Files) carry(name string) (string, bool, error) {
 	if earned, err := Name(content); err != nil || earned.Name != name {
 		return "", false, nil
 	}
-	if _, _, err := f.Keep(content); err != nil {
+	if _, _, err := f.Keep(context.Background(), content); err != nil {
 		return "", false, err
 	}
 	return filepath.Join(f.dir, name), true, nil
@@ -165,7 +170,7 @@ func Name(content []byte) (Kept, error) {
 // Keep names bytes and keeps them, and says whether the world held them
 // already. The file is written whole beside its name and moved into place,
 // so a reader sees a file or none.
-func (f *Files) Keep(content []byte) (Kept, bool, error) {
+func (f *Files) Keep(_ context.Context, content []byte) (Kept, bool, error) {
 	kept, err := Name(content)
 	if err != nil {
 		return Kept{}, false, err
@@ -199,15 +204,27 @@ func (f *Files) Keep(content []byte) (Kept, bool, error) {
 	return kept, false, nil
 }
 
-// Holds says whether the world holds these bytes.
-func (f *Files) Holds(content []byte) bool {
-	kept, err := Name(content)
-	if err != nil {
-		return false
-	}
-	_, held := f.Path(kept.Name)
+// Holds says whether the folder holds a named file.
+func (f *Files) Holds(name string) bool {
+	_, held := f.Path(name)
 	return held
 }
+
+// Find is where a file is read: in the folder, for one it holds. A world
+// that had a host for its files is no longer told what is there, so for any
+// other name its reader is sent to look, unseen.
+func (f *Files) Find(name string) Place {
+	if path, held := f.Path(name); held {
+		return Place{Path: path}
+	}
+	if f.elsewhere != "" && named.MatchString(name) {
+		return Place{URL: under(f.elsewhere, name)}
+	}
+	return Place{}
+}
+
+// Base is the world's own route: the folder is behind it.
+func (f *Files) Base() string { return Route }
 
 // Path is where a named file is, for one the world holds. A file the
 // version carries that the folder lacks, added after the world opened, is

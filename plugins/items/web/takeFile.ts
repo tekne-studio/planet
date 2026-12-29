@@ -23,8 +23,10 @@ export type Given = 'picture' | 'model' | 'glb' | 'sound' | 'cartridge';
 const SOUND_TYPES = ['audio/mpeg', 'audio/mp4', 'audio/x-m4a', 'audio/ogg'];
 
 /** Why a file was not taken: the world's codes, and the browser's. */
-export type NotTaken = 'kind' | 'size' | 'level' | 'key' | 'unreachable' | 'canvas';
-const refusals: readonly NotTaken[] = ['kind', 'size', 'level', 'key', 'unreachable', 'canvas'];
+export type NotTaken = 'kind' | 'size' | 'level' | 'key' | 'unreachable' | 'not_now' | 'full' | 'canvas';
+const refusals: readonly NotTaken[] = ['kind', 'size', 'level', 'key', 'unreachable', 'not_now', 'full', 'canvas'];
+/** The ones that say nothing of the file itself. */
+const ofTheWorld: readonly string[] = ['level', 'key', 'unreachable', 'not_now', 'full'] satisfies NotTaken[];
 
 /** Why the world refuses a cartridge: every code of the emulator's `check`, which the page judges by too, as the pinned emulator names them, and the world's own when its judgement runs past its deadline (`late`) or breaks (`trapped`). */
 export const contract: readonly string[] = [...checked, 'late', 'trapped'];
@@ -138,7 +140,7 @@ export async function takeFile(seam: Seam, file: File, picked?: Picked | null): 
 		});
 		const cart = await seam.upload(file).catch((error: unknown) => {
 			const code = error instanceof Error ? error.message : '';
-			throw ['level', 'key', 'unreachable'].includes(code) ? error : breaks(error);
+			throw ofTheWorld.includes(code) ? error : breaks(error);
 		});
 		if (picked?.item === 'cabinet') seam.command('set', { cart });
 		else seam.command('take', { item: 'cabinet', cart, ahead: true });

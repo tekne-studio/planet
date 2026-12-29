@@ -67,6 +67,15 @@ describe('a cartridge given', () => {
 		expect(await refusal(takeFile(seam('', 'unreachable'), wasm))).toBe('unreachable');
 	});
 
+	test('a world that could not keep it says so, in every language and wherever a file is given', async () => {
+		for (const code of ['not_now', 'full'] as const) {
+			expect(await refusal(takeFile(seam('', code), wasm))).toBe(code);
+			for (const words of Object.values(catalogs)) {
+				for (const place of ['drop', 'sound', 'picture']) expect(words[`${place}.refused.${code}`]).toBeTruthy();
+			}
+		}
+	});
+
 	test('one that is no WebAssembly is no cartridge, and one that keeps the contract is placed', async () => {
 		const text = new File(['not a module'], 'rocks.wasm');
 		expect(await refusal(takeFile(seam('', ''), text))).toBe('cartridge');

@@ -256,7 +256,7 @@
 		{
 			upload: (file) => upload(file, key),
 			read: (asset) => (isAsset(asset) && link ? download(asset, link.files) : Promise.reject(new Refused('unreachable'))),
-			holds: (asset) => (isAsset(asset) && link ? isHeld(asset, link.files) : Promise.reject(new Refused('unreachable'))),
+			holds: (asset) => (isAsset(asset) && link ? isHeld(asset) : Promise.reject(new Refused('unreachable'))),
 			cover: covers((cart) => (link ? download(cart, link.files) : Promise.reject(new Refused('unreachable')))),
 			space: bringSpace,
 			keep: keepSpace

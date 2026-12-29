@@ -11,12 +11,8 @@ import (
 	"github.com/tekne-studio/planet/server/internal/world"
 )
 
-// filesDir is where the world folder keeps its files, when no bucket holds
-// them.
+// filesDir is where the world folder keeps its files.
 const filesDir = "files"
-
-// filesRoute is where a page reads them from, and what `asset://` stands for.
-const filesRoute = "/files"
 
 // asset is what a kept file answers with: the name a record keeps.
 type asset struct {
@@ -32,7 +28,9 @@ func named(kept files.Kept) asset {
 // kind read off its bytes. 201 with the asset's name, 200 when the world
 // held it already. A file the judge refuses is never kept: 422, with the
 // judge's code. A file the world holds is not judged again: it was when it
-// was kept, and refusing it now would keep it all the same.
+// was kept, and refusing it now would keep it all the same. A host that
+// keeps the world's files and does not take this one says so, `not_now` or
+// `full`, and nothing is kept.
 func (s *Server) upload(w http.ResponseWriter, r *http.Request) {
 	identity, may := s.may(w, r, world.LevelBuilder)
 	if !may {
@@ -58,7 +56,7 @@ func (s *Server) upload(w http.ResponseWriter, r *http.Request) {
 		fail(w, http.StatusUnsupportedMediaType, "kind")
 		return
 	}
-	if s.judge != nil && !s.files.Holds(content) {
+	if s.judge != nil && !s.holds(content) {
 		refused, err := s.judge.Judge(r.Context(), kind, content)
 		switch {
 		case err != nil:
@@ -71,8 +69,16 @@ func (s *Server) upload(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	kept, held, err := s.files.Keep(content)
+	kept, held, err := s.files.Keep(r.Context(), content)
 	switch {
+	case errors.Is(err, files.ErrFull):
+		log.Printf("a file of %d bytes from %q: %v", len(content), identity.UserID, err)
+		fail(w, http.StatusInsufficientStorage, "full")
+		return
+	case errors.Is(err, files.ErrNotNow):
+		log.Printf("a file of %d bytes from %q: %v", len(content), identity.UserID, err)
+		fail(w, http.StatusServiceUnavailable, "not_now")
+		return
 	case err != nil:
 		log.Printf("files: %v", err)
 		fail(w, http.StatusInternalServerError, "unwritable")
@@ -85,6 +91,16 @@ func (s *Server) upload(w http.ResponseWriter, r *http.Request) {
 		log.Printf("the file %s is kept, %d bytes, by %q", kept.Name, kept.Bytes, identity.UserID)
 	}
 	answer(w, status, named(kept))
+}
+
+// holds says whether the world is known to hold these bytes: a file it only
+// may find elsewhere is judged as a new one.
+func (s *Server) holds(content []byte) bool {
+	kept, err := files.Name(content)
+	if err != nil {
+		return false
+	}
+	return s.files.Holds(kept.Name)
 }
 
 // held lists the files the world holds, to a session that may build.
@@ -105,16 +121,29 @@ func (s *Server) held(w http.ResponseWriter, r *http.Request) {
 	answer(w, http.StatusOK, assets)
 }
 
-// file serves one file the world holds. Its name is its content, so a
-// browser keeps it for good.
+// file serves one file the world holds, or says where it is read. Its name is
+// its content, so a browser keeps it for good. A HEAD asks whether the world
+// holds it, and is answered here and never sent on: the place files are read
+// from may remember for long that it lacks one that is about to come.
 func (s *Server) file(w http.ResponseWriter, r *http.Request) {
 	name := r.PathValue("name")
-	full, ok := s.files.Path(name)
-	if !ok {
+	place := s.files.Find(name)
+	switch {
+	case place.URL != "" && r.Method == http.MethodHead:
+		if !s.files.Holds(name) {
+			http.NotFound(w, r)
+		}
+		return
+	case place.URL != "":
+		// Not kept by the browser: the folder may hold the file tomorrow.
+		w.Header().Set("Cache-Control", "no-store")
+		http.Redirect(w, r, place.URL, http.StatusFound)
+		return
+	case place.Path == "":
 		http.NotFound(w, r)
 		return
 	}
-	file, err := os.Open(full)
+	file, err := os.Open(place.Path)
 	if err != nil {
 		http.NotFound(w, r)
 		return

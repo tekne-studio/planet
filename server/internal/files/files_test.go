@@ -15,7 +15,7 @@ func TestAFileIsNamedByItsBytesAndKeptOnce(t *testing.T) {
 	}
 	model := []byte("VOX \x96\x00\x00\x00MAIN")
 
-	first, held, err := kept.Keep(model)
+	first, held, err := kept.Keep(t.Context(), model)
 	if err != nil || held {
 		t.Fatalf("a new file is kept: %v %t", err, held)
 	}
@@ -25,7 +25,7 @@ func TestAFileIsNamedByItsBytesAndKeptOnce(t *testing.T) {
 	if first.Bytes != int64(len(model)) {
 		t.Fatalf("and measured: %d", first.Bytes)
 	}
-	again, held, err := kept.Keep(model)
+	again, held, err := kept.Keep(t.Context(), model)
 	if err != nil || !held || again != first {
 		t.Fatalf("the same bytes are the same file: %v %t %v", err, held, again)
 	}
@@ -75,7 +75,7 @@ func TestTheKindIsReadOffTheBytes(t *testing.T) {
 		}
 	}
 	kept, _ := Open(t.TempDir(), "")
-	if _, _, err := kept.Keep([]byte("plain text")); err != ErrKind {
+	if _, _, err := kept.Keep(t.Context(), []byte("plain text")); err != ErrKind {
 		t.Fatalf("bytes of no kind are refused: %v", err)
 	}
 }
@@ -114,7 +114,7 @@ func TestCarriedFilesAreKeptAndOutliveTheVersion(t *testing.T) {
 	if full, ok := kept.Path(old[0].Name); !ok || filepath.Dir(full) != dir {
 		t.Fatalf("Path = %q, %v", full, ok)
 	}
-	if _, held, err := kept.Keep(rocks); err != nil || !held {
+	if _, held, err := kept.Keep(t.Context(), rocks); err != nil || !held {
 		t.Fatalf("Keep = %v, %v", held, err)
 	}
 	if listed, _ := kept.List(); len(listed) != 1 {

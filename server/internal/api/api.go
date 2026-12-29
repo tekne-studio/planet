@@ -47,6 +47,8 @@ type Config struct {
 	// Carried is the folder of the heavy files the version carries, the
 	// games it ships: the world keeps each as it opens. Empty carries none.
 	Carried string
+	// Files says where the world's files go. Zero keeps them in its folder.
+	Files files.Home
 	// Version is the engine's, as the build names it.
 	Version string
 }
@@ -64,7 +66,7 @@ type Server struct {
 	cfg    Config
 	folder *folder.Folder
 	fields Fields
-	files  *files.Files
+	files  files.Keeper
 	hub    *world.Hub
 	keys   *world.Keys
 	// What judges a file before it is kept. Nil in a test that judges
@@ -81,13 +83,22 @@ type Judge interface {
 
 // New is an instance over a world folder, the plugins its version carries,
 // the fields it carries and what judges a file before it is kept. The
-// world's files are kept under the folder.
+// world's files are kept under the folder, or by the host the config names.
 func New(cfg Config, f *folder.Folder, installed []world.Installed, carried Fields, judge Judge) (*Server, error) {
-	kept, err := files.Open(filepath.Join(f.Dir(), filesDir), cfg.Carried)
+	kept, err := files.At(filepath.Join(f.Dir(), filesDir), cfg.Carried, cfg.Files)
 	if err != nil {
 		return nil, err
 	}
 	return &Server{cfg: cfg, folder: f, fields: carried, files: kept, hub: world.NewHub(f, f, installed, f.Switches()), keys: world.NewKeys(), judge: judge, now: time.Now}, nil
+}
+
+// Carry hands the host the files the world's folder holds, for a world whose
+// host keeps them, and ends when it has them all or ctx does. The world
+// serves meanwhile.
+func (s *Server) Carry(ctx context.Context) {
+	if host, handed := s.files.(*files.Host); handed {
+		host.Carry(ctx)
+	}
 }
 
 // Handler is every route of the instance. A path under /api that is no route
@@ -152,7 +163,7 @@ type recipe struct {
 }
 
 func (s *Server) describe(w http.ResponseWriter, r *http.Request) {
-	about := description{Name: s.cfg.Name, Protocol: int(world.Protocol), Version: s.cfg.Version, Plugins: s.hub.Speaks(), Files: filesRoute, AvatarView: s.cfg.AvatarView, SpacesView: s.cfg.SpacesView}
+	about := description{Name: s.cfg.Name, Protocol: int(world.Protocol), Version: s.cfg.Version, Plugins: s.hub.Speaks(), Files: s.files.Base(), AvatarView: s.cfg.AvatarView, SpacesView: s.cfg.SpacesView}
 	if s.cfg.MundosURL != "" {
 		about.Door = s.cfg.MundosURL + "/enter"
 	}

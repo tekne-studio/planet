@@ -46,8 +46,8 @@ export const isAsset = (name: unknown): name is Asset =>
 /**
  * Sends a file to the world, which names it by its content. A builder's and
  * an admin's: the key says who. Throws a `Refused` with the server's code:
- * `level`, `kind`, `size`, `unreachable`, or the code of the owner that
- * refused the file after reading it.
+ * `level`, `kind`, `size`, `unreachable`, `not_now` or `full` when it could
+ * not be kept, or the code of the owner that refused the file after reading it.
  */
 export async function upload(file: Blob, key: string): Promise<Asset> {
 	let response: Response;
@@ -75,9 +75,13 @@ export function assetUrl(asset: Asset, files: string): string {
 	return `${files.replace(/\/$/, '')}/${asset.slice('asset://'.length)}`;
 }
 
-/** Whether the world holds an asset. Throws a `Refused`, `unreachable`, when it does not say. */
-export async function isHeld(asset: Asset, files: string): Promise<boolean> {
-	const response = await fetch(assetUrl(asset, files), { method: 'HEAD' }).catch(() => null);
+/**
+ * Whether the world holds an asset. The world itself is asked, wherever its
+ * files are read from: a cache there may keep for long that it lacks one that
+ * is about to be sent. Throws a `Refused`, `unreachable`, when it does not say.
+ */
+export async function isHeld(asset: Asset): Promise<boolean> {
+	const response = await fetch(assetUrl(asset, '/files'), { method: 'HEAD' }).catch(() => null);
 	if (!response || (!response.ok && response.status !== 404)) throw new Refused('unreachable');
 	return response.ok;
 }

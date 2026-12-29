@@ -21,6 +21,7 @@ import (
 	"github.com/tekne-studio/planet/server/internal/api"
 	"github.com/tekne-studio/planet/server/internal/arcade"
 	"github.com/tekne-studio/planet/server/internal/fields"
+	"github.com/tekne-studio/planet/server/internal/files"
 	"github.com/tekne-studio/planet/server/internal/folder"
 	"github.com/tekne-studio/planet/server/internal/module"
 	"github.com/tekne-studio/planet/server/internal/mundos"
@@ -136,6 +137,7 @@ func serve() error {
 	} else {
 		log.Printf("planet %s, the world %q of %s", version, cfg.Name, cfg.MundosURL)
 	}
+	go instance.Carry(context.Background())
 	return listen(instance.Handler())
 }
 
@@ -189,6 +191,13 @@ func configFromEnv() (api.Config, error) {
 	if assets := assetsDir(cfg); assets != "" {
 		cfg.Carried = filepath.Join(assets, "carts")
 	}
+	// Where the world's files are read, where a new one is handed, and the
+	// key of this world to hand it: with none, the world folder keeps them.
+	home, err := files.NewHome(os.Getenv("ASSETS_BASE_URL"), os.Getenv("ASSETS_KEEP_URL"), os.Getenv("ASSETS_KEEP_KEY"))
+	if err != nil {
+		return cfg, fmt.Errorf("ASSETS_BASE_URL, ASSETS_KEEP_URL and ASSETS_KEEP_KEY: %w", err)
+	}
+	cfg.Files = home
 	key := os.Getenv("MUNDOS_PUBLIC_KEY")
 	dev := os.Getenv("PLANET_DEV_LEVEL")
 
