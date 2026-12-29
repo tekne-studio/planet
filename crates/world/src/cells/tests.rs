@@ -876,6 +876,30 @@ fn take_back(cells: &mut Cells, stage: &mut Stage) {
     ask(cells, stage, 1, wire::TAKE_BACK, &wire::TakeBack {});
 }
 
+/// Every mix of air and solid in a run of eight, and a last run cut short.
+#[test]
+fn solid_cells_go_over_what_stood_and_air_leaves_it() {
+    let stood: Vec<Cell> = (0..12).map(|n| Cell::solid(n + 10)).collect();
+    for mix in 0..1u32 << 8 {
+        let brought: Vec<Cell> = (0..12u8)
+            .map(|n| match mix >> (n % 8) & 1 {
+                1 => Cell::solid(n + 100),
+                _ => Cell::AIR,
+            })
+            .collect();
+        let mut laid = stood.clone();
+        lay_over(&mut laid, &brought);
+        for n in 0..12 {
+            let want = if brought[n].is_air() {
+                stood[n]
+            } else {
+                brought[n]
+            };
+            assert_eq!(laid[n], want, "{mix:08b}, cell {n}");
+        }
+    }
+}
+
 #[test]
 fn a_build_laid_opens_its_volumes_and_taken_back_leaves_what_stood() {
     let (mut stage, point) = stage();

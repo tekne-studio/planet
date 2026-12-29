@@ -515,6 +515,69 @@ impl Volume {
         }
     }
 
+    /// Writes the cells of `span` from `cells`, the other way of
+    /// [`Volume::read`], and answers with the box around what changed, in the
+    /// volume's own cells. A row of a chunk is written at once: a city laid
+    /// cell by cell finds its chunk again for each of a million.
+    pub(crate) fn write(
+        &mut self,
+        span: Span,
+        origin: [i32; 3],
+        frame: Span,
+        cells: &[Cell],
+    ) -> Option<Span> {
+        let span = span.meet(self.bounds())?;
+        let mut changed: Option<Span> = None;
+        for index in self.chunks_in(span) {
+            let Some(held) = self.chunk_span(index).meet(span) else {
+                continue;
+            };
+            let (slot, _) = self.locate(held.min);
+            let run = (held.max[0] - held.min[0] + 1) as usize;
+            for z in held.min[2]..=held.max[2] {
+                for y in held.min[1]..=held.max[1] {
+                    let (_, to) = self.locate([held.min[0], y, z]);
+                    let at = [held.min[0] + origin[0], y + origin[1], z + origin[2]];
+                    let from = frame.index(at);
+                    let Some(row) = cells.get(from..from + run) else {
+                        continue;
+                    };
+                    if self.chunks[slot].is_none() && row.iter().all(|cell| cell.is_air()) {
+                        continue;
+                    }
+                    let chunk = self.chunks[slot].get_or_insert_with(|| Chunk {
+                        cells: Box::new([Cell::AIR; CHUNK_CELLS]),
+                        solid: 0,
+                    });
+                    let old = &mut chunk.cells[to..to + run];
+                    let Some(first) = (0..run).find(|&n| old[n] != row[n]) else {
+                        continue;
+                    };
+                    let last = (0..run).rev().find(|&n| old[n] != row[n]).unwrap_or(first);
+                    let count =
+                        |row: &[Cell]| row.iter().filter(|cell| !cell.is_air()).count() as u32;
+                    chunk.solid = chunk.solid + count(row) - count(old);
+                    old.copy_from_slice(row);
+                    let ends = [first, last].map(|n| [held.min[0] + n as i32, y, z]);
+                    changed = Some(match changed {
+                        Some(changed) => changed.with(ends[0]).with(ends[1]),
+                        None => Span {
+                            min: ends[0],
+                            max: ends[1],
+                        },
+                    });
+                }
+            }
+            if self.chunks[slot]
+                .as_ref()
+                .is_some_and(|chunk| chunk.solid == 0)
+            {
+                self.chunks[slot] = None;
+            }
+        }
+        changed
+    }
+
     /// Chunk slot and index within it of a place inside the box.
     fn locate(&self, at: [i32; 3]) -> (usize, usize) {
         let [cx, cy, _] = self.chunk_count();

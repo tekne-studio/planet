@@ -456,14 +456,14 @@ impl Cells {
                     .filter(|(cell, _)| !cell.is_air())
             };
             let held = volumes.held(span);
-            if solid().any(|(_, at)| held.is_none_or(|held| !held.contains(at))) {
+            if held != Some(span)
+                && solid().any(|(_, at)| held.is_none_or(|held| !held.contains(at)))
+            {
                 return room.refuse("volume");
             }
             let before = volumes.cells(span);
             let mut after = before.clone();
-            for (cell, at) in solid() {
-                after[span.index(at)] = *cell;
-            }
+            lay_over(&mut after, cells);
             volumes.restore(span, &after);
             chunks.push(Laid {
                 at,
@@ -1247,6 +1247,23 @@ impl Plugin for Cells {
 
     fn gone(&mut self, session: u32) {
         self.histories.remove(&session);
+    }
+}
+
+/// Puts the solid cells of `cells` over those of `stood`, which keeps its own
+/// where they are air. A build is runs of one or the other, so eight are
+/// judged at once, and one by one where the two meet.
+fn lay_over(stood: &mut [Cell], cells: &[Cell]) {
+    for (stood, cells) in stood.chunks_mut(8).zip(cells.chunks(8)) {
+        if cells.iter().all(|cell| !cell.is_air()) {
+            stood.copy_from_slice(cells);
+        } else if cells.iter().any(|cell| !cell.is_air()) {
+            for (stood, cell) in stood.iter_mut().zip(cells) {
+                if !cell.is_air() {
+                    *stood = *cell;
+                }
+            }
+        }
     }
 }
 

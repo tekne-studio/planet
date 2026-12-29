@@ -228,7 +228,7 @@ impl Volumes {
     /// The cells of a box in [`Span::cells`] order, air where no volume has
     /// one: what a gesture is about to change, kept to take it back.
     pub fn cells(&self, span: Span) -> Vec<Cell> {
-        let mut cells = vec![Cell::AIR; span.cells().count()];
+        let mut cells = vec![Cell::AIR; span.size().iter().map(|&n| n as usize).product()];
         for plot in self.plots_in(span) {
             let Some(standing) = self.standing.get(&plot) else {
                 continue;
@@ -255,13 +255,9 @@ impl Volumes {
             let Some(held) = span.meet(standing.bounds()) else {
                 continue;
             };
-            for at in held.cells() {
-                let Some(&cell) = cells.get(span.index(at)) else {
-                    continue;
-                };
-                if standing.volume.set(standing.local(at), cell) {
-                    changed = Some(join(changed, Span::cell(at)));
-                }
+            let (local, origin) = (standing.local_span(held), standing.origin);
+            if let Some(wrote) = standing.volume.write(local, origin, span, cells) {
+                changed = Some(join(changed, wrote.moved(origin)));
             }
         }
         changed
@@ -454,6 +450,53 @@ mod tests {
         assert!(!volumes.holds([64, 0, 16]));
     }
     use crate::Face;
+
+    /// Written by rows, every cell and the box that changed are what they
+    /// are cell by cell: across chunks and plots, over what stands, air
+    /// among it, and past where a volume ends.
+    #[test]
+    fn a_box_put_back_is_what_it_is_cell_by_cell() {
+        let mut seed = 7u32;
+        let mut below = |n: i32| {
+            seed = seed.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+            (seed >> 16) as i32 % n
+        };
+        let open = || {
+            let mut volumes = Volumes::new(5);
+            assert!(volumes.open([0, 0], 0, 32));
+            assert!(volumes.open([1, 0], 8, 24));
+            volumes
+        };
+        let (mut rows, mut each) = (open(), open());
+        let whole = Span::between([-4, -4, -4], [68, 36, 36]);
+        for round in 0..300 {
+            let min = [below(66) - 2, below(34) - 2, below(34) - 2];
+            let max = [min[0] + below(40), min[1] + below(20), min[2] + below(20)];
+            let span = Span::between(min, max);
+            // From all air to nearly all solid, so chunks fill and empty.
+            let airy = below(5);
+            let cells: Vec<Cell> = (span.cells())
+                .map(|_| match below(4) < airy {
+                    true => Cell::AIR,
+                    false => Cell::solid(below(3) as u8),
+                })
+                .collect();
+            let mut changed = None;
+            for (at, cell) in span.cells().zip(&cells) {
+                let one = each.restore(Span::cell(at), std::slice::from_ref(cell));
+                changed = one.map_or(changed, |one| Some(join(changed, one)));
+            }
+            assert_eq!(rows.restore(span, &cells), changed, "round {round}");
+            assert!(rows.cells(whole) == each.cells(whole), "round {round}");
+            for (at, &cell) in span.cells().zip(&cells) {
+                let kept = if rows.holds(at) { cell } else { Cell::AIR };
+                assert_eq!(rows.get(at), kept, "round {round}, {at:?}");
+            }
+            for plot in [[0, 0], [1, 0]] {
+                assert_eq!(rows.stored(plot), each.stored(plot), "round {round}");
+            }
+        }
+    }
 
     #[test]
     fn plots_narrower_than_a_chunk_each_draw_their_own_cells() {
