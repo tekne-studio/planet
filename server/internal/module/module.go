@@ -40,6 +40,9 @@ const (
 	// 48 ms on a laptop and nears `deadline` on a box five times slower, so
 	// it has a deadline of its own.
 	startDeadline = time.Second
+	// A call this long is told in the log: it nears `deadline`, and the
+	// world answers nobody else meanwhile.
+	longCall = 50 * time.Millisecond
 	// The most a module holds, in pages of 64 KiB: 64 MB. A world on the
 	// Earth holds 17.1 MB of it, one with no field 1.2.
 	memoryPages = 1024
@@ -345,10 +348,29 @@ func (l *lane) run(ctx context.Context, call *bridge.Call) ([]*bridge.Reply, err
 	}
 	ctx, cancel := context.WithTimeout(ctx, within)
 	defer cancel()
-	if err := l.ask(ctx, frame); err != nil {
+	began := time.Now()
+	err = l.ask(ctx, frame)
+	if took := time.Since(began); took >= longCall {
+		log.Printf("module: %s took %d ms", nameOf(call), took.Milliseconds())
+	}
+	if err != nil {
 		return nil, err
 	}
 	return l.replies, nil
+}
+
+// nameOf is what the log calls a call by: an op by its plugin and kind.
+func nameOf(call *bridge.Call) string {
+	switch asked := call.Call.(type) {
+	case *bridge.Call_Op:
+		return asked.Op.Plugin + "." + asked.Op.Kind
+	case *bridge.Call_Start:
+		return "a start"
+	case *bridge.Call_Gone:
+		return "a session gone"
+	default:
+		return "describe"
+	}
 }
 
 // ask writes a call into the inbox the module sized for it, and runs it

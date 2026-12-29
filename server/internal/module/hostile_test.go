@@ -1,7 +1,11 @@
 package module
 
 import (
+	"bytes"
 	"context"
+	"log"
+	"os"
+	"regexp"
 	"runtime"
 	"testing"
 	"time"
@@ -160,6 +164,26 @@ func TestAModuleTakesNoMoreMemoryThanItsCeiling(t *testing.T) {
 	}
 	if size := m.instance.Memory().Size(); size != memoryPages*65536 {
 		t.Fatalf("it stops at the ceiling: %d bytes", size)
+	}
+}
+
+func TestALongCallIsToldInTheLog(t *testing.T) {
+	var told bytes.Buffer
+	log.SetOutput(&told)
+	defer log.SetOutput(os.Stderr)
+	// A call that never returns, stopped at its deadline.
+	m := opened(t, hostile(1, nil, w.I32(0), []byte{0x03, 0x40, 0x0c, 0x00, 0x0b}))
+	op := &bridge.Call{Call: &bridge.Call_Op{Op: &bridge.Op{Plugin: "cells", Kind: "lay"}}}
+	if _, err := m.call(context.Background(), op); err == nil {
+		t.Fatal("the call is a fault")
+	}
+	if !regexp.MustCompile(`module: cells\.lay took \d{3} ms\n`).MatchString(told.String()) {
+		t.Fatalf("its kind and its time: %q", told.String())
+	}
+	told.Reset()
+	quick := opened(t, hostile(1, nil, w.I32(0), nil))
+	if _, err := quick.call(context.Background(), op); err != nil || told.Len() != 0 {
+		t.Fatalf("a quick one is not told: %v %q", err, told.String())
 	}
 }
 
