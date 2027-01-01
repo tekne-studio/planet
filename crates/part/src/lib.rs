@@ -563,6 +563,7 @@ pub struct Part {
     pub solid: bool,
     /// How much it shines with its own colour: 0 lit by what falls on it, 1
     /// its own colour as a screen shows it, more a lamp, up to [`MAX_SHINE`].
+    /// Of a 3D model, how much of the light its file gives: 1 as it says.
     pub shine: f32,
     /// How far the light of a part that is a lamp goes, metres, up to
     /// [`MAX_REACH_M`]. 0 is by its size.

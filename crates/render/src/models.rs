@@ -28,6 +28,9 @@ use crate::{PipelineSpec, Surface, pipeline};
 struct InstanceUniform {
     relative_from_model: [[f32; 4]; 4],
     normal_from_model: [[f32; 4]; 4],
+    /// `x`: how much of its materials' own light it gives. A model of cubes
+    /// has none to give and its shader leaves this unread.
+    light: [f32; 4],
 }
 
 #[derive(Clone, Copy, Pod, Zeroable)]
@@ -36,6 +39,8 @@ struct MaterialUniform {
     /// `x`: the alpha under which a pixel is not drawn. `y`: how much it
     /// shines with its own colour.
     params: [f32; 4],
+    /// `rgb`: the light it gives of its own. `a`: 1 by its picture.
+    emission: [f32; 4],
 }
 
 struct Mesh {
@@ -281,6 +286,9 @@ impl Models {
                     label: Some("model material"),
                     contents: bytemuck::bytes_of(&MaterialUniform {
                         params: [run.cutoff, run.shine, 0.0, 0.0],
+                        emission: Vec3::from(run.emission)
+                            .extend(f32::from(u8::from(run.emission_by_picture)))
+                            .to_array(),
                     }),
                     usage: wgpu::BufferUsages::UNIFORM,
                 });
@@ -517,6 +525,7 @@ impl InstanceUniforms {
             let uniform = InstanceUniform {
                 relative_from_model: DMat4::from(relative).as_mat4().to_cols_array_2d(),
                 normal_from_model: DMat4::from_mat3(normal).as_mat4().to_cols_array_2d(),
+                light: [draw.emission, 0.0, 0.0, 0.0],
             };
             queue.write_buffer(&self.slots[slot].0, 0, bytemuck::bytes_of(&uniform));
             let drawn = Drawn {

@@ -632,6 +632,11 @@ pub struct TexturedRun {
     /// what falls on it, 1 its own colour as a screen shows it, more a
     /// lamp.
     pub shine: f32,
+    /// The light it gives over what falls on it, linear RGB, in the
+    /// measure its draw says ([`ModelDraw::emission`]): black for none.
+    pub emission: [f32; 3],
+    /// Whether that light is its picture's colours times `emission`.
+    pub emission_by_picture: bool,
 }
 
 /// A mesh drawn with pictures in its own space, as a model of cubes is
@@ -679,6 +684,9 @@ pub struct ModelDraw {
     /// hold ([`PictureChange`]); with none, or one not held, they show
     /// their corners' colour.
     pub picture: Option<PictureId>,
+    /// How much of its runs' own light it gives ([`TexturedRun::emission`]):
+    /// 1 as they say, 0 none.
+    pub emission: f32,
 }
 
 /// Stable identity of a skinned mesh while it is in the scene.

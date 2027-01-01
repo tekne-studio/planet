@@ -201,10 +201,11 @@ enum File {
     Asked,
     /// A model of voxels: a body stands on its own voxels.
     Vox(vox::Grid),
-    /// A 3D model: its size in blocks, and its mesh while its pictures are
-    /// decoded.
+    /// A 3D model: its size in blocks, whether its materials give a light
+    /// of their own, and its mesh while its pictures are decoded.
     Glb {
         size: [f64; 3],
+        emits: bool,
         decoding: Option<Box<Decoding>>,
     },
     /// Never drawn, and why: its box stays glass, with no mark over it.
@@ -1369,6 +1370,7 @@ impl Parts {
                 transform: mark.transform,
                 pass: ModelPass::Over,
                 picture: None,
+                emission: 0.0,
             })
             .collect();
     }
@@ -1806,6 +1808,7 @@ impl Parts {
                     transform,
                     pass: ModelPass::Glass,
                     picture: None,
+                    emission: 0.0,
                 });
                 if waiting && let Some(mesh) = model_id(Shape::Cube, WAITING_PAINT) {
                     drawn.push(ModelDraw {
@@ -1813,6 +1816,7 @@ impl Parts {
                         transform: waiting_mark(&transform, clock_s),
                         pass: ModelPass::Over,
                         picture: None,
+                        emission: 0.0,
                     });
                 }
                 continue;
@@ -1842,6 +1846,7 @@ impl Parts {
                     transform: transform * at,
                     pass: ModelPass::Solid,
                     picture: None,
+                    emission: 0.0,
                 }));
             }
             drawn.push(ModelDraw {
@@ -1852,6 +1857,7 @@ impl Parts {
                     false => ModelPass::Solid,
                 },
                 picture: skin.copied(),
+                emission: part.shine,
             });
         }
         drawn.extend(self.marks.iter().copied());
@@ -2164,6 +2170,7 @@ impl Parts {
             let purpose = Purpose::ModelPicture(hash, index);
             requests.ask_embedded(name.clone(), purpose, bytes.clone(), PICTURE_SIDE);
         }
+        let emits = laid.mesh.runs.iter().any(|run| run.emission != [0.0; 3]);
         let decoding = Decoding {
             mesh: laid.mesh,
             images: laid.pictures.iter().map(|_| None).collect(),
@@ -2173,6 +2180,7 @@ impl Parts {
             key,
             File::Glb {
                 size: laid.size,
+                emits,
                 decoding: Some(Box::new(decoding)),
             },
         );
@@ -2258,6 +2266,13 @@ impl Parts {
             File::Glb { size, .. } => Some(Ok(*size)),
             File::Refused(why) => Some(Err(*why)),
         }
+    }
+
+    /// Whether a model of a file gives a light of its own, by its part's
+    /// shine: false while it is on its way.
+    pub fn emits(&self, shape: Shape) -> bool {
+        FileKey::of(shape)
+            .is_some_and(|key| matches!(self.files.get(&key), Some(File::Glb { emits: true, .. })))
     }
 
     /// What a body standing at `foot` in the world has under and over it of

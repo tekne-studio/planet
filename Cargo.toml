@@ -59,7 +59,7 @@ proptest = "1"
 prost = "0.14"
 # allow_empty_texture: a texture whose picture an extension names has no
 # source, and is read as having none rather than unwrapped.
-gltf = { version = "1.4", default-features = false, features = ["allow_empty_texture", "extensions", "names", "utils"] }
+gltf = { version = "1.4", default-features = false, features = ["KHR_materials_emissive_strength", "allow_empty_texture", "extensions", "names", "utils"] }
 
 [workspace.lints.rust]
 unsafe_code = "forbid"

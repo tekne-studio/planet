@@ -40,8 +40,29 @@ pub struct Material {
     /// Its base colour picture, by index in [`Model::pictures`].
     pub picture: Option<usize>,
     pub alpha: Alpha,
+    /// The light it gives of its own.
+    pub emission: Emission,
     /// Seen from behind as from the front: a leaf, a sheet.
     pub both_sides: bool,
+}
+
+/// The light a material gives of its own, whatever falls on it.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Emission {
+    /// The emissive factor times its strength
+    /// (`KHR_materials_emissive_strength`), linear RGB, never negative: past
+    /// 1 it is a lamp's. None is black.
+    pub color: [f32; 3],
+    /// Given where its base colour picture is bright, times the picture's
+    /// own colours: a file whose emissive picture is its base colour's.
+    pub by_picture: bool,
+}
+
+impl Emission {
+    /// Whether it gives any light.
+    pub fn is_some(&self) -> bool {
+        self.color.iter().any(|&channel| channel > 0.0)
+    }
 }
 
 /// glTF's material for a primitive that names none.
@@ -49,6 +70,10 @@ const PLAIN: Material = Material {
     color: [1.0; 4],
     picture: None,
     alpha: Alpha::Opaque,
+    emission: Emission {
+        color: [0.0; 3],
+        by_picture: false,
+    },
     both_sides: false,
 };
 
@@ -189,6 +214,36 @@ impl Glb {
         self.source(&info.texture())
     }
 
+    /// The light a material gives of its own. An emissive picture is read
+    /// where it is the base colour's, drawn already as `picture`. Where it
+    /// is another the material gives none: its factor alone, white as a
+    /// rule, would light the whole of what the picture lights in places.
+    fn emission(&self, material: &gltf::Material<'_>, picture: Option<usize>) -> Emission {
+        let strength = material.emissive_strength().unwrap_or(1.0);
+        let color = material
+            .emissive_factor()
+            .map(|channel| (channel * strength).max(0.0));
+        let Some(emissive) = material.emissive_texture() else {
+            return Emission {
+                color,
+                by_picture: false,
+            };
+        };
+        let base = material.pbr_metallic_roughness().base_color_texture();
+        let same = base.is_some_and(|base| {
+            base.tex_coord() == emissive.tex_coord()
+                && self.source(&base.texture()).map(|image| image.index())
+                    == self.source(&emissive.texture()).map(|image| image.index())
+        });
+        match same && picture.is_some() {
+            true => Emission {
+                color,
+                by_picture: true,
+            },
+            false => Emission::default(),
+        }
+    }
+
     /// A picture the file holds whose size its header says, a PNG, a JPEG
     /// or a WebP. One it does not, or one outside the file, is not drawn
     /// and costs nothing.
@@ -264,7 +319,7 @@ impl Model {
                         })
                     });
                     model.materials.push(match gltf_material.index() {
-                        Some(_) => material_of(&gltf_material, picture),
+                        Some(_) => material_of(glb, &gltf_material, picture),
                         None => PLAIN,
                     });
                     runs.push(Vec::new());
@@ -314,7 +369,7 @@ impl Model {
     }
 }
 
-fn material_of(material: &gltf::Material<'_>, picture: Option<usize>) -> Material {
+fn material_of(glb: &Glb, material: &gltf::Material<'_>, picture: Option<usize>) -> Material {
     Material {
         color: material.pbr_metallic_roughness().base_color_factor(),
         picture,
@@ -323,6 +378,7 @@ fn material_of(material: &gltf::Material<'_>, picture: Option<usize>) -> Materia
             gltf::material::AlphaMode::Mask => Alpha::Mask(material.alpha_cutoff().unwrap_or(0.5)),
             gltf::material::AlphaMode::Blend => Alpha::Blend,
         },
+        emission: glb.emission(material, picture),
         both_sides: material.double_sided(),
     }
 }
@@ -583,12 +639,50 @@ mod tests {
                 color: [1.0, 0.5, 0.25, 1.0],
                 picture: Some(0),
                 alpha: Alpha::Mask(0.25),
+                emission: Emission::default(),
                 both_sides: true,
             }]
         );
         let picture = &model.pictures[0];
         assert_eq!((picture.width, picture.height), (2048, 1024));
         assert_eq!(picture.bytes.len(), 33);
+    }
+
+    #[test]
+    fn a_material_gives_the_light_its_file_says() {
+        // The same scene, this said of its material beside what it says.
+        let emission = |said: &str| {
+            let json = PLACED_THRICE.replace(
+                r#""doubleSided": true,"#,
+                &format!(r#""doubleSided": true, {said},"#),
+            );
+            let glb = Glb::open(&glb(&json, &triangle_and_picture())).unwrap();
+            Model::read(&glb).unwrap().materials[0].emission
+        };
+        let plain = emission(r#""emissiveFactor": [1, 0.5, 0]"#);
+        assert_eq!(
+            plain,
+            Emission {
+                color: [1.0, 0.5, 0.0],
+                by_picture: false
+            }
+        );
+        let strong = r#""emissiveFactor": [1, 0.5, 0],
+            "extensions": {"KHR_materials_emissive_strength": {"emissiveStrength": 4}}"#;
+        assert_eq!(emission(strong).color, [4.0, 2.0, 0.0]);
+        // Its base colour's picture is one already drawn; another is not
+        // read, and its factor alone would light all of it.
+        let same = r#""emissiveFactor": [1, 1, 1], "emissiveTexture": {"index": 0}"#;
+        assert_eq!(
+            emission(same),
+            Emission {
+                color: [1.0; 3],
+                by_picture: true
+            }
+        );
+        let other =
+            r#""emissiveFactor": [1, 1, 1], "emissiveTexture": {"index": 0, "texCoord": 1}"#;
+        assert!(!emission(other).is_some());
     }
 
     #[test]

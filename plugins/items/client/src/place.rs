@@ -113,7 +113,8 @@ impl Items {
                     },
                     paint: self.paint_of(shape),
                     solid: true,
-                    shine: 0.0,
+                    // The light its file gives, as the file says it.
+                    shine: if host.model_emits(shape) { 1.0 } else { 0.0 },
                     reach_m: 0.0,
                     name: None,
                     muted: false,

@@ -347,6 +347,8 @@ impl Builder {
             image,
             cutoff: 0.0,
             shine,
+            emission: [0.0; 3],
+            emission_by_picture: false,
         });
     }
 }

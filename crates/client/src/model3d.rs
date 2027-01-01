@@ -14,7 +14,7 @@
 use std::sync::Arc;
 
 use glb::{Alpha, Glb, Model, Weight};
-use part::{MAX_SCALE, MIN_SCALE};
+use part::{MAX_SCALE, MAX_SHINE, MIN_SCALE};
 use scene::{RunImage, TexturedMesh, TexturedRun, TexturedVertex};
 use topology::BLOCK_M;
 
@@ -204,6 +204,8 @@ fn laid(model: Model) -> Laid {
                 Alpha::Blend => 0.5,
             },
             shine: 0.0,
+            emission: within_a_lamp(material.emission.color),
+            emission_by_picture: material.emission.by_picture,
         });
     }
 
@@ -228,6 +230,14 @@ fn laid(model: Model) -> Laid {
     }
 }
 
+/// The light a material gives, no brighter than a part shines: one over it is
+/// dimmed whole, its hue kept. A file may say any strength, one in candelas
+/// among them, and the bloom would take the view.
+fn within_a_lamp(emission: [f32; 3]) -> [f32; 3] {
+    let most = emission.into_iter().fold(0.0, f32::max);
+    emission.map(|channel| channel * (MAX_SHINE / most.max(MAX_SHINE)))
+}
+
 /// A linear colour channel as an sRGB byte, as the shader reads it back.
 fn srgb(linear: f32) -> u8 {
     unit(linear.clamp(0.0, 1.0).powf(1.0 / 2.2))
@@ -240,7 +250,7 @@ fn unit(value: f32) -> u8 {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use glb::{Material, Run, Vertex};
+    use glb::{Emission, Material, Run, Vertex};
 
     fn vertex(position: [f32; 3], normal: [f32; 3]) -> Vertex {
         Vertex {
@@ -269,6 +279,7 @@ mod tests {
                 color: [0.5, 1.0, 1.0, 1.0],
                 picture: None,
                 alpha: Alpha::Mask(0.25),
+                emission: Emission::default(),
                 both_sides: true,
             }],
             pictures: Vec::new(),
@@ -293,6 +304,15 @@ mod tests {
         assert_eq!(mesh.vertices[0].color, [186, 255, 255, 255]);
         assert_eq!(mesh.runs.len(), 1);
         assert_eq!(mesh.runs[0].cutoff, 0.25);
+    }
+
+    #[test]
+    fn a_light_past_a_lamps_is_dimmed_whole() {
+        let mut model = standing();
+        model.materials[0].emission.color = [2.0, 1.0, 0.0];
+        assert_eq!(laid(model.clone()).mesh.runs[0].emission, [2.0, 1.0, 0.0]);
+        model.materials[0].emission.color = [800.0, 400.0, 0.0];
+        assert_eq!(laid(model).mesh.runs[0].emission, [8.0, 4.0, 0.0]);
     }
 
     #[test]

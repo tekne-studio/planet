@@ -596,6 +596,10 @@ struct Picked {
     /// Whether it is a lamp: a cube in the light finish, or a landmark.
     #[serde(skip_serializing_if = "Option::is_none")]
     lamp: Option<bool>,
+    /// Whether it is a 3D model whose file gives a light of its own, which
+    /// its shine is the measure of.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    emits: Option<bool>,
     /// Whether it is heard: a video. Its reach is how far.
     #[serde(skip_serializing_if = "Option::is_none")]
     sound: Option<bool>,
@@ -691,6 +695,9 @@ pub struct Items {
     model: Option<Shape>,
     /// Whether the model in hand was still on its way, as last said.
     loading: bool,
+    /// Whether the part picked was a model that gives a light of its own,
+    /// as last said.
+    emits: bool,
     /// The name the next landmark bears. None until one is given.
     name: Option<Name>,
     /// The landmark the next portal leads to. None until one is chosen.
@@ -748,6 +755,7 @@ impl Default for Items {
             clip: None,
             model: None,
             loading: false,
+            emits: false,
             name: None,
             to: None,
             rim: Portal::RIM,
@@ -1166,7 +1174,16 @@ impl Items {
             .is_some_and(|shape| host.model_size(shape).is_none())
     }
 
-    fn say_picked(&self, host: &mut Host<'_>) {
+    /// Whether the part picked is a model that gives a light of its own:
+    /// said anew when its file arrives.
+    fn picked_emits(&self, host: &Host<'_>) -> bool {
+        self.picked
+            .as_ref()
+            .is_some_and(|gizmo| host.model_emits(gizmo.part.shape))
+    }
+
+    fn say_picked(&mut self, host: &mut Host<'_>) {
+        self.emits = self.picked_emits(host);
         let parts = host.parts();
         let by = self
             .picked
@@ -1190,6 +1207,7 @@ impl Items {
                 shine: Some(gizmo.part.shine),
                 reach_m: Some(gizmo.part.reach_m),
                 lamp: Some(client::is_lamp(&gizmo.part)),
+                emits: Some(self.emits),
                 sound: Some(match gizmo.part.shape {
                     Shape::Image(media) => media.sounds(),
                     Shape::Sound(_) => true,
@@ -1231,6 +1249,7 @@ impl Items {
                 shine: None,
                 reach_m: None,
                 lamp: None,
+                emits: None,
                 sound: None,
                 muted: None,
                 volume: None,
@@ -1679,6 +1698,9 @@ impl Plugin for Items {
         if loading != self.loading {
             self.loading = loading;
             self.say_hand(host);
+        }
+        if self.picked_emits(host) != self.emits {
+            self.say_picked(host);
         }
         // A place that waits on a file is tried every turn: a file read from
         // disk may be in before any turn saw it on its way.
@@ -2647,6 +2669,12 @@ mod tests {
     /// 1 m tall, its front toward `+z`; with a picture of `side` texels
     /// square, its header alone, when one is given.
     fn standing_glb(side: Option<u32>) -> Vec<u8> {
+        glb_in(side, "")
+    }
+
+    /// The same in the material `said` writes, when it writes one and the
+    /// picture none.
+    fn glb_in(side: Option<u32>, said: &str) -> Vec<u8> {
         let mut bin = Vec::new();
         for value in [-1.0f32, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0, 0.0] {
             bin.extend(value.to_le_bytes());
@@ -2663,7 +2691,7 @@ mod tests {
                 "textures": [{"source": 0}],
                 "images": [{"bufferView": 1, "mimeType": "image/png"}],"#
             }
-            None => "",
+            None => said,
         };
         let picture = bin.len() - 36;
         let json = format!(
@@ -2677,7 +2705,7 @@ mod tests {
             "bufferViews": [{{"buffer": 0, "byteLength": 36}},
                 {{"buffer": 0, "byteOffset": 36, "byteLength": {picture}}}],
             "buffers": [{{"byteLength": {}}}]}}"#,
-            if side.is_some() {
+            if !material.is_empty() {
                 r#", "material": 0"#
             } else {
                 ""
@@ -2697,6 +2725,38 @@ mod tests {
         out.extend(b"BIN\0");
         out.extend(bin);
         out
+    }
+
+    #[test]
+    fn a_3d_model_that_gives_light_is_placed_shining_as_its_file_says() {
+        let red = r#""materials": [{"emissiveFactor": [1, 0, 0]}],"#;
+        for (said, shine, emits) in [(red, 1.0, true), ("", 0.0, false)] {
+            let mut client = client();
+            let asset = format!("asset://{}.glb", "cd".repeat(32));
+            client.command_json(&format!(
+                r#"{{"type":"items.take","item":"glb","asset":"{asset}"}}"#
+            ));
+            let asked = client.drain_asset_requests();
+            let asked = asked.iter().find(|request| request.path == asset).unwrap();
+            client.asset_loaded(asked.id, Ok(glb_in(None, said)));
+            click(&mut client, [0.5, 0.7]);
+            let (id, part) = client
+                .parts()
+                .all()
+                .map(|(id, _, part)| (id, *part))
+                .next()
+                .unwrap();
+            assert_eq!(part.shine, shine);
+            client.command_json(&format!(r#"{{"type":"items.pick","id":{}}}"#, id.0));
+            let said = events(&mut client);
+            let picked = said
+                .iter()
+                .rfind(|event| event["type"] == "items.picked" && !event["id"].is_null());
+            assert_eq!(picked.unwrap()["emits"], emits);
+            let frame = client.settled_frame();
+            let drawn = frame.models.iter().map(|model| model.emission);
+            assert_eq!(drawn.fold(0.0, f32::max), shine);
+        }
     }
 
     #[test]

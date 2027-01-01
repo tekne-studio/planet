@@ -1578,6 +1578,12 @@ impl Host<'_> {
         self.lent.parts.size_of(shape)
     }
 
+    /// Whether a model's file gives a light of its own, which its part's
+    /// shine is the measure of: false while it is on its way.
+    pub fn model_emits(&self, shape: Shape) -> bool {
+        self.lent.parts.emits(shape)
+    }
+
     /// Removes a part by its name.
     pub fn remove_part(&mut self, id: PartId) -> Result<(), PartRefusal> {
         self.may_place()?;

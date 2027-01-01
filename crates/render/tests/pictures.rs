@@ -323,6 +323,7 @@ fn a_pane_is_a_window_on_the_world_past_the_portal() {
         transform: DAffine3::from_translation(eye + DVec3::new(0.0, 0.0, -6.0)),
         pass: scene::ModelPass::Glass,
         picture: None,
+        emission: 0.0,
     }];
     let behind = headless.render(&frame);
     let out = std::path::Path::new(env!("CARGO_TARGET_TMPDIR")).join("pane_glass_behind.png");
@@ -386,6 +387,8 @@ fn a_models_run_shows_the_picture_its_draw_names() {
                     image: scene::RunImage::Drawn,
                     cutoff: 0.0,
                     shine: 1.0,
+                    emission: [0.0; 3],
+                    emission_by_picture: false,
                 }],
                 images: Vec::new(),
             },
@@ -397,6 +400,7 @@ fn a_models_run_shows_the_picture_its_draw_names() {
         transform: DAffine3::from_translation(eye + DVec3::new(x, 0.0, -3.0)),
         pass: scene::ModelPass::Solid,
         picture,
+        emission: 1.0,
     };
     let frame = Frame {
         models: vec![
@@ -426,6 +430,83 @@ fn a_models_run_shows_the_picture_its_draw_names() {
             "with none held, white: {white:?}"
         );
     }
+}
+
+/// The light of a material's own: a black model glows in the colour its
+/// material gives, by the measure its draw says and by its picture's colours
+/// where it is theirs; one with none to give is drawn as it was.
+#[test]
+fn a_black_material_glows_in_the_colour_it_gives() {
+    let (width, height) = (640, 360);
+    let Ok(mut headless) = Headless::new(width, height) else {
+        eprintln!("no GPU: the emission test is skipped");
+        return;
+    };
+    let quad = |id: u64, emission: [f32; 3], emission_by_picture: bool| {
+        let corner = |x: f32, y: f32| scene::TexturedVertex {
+            position: [x, y, 0.0],
+            normal: [0.0, 0.0, 1.0],
+            uv: [x + 0.5, 0.5 - y],
+            color: [0, 0, 0, 255],
+        };
+        let mesh = scene::TexturedMesh {
+            vertices: vec![
+                corner(-0.5, -0.5),
+                corner(0.5, -0.5),
+                corner(0.5, 0.5),
+                corner(-0.5, 0.5),
+            ],
+            indices: vec![0, 1, 2, 0, 2, 3],
+            runs: vec![scene::TexturedRun {
+                indices: 0..6,
+                image: scene::RunImage::Own(0),
+                cutoff: 0.0,
+                shine: 0.0,
+                emission,
+                emission_by_picture,
+            }],
+            images: vec![Image {
+                width: 4,
+                height: 4,
+                rgba: [0, 0, 255, 255].repeat(16),
+            }],
+        };
+        scene::ModelChange::Textured(scene::ModelId(id), mesh)
+    };
+    headless.renderer.apply_models(vec![
+        quad(1, [1.0, 0.25, 0.0], false),
+        quad(2, [1.0; 3], true),
+    ]);
+    let radius_m = 1000.0;
+    let eye = DVec3::new(0.0, radius_m + 1.6, 0.0);
+    let draw = |x: f64, mesh: u64, emission: f32| scene::ModelDraw {
+        mesh: scene::ModelId(mesh),
+        transform: DAffine3::from_translation(eye + DVec3::new(x, 0.0, -3.0)),
+        pass: scene::ModelPass::Solid,
+        picture: None,
+        emission,
+    };
+    let frame = Frame {
+        models: vec![draw(-1.2, 1, 1.0), draw(0.0, 1, 0.0), draw(1.2, 2, 1.0)],
+        ..standing(eye, radius_m)
+    };
+    let pixels = headless.render(&frame);
+    let out = std::path::Path::new(env!("CARGO_TARGET_TMPDIR")).join("emission.png");
+    write_png(&out, width, height, &pixels).unwrap();
+    let texel = |x: u32| {
+        let i = ((180 * width + x) * 4) as usize;
+        [pixels[i], pixels[i + 1], pixels[i + 2]]
+    };
+    let [orange, dark, blue] = [320 - 125, 320, 320 + 125].map(texel);
+    assert!(
+        orange[0] > orange[1] + 30 && orange[1] > orange[2] + 100,
+        "black glows in its light's own colour: {orange:?}"
+    );
+    assert!(dark.iter().all(|&c| c < 60), "none given: {dark:?}");
+    assert!(
+        blue[2] > blue[0] + 80,
+        "its picture's colours are the light's: {blue:?}"
+    );
 }
 
 /// A picture laid over the view is the picture's own bytes, three pixels a

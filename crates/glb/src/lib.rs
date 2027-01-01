@@ -14,7 +14,7 @@
 mod model;
 mod open;
 
-pub use model::{Alpha, Material, Model, Picture, Run, Vertex, Weight};
+pub use model::{Alpha, Emission, Material, Model, Picture, Run, Vertex, Weight};
 pub use open::{Glb, Hierarchy, Transform};
 
 /// Not a binary glTF, or one that cannot be walked.
