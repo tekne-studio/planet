@@ -8,11 +8,13 @@
 //!
 //! A part stands on a seat too: [`frame`] is the flat frame of a point of
 //! it, [`seated`] where a part in a pose stands in the world, and
-//! [`reseat`] the seat and pose of a part standing in the world.
+//! [`reseat`] the seat and pose of a part standing in the world. The cells
+//! round a part lean with their sector, and a build's file says it on square
+//! ones: [`leaned`] and [`squared`] turn it from the one to the other.
 
 mod frame;
 
-pub use frame::{frame, reseat, seated};
+pub use frame::{frame, leaned, reseat, seated, squared};
 
 use protocol::Body;
 use protocol::cells as wire;

@@ -736,7 +736,7 @@ impl Standing {
                 }
             }
         }
-        let parts = self.parts(at);
+        let parts = self.parts(host, seat, at);
         match parts.iter().all(|part| host.fits(seat, part)) {
             true => Ok(Brought {
                 chunks: cells.into_iter().collect(),
@@ -746,9 +746,9 @@ impl Standing {
         }
     }
 
-    /// Its parts in place, the landmarks first, each portal led to where its
-    /// own went.
-    fn parts(&self, at: [i32; 3]) -> Vec<Part> {
+    /// Its parts in place, each by the cells here as it was by its own, the
+    /// landmarks first, and each portal led to where its own went.
+    fn parts(&self, host: &Host<'_>, seat: Seat, at: [i32; 3]) -> Vec<Part> {
         let turn = DQuat::from_rotation_z(f64::from(self.quarters) * FRAC_PI_2);
         let parts = self.build.parts();
         let landmark = |&place: &usize| matches!(parts[place].shape, Shape::Landmark(_));
@@ -771,6 +771,7 @@ impl Standing {
                     f64::from(at[2]) + h,
                 ];
                 part.pose.rotation = (turn * part.pose.rotation).normalize();
+                part.pose = host.leaned(seat, &part.pose);
                 if let Shape::Portal(portal) = &mut part.shape {
                     portal.to = portal.to.and_then(gone).copied().map(PartId);
                 }

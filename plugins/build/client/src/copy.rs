@@ -141,6 +141,7 @@ impl Copying {
             .filter(|(_, part)| goes(part))
             .map(|(id, part)| {
                 let mut part = *part;
+                part.pose = host.squared(seat, &part.pose);
                 part.pose.at = [0, 1, 2].map(|i| part.pose.at[i] - f64::from(origin[i]));
                 // A portal says its landmark by the name everyone knows it
                 // by; one the world has yet to name is led to by none.

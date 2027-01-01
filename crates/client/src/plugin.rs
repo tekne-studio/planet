@@ -1492,6 +1492,18 @@ impl Host<'_> {
         self.lent.parts.reseat(self.lent.generator, body, world)
     }
 
+    /// A pose a build's file says, on square cells, turned to stand by the
+    /// cells of a seat as it did by its own (`seat::leaned`).
+    pub fn leaned(&self, seat: Seat, pose: &PartPose) -> PartPose {
+        seat::leaned(seat.sphere(self.lent.generator), seat.sector(), pose)
+    }
+
+    /// What a build's file says of a pose on a seat: on square cells
+    /// (`seat::squared`).
+    pub fn squared(&self, seat: Seat, pose: &PartPose) -> PartPose {
+        seat::squared(seat.sphere(self.lent.generator), seat.sector(), pose)
+    }
+
     /// Shows marks over the world, in place of those shown before, and none
     /// with none to show: cubes in a paint drawn over everything, for a hand
     /// to see.

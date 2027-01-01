@@ -3,7 +3,7 @@
 //! same angle, so a pose folded over a seam onto the next sector stands in
 //! the world exactly as it did.
 
-use glam::{DAffine3, DMat3, DQuat, DVec3};
+use glam::{DAffine3, DMat2, DMat3, DQuat, DVec2, DVec3};
 use part::Pose;
 use topology::{BLOCK_M, QuadSphere, Sector, SurfacePoint};
 
@@ -76,6 +76,52 @@ pub fn reseat(sphere: QuadSphere, world: &DAffine3) -> Option<(Sector, Pose)> {
     ))
 }
 
+/// A pose said on square cells, as a build's file says it, turned to stand
+/// by the cells at its anchor as it did by those. The cells of a seat are
+/// square at the middle of a sector alone and lean toward its corners, up to
+/// thirty degrees, and a part is rigid: what lies along them is its longer
+/// side along the ground, so a picture stays flat on the wall it hangs on.
+pub fn leaned(sphere: QuadSphere, sector: Sector, pose: &Pose) -> Pose {
+    along(pose, cells(sphere, sector, pose.at))
+}
+
+/// The pose on square cells of a part that stands on a seat: what
+/// [`leaned`] makes it again.
+pub fn squared(sphere: QuadSphere, sector: Sector, pose: &Pose) -> Pose {
+    along(pose, cells(sphere, sector, pose.at).inverse())
+}
+
+/// The sides of a cell at a point of a seat along its flat frame, a side
+/// along `u` one long.
+fn cells(sphere: QuadSphere, sector: Sector, at: [f64; 3]) -> DMat2 {
+    let point = SurfacePoint::new(sector, at[0], at[1]);
+    let tangents = sphere.blocks().tangents(point);
+    let inward = turned(sphere, sector, at).transpose();
+    let [u, v] = [tangents.du, tangents.dv].map(|side| (inward * DVec3::from(side)).truncate());
+    DMat2::from_cols(u, v) * u.length().recip()
+}
+
+/// A pose turned about up for its longer side along the ground to run where
+/// `cells` takes it.
+fn along(pose: &Pose, cells: DMat2) -> Pose {
+    let axes = DMat3::from_quat(pose.rotation) * DMat3::from_diagonal(pose.scale.into());
+    let [x, y, z] = [axes.x_axis, axes.y_axis, axes.z_axis].map(DVec3::truncate);
+    // Of two as long the first, whatever the last digits of a turn say.
+    let longer = |a: DVec2, b: DVec2| match b.length() > a.length() * EVEN {
+        true => b,
+        false => a,
+    };
+    let side = longer(longer(x, y), z);
+    let turn = side.angle_to(cells * side);
+    Pose {
+        rotation: (DQuat::from_rotation_z(turn) * pose.rotation).normalize(),
+        ..*pose
+    }
+}
+
+/// How much longer than another a side is to be told from it.
+const EVEN: f64 = 1.001;
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -145,6 +191,37 @@ mod tests {
                 let (a, b) = (before.transform_point3(corner), after.transform_point3(corner));
                 prop_assert!((a - b).length() < 1e-5, "{a:?} vs {b:?}");
             }
+        }
+
+        /// What a file says of a part comes back out of where it stood, and
+        /// its longer side runs along the cells as it did on square ones.
+        #[test]
+        fn a_part_leans_with_the_cells_and_is_read_back_square(
+            sector in 0u8..6,
+            at in prop::array::uniform2(0.001f64..1023.999),
+            heading in -3.1f64..3.1,
+            tilt in -1.0f64..1.0,
+            scale in prop::array::uniform3(0.1f64..8.0),
+        ) {
+            let sphere = sphere();
+            let sector = Sector::new(sector).unwrap();
+            let flat = Pose {
+                at: [at[0], at[1], 5.0],
+                rotation: DQuat::from_rotation_z(heading) * DQuat::from_rotation_x(tilt),
+                scale: [scale[0] + 24.0, scale[1], scale[2]],
+            };
+            let stands = leaned(sphere, sector, &flat);
+            let again = squared(sphere, sector, &stands);
+            prop_assert!(again.rotation.dot(flat.rotation).abs() > 1.0 - 1e-12);
+            prop_assert_eq!((stands.at, stands.scale), (flat.at, flat.scale));
+            // Upright it stays: the turn is about up alone.
+            let up = |pose: &Pose| (pose.rotation * DVec3::Z).z;
+            prop_assert!((up(&stands) - up(&flat)).abs() < 1e-12);
+            let point = |d: DVec2| sphere.blocks().direction(SurfacePoint::new(sector, at[0] + d.x, at[1] + d.y));
+            let side = DVec2::from_angle(heading) * 1e-3;
+            let runs = DVec3::from(point(side)) - DVec3::from(point(-side));
+            let lies = seated(sphere, sector, &stands).transform_vector3(DVec3::X);
+            prop_assert!(lies.angle_between(runs) < 1e-5, "{}", lies.angle_between(runs));
         }
 
         /// A part pushed in the world over the edge of its sector comes to

@@ -24,6 +24,7 @@ module.workspace = true
 prost.workspace = true
 protocol.workspace = true
 scene.workspace = true
+seat.workspace = true
 worldgen.workspace = true
 
 [lints]

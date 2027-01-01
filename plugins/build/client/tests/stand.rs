@@ -4,12 +4,13 @@
 
 mod world;
 
-use buildfile::Opened;
+use buildfile::{Build, Opened};
 use client::{Client, Event, Host, Part, PartId, PartPose, Recipe, Seat, Shape};
+use glam::{DQuat, DVec2, DVec3};
 use part::{ContentId, ImageKind, Media, Name, Portal};
 use protocol::Level;
 use serde_json::{Value, json};
-use topology::SurfacePoint;
+use topology::{QuadSphere, SurfacePoint};
 use voxel::{Cell, Gesture, Span};
 
 use world::World;
@@ -143,6 +144,15 @@ fn carried() -> (String, Opened) {
     let bytes = build_client::from_base64(&head).unwrap();
     let opened = buildfile::open(&bytes, bytes.len() as u64 + 60).unwrap();
     (head, opened)
+}
+
+/// The build a file says, by its head.
+fn opened(head: &str) -> Build {
+    let head = build_client::from_base64(head).expect("base64");
+    let files = 1000;
+    buildfile::open(&head, head.len() as u64 + files)
+        .expect("a build")
+        .build
 }
 
 /// The same file with a landmark in it and a portal that leads to it, as one
@@ -562,6 +572,115 @@ fn a_build_turns_round_its_own_middle_however_far_that_is_from_where_it_was_copi
     }
     assert_eq!(stood(4, true, "as_is"), first);
     assert_eq!(stood(0, true, "pillars"), first);
+}
+
+/// The way a side of a part runs along the ground, by the cells: of its box,
+/// the address of its far end less that of its near one, made unit.
+fn runs(sphere: QuadSphere, seat: Seat, part: &Part, side: DVec3) -> DVec2 {
+    let stands = seat::seated(sphere, seat.sector(), &part.pose);
+    let [near, far] = [-0.5, 0.5].map(|end| {
+        let at = stands.transform_point3(side * end);
+        let point = sphere.blocks().surface_point(at.to_array());
+        DVec2::new(point.u, point.v)
+    });
+    (far - near).normalize()
+}
+
+/// A wall along `u` and one along `v`, a film on each as thin as one is hung,
+/// a picture and a model that run along them, and a beam between the two:
+/// the longer side of each along the ground, and the way it runs, degrees.
+fn hung() -> (Build, [(DVec3, f64); 5]) {
+    let mut build = Build::new(3);
+    for n in 0..24 {
+        for z in 0..14 {
+            build.set([n, 0, z], Cell::solid(9));
+            build.set([0, n, z], Cell::solid(9));
+        }
+    }
+    let film = Media {
+        millis: 9000,
+        kind: ImageKind::Mp4,
+        ..PICTURE
+    };
+    let hung = [
+        (Shape::Image(film), [12.0, 1.1], 180.0, [12.85, 0.2, 12.1]),
+        (Shape::Image(film), [1.1, 12.0], 90.0, [12.8, 0.2, 12.1]),
+        (Shape::Image(PICTURE), [1.1, 4.0], -90.0, [2.0, 0.2, 3.0]),
+        (Shape::Glb([4; 32]), [6.0, 12.0], 0.0, [2.0, 8.0, 2.0]),
+        (Shape::Cube, [12.0, 12.0], 45.0, [20.0, 1.0, 1.0]),
+    ];
+    let parts = hung.map(|(shape, [x, y], degrees, scale)| Part {
+        shape,
+        pose: PartPose {
+            at: [x, y, 1.0],
+            rotation: DQuat::from_rotation_z(f64::to_radians(degrees)),
+            scale,
+        },
+        paint: 3,
+        solid: false,
+        shine: 0.0,
+        reach_m: 0.0,
+        name: None,
+        muted: false,
+        volume: 0.0,
+    });
+    let named: Vec<(PartId, Part)> = (1..).map(PartId).zip(parts).collect();
+    build.take_parts(&named);
+    let (x, y) = (DVec3::X, DVec3::Y);
+    let ways = [(x, 180.0), (x, 90.0), (x, -90.0), (y, 90.0), (x, 45.0)];
+    (build, ways)
+}
+
+#[test]
+fn what_hangs_along_a_wall_hangs_along_it_wherever_it_lands_however_it_is_turned() {
+    let (build, ways) = hung();
+    let files = build.files();
+    let lengths = vec![1000 / files.len() as u64; files.len()];
+    let head = build_client::base64(&build.write(&lengths).unwrap());
+    let (mut world, a, _) = elsewhere();
+    let feet = host(&mut world, a).feet();
+    let (seat, sphere) = (feet.seat, Recipe::new(77).sphere().unwrap());
+    let cells = sphere.blocks().tangents(feet.point);
+    let corner = DVec3::from(cells.du).angle_between(DVec3::from(cells.dv));
+    let leans = (corner.to_degrees() - 90.0).abs();
+    assert!(leans > 2.0, "cells as good as square: {leans}");
+    for quarters in 0..4 {
+        bring(&mut world, a, &head, 1000);
+        let turn = json!({"type": "build.turn", "quarters": quarters});
+        ask(&mut world, a, turn);
+        world.live(1.0);
+        ask(&mut world, a, json!({"type": "build.stand"}));
+        world.live(0.5);
+        ask(&mut world, a, json!({"type": "build.keep"}));
+        for file in &files {
+            arrived(&mut world, a, file);
+        }
+        world.live(1.0);
+        let stands = host(&mut world, a);
+        let stands: Vec<Part> = stands.parts().all().map(|(_, _, part)| *part).collect();
+        assert_eq!(stands.len(), ways.len());
+        for (was, (side, degrees)) in build.parts().iter().zip(ways) {
+            let same = |part: &&Part| part.pose.scale == was.pose.scale;
+            let part = stands.iter().find(same).expect("it landed");
+            let asked = DVec2::from_angle((degrees + 90.0 * f64::from(quarters)).to_radians());
+            let off = asked.angle_to(runs(sphere, seat, part, side)).to_degrees();
+            assert!(off.abs() < 0.1, "turned {quarters}, {degrees}: {off}");
+        }
+        // Copied from here, a file says it on square cells again.
+        if quarters == 0 {
+            ask(&mut world, a, json!({"type": "build.copy"}));
+            world.live(0.5);
+            let copied = opened(&written(&mut world, a, &lengths));
+            for was in build.parts() {
+                let same = |part: &&Part| part.pose.scale == was.pose.scale;
+                let part = copied.parts().iter().find(same).expect("copied");
+                let off = part.pose.rotation.angle_between(was.pose.rotation);
+                assert!(off < 1e-6, "{off}");
+            }
+        }
+        ask(&mut world, a, json!({"type": "build.undo"}));
+        world.live(1.5);
+    }
 }
 
 /// How far the lowest cell of each column stands over the ground under it,

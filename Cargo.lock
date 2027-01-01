@@ -330,6 +330,7 @@ dependencies = [
  "prost",
  "protocol",
  "scene",
+ "seat",
  "serde",
  "serde_json",
  "topology",
