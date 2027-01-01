@@ -1,7 +1,8 @@
 //! Duplicating: the part picked copied whole (`Part::copy`) and placed
 //! beside itself, one place of a part like any other, so the world checks
 //! it, keeps it and takes it back as one change. The copy is picked, so the
-//! next duplicate chains.
+//! next duplicate chains. A landmark or a portal belongs to its place and is
+//! not copied (`Shape::is_of_the_place`).
 //!
 //! Where a copy stands repeats the step from the last part duplicated to
 //! its copy, as that copy stands now: moved by a handle or by the panel
@@ -12,7 +13,7 @@
 use client::{Host, PartId, PartPose, Seat};
 use glam::DVec3;
 
-use crate::{Items, Refusal, item_of, refuse};
+use crate::{Items, Refusal, refuse};
 
 /// The last part duplicated and its copy, by their names here.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -46,11 +47,10 @@ impl Items {
             return refuse(host, Refusal::Gone);
         };
         let (id, seat, part) = (gizmo.id, gizmo.seat, gizmo.part);
-        if host.is_alone() && item_of(part.shape).is_of_a_world() {
-            return refuse(host, Refusal::Alone);
-        }
+        let Some(mut copy) = part.copy() else {
+            return refuse(host, Refusal::Place);
+        };
         let step = self.step(id, seat, &part.pose, host);
-        let mut copy = part.copy();
         copy.pose.at = (DVec3::from(part.pose.at) + step).to_array();
         let Some((seat, pose)) = host.settle(seat, &copy.pose) else {
             return refuse(host, Refusal::Pose);
@@ -91,7 +91,7 @@ fn beside(square: &PartPose) -> DVec3 {
 
 #[cfg(test)]
 mod tests {
-    use client::{Chord, Client, Event, Input, Level, Part, PartId, Shape};
+    use client::{Chord, Client, Event, Input, Level, Part, PartId};
     use glam::DVec3;
     use serde_json::Value;
 
@@ -245,35 +245,40 @@ mod tests {
         assert_eq!(parts(&client).len(), 2);
     }
 
-    /// Each kind by its rule: a name moves on, a portal leads where its
-    /// part does, a file is named by the same hash and asked for no more.
+    /// A landmark and a portal belong to their place: asked by the command or
+    /// by the keys, each stays one, and why is said.
+    #[test]
+    fn what_belongs_to_its_place_is_not_duplicated() {
+        for item in ["landmark", "portal"] {
+            let mut client = client();
+            client.command_json(&format!(
+                r#"{{"type":"items.take","item":"{item}","name":"Espaço TRI","ahead":true}}"#
+            ));
+            let said = events(&mut client);
+            let told = said.iter().rev().find(|e| e["type"] == "items.picked");
+            assert_eq!(told.unwrap()["copies"], false, "{item}");
+            let held = parts(&client);
+            assert_eq!(held.len(), 1);
+            let mut input = Input::default();
+            let command = Chord {
+                command: true,
+                shift: false,
+            };
+            duplicate(&mut client);
+            assert_eq!(events(&mut client).last().unwrap()["reason"], "place");
+            input.code("KeyD", command, true);
+            update(&mut client, &mut input);
+            let said = events(&mut client);
+            assert!(said.iter().any(|e| e["reason"] == "place"), "{said:?}");
+            assert_eq!(parts(&client), held, "{item}");
+        }
+    }
+
+    /// Each kind by its rule: a file is named by the same hash and asked for
+    /// no more.
     #[test]
     fn each_kind_is_copied_by_its_rule() {
         let mut client = client();
-        let named = |client: &Client, k: usize| match parts(client)[k].1.shape {
-            Shape::Landmark(name) => name.to_string(),
-            shape => panic!("{shape:?}"),
-        };
-        client.command_json(
-            r#"{"type":"items.take","item":"landmark","name":"Espaço TRI","ahead":true}"#,
-        );
-        let star = parts(&client)[0].0;
-        duplicate(&mut client);
-        duplicate(&mut client);
-        assert_eq!(named(&client, 1), "Espaço TRI 2");
-        assert_eq!(named(&client, 2), "Espaço TRI 3");
-        // A portal's copy leads to the same star.
-        client.command_json(&format!(
-            r#"{{"type":"items.take","item":"portal","to":{},"ahead":true}}"#,
-            star.0
-        ));
-        duplicate(&mut client);
-        let all = parts(&client);
-        let [.., (_, portal), (_, copy)] = all.as_slice() else {
-            panic!()
-        };
-        assert!(matches!(portal.shape, Shape::Portal(p) if p.to == Some(star)));
-        assert_eq!(copy.shape, portal.shape);
         // A picture, a sound and a model name their files by the same hash.
         let hex = |byte: &str| byte.repeat(32);
         for take in [

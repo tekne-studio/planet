@@ -143,6 +143,9 @@ pub enum Refusal {
     /// It leads somewhere in a world, or is where one is led to, and what is
     /// seen alone is in none.
     Alone,
+    /// It belongs to the place it stands at, a landmark or a portal, and is
+    /// not copied.
+    Place,
 }
 
 impl From<client::ModelRefusal> for Refusal {
@@ -195,7 +198,8 @@ pub const SET: &str = "set";
 /// `items.duplicate`: copy the part picked, or the one named by `id`,
 /// and pick the copy: the whole of its record, its name one number on,
 /// beside it by the step from the last part duplicated to its copy, else
-/// along its own `x`, touching it. One place, taken back as one.
+/// along its own `x`, touching it. One place, taken back as one. What
+/// belongs to its place, a landmark or a portal, is refused (`place`).
 pub const DUPLICATE: &str = "duplicate";
 /// `items.remove`: remove the part picked.
 pub const REMOVE: &str = "remove";
@@ -663,6 +667,9 @@ struct Picked {
     shine: Option<f32>,
     #[serde(skip_serializing_if = "Option::is_none")]
     reach_m: Option<f32>,
+    /// Whether it is copied when asked: all but what belongs to its place.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    copies: Option<bool>,
     /// Whether it is a lamp: a cube in the light finish, or a landmark.
     #[serde(skip_serializing_if = "Option::is_none")]
     lamp: Option<bool>,
@@ -1301,6 +1308,7 @@ impl Items {
                 motion: MotionBody::of(&gizmo.part),
                 shine: Some(gizmo.part.shine),
                 reach_m: Some(gizmo.part.reach_m),
+                copies: Some(!gizmo.part.shape.is_of_the_place()),
                 lamp: Some(client::is_lamp(&gizmo.part)),
                 emits: Some(self.told.emits),
                 sound: Some(match gizmo.part.shape {
@@ -1346,6 +1354,7 @@ impl Items {
                 motion: None,
                 shine: None,
                 reach_m: None,
+                copies: None,
                 lamp: None,
                 emits: None,
                 sound: None,
@@ -4075,7 +4084,7 @@ mod tests {
         assert!(
             events(&mut client)
                 .iter()
-                .any(|e| e["type"] == "items.refused" && e["reason"] == "alone")
+                .any(|e| e["type"] == "items.refused" && e["reason"] == "place")
         );
         assert_eq!(all(&client), [portal]);
     }

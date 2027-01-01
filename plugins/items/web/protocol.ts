@@ -22,7 +22,7 @@ export type Edge = 'none' | 'black' | 'white';
 export const edges = ['none', 'black', 'white'] as const satisfies readonly Edge[];
 
 /** Why an item was not handed over or a part not placed: the last five, why the model in hand is not drawn. */
-export type Refusal = 'level' | 'pose' | 'gone' | 'unread' | 'name' | 'nowhere' | 'busy' | 'alone' | 'broken' | 'triangles' | 'texels' | 'materials' | 'vertices';
+export type Refusal = 'level' | 'pose' | 'gone' | 'unread' | 'name' | 'nowhere' | 'busy' | 'alone' | 'place' | 'broken' | 'triangles' | 'texels' | 'materials' | 'vertices';
 const refusals = [
 	'level',
 	'pose',
@@ -32,6 +32,7 @@ const refusals = [
 	'nowhere',
 	'busy',
 	'alone',
+	'place',
 	'broken',
 	'triangles',
 	'texels',
@@ -95,6 +96,8 @@ export interface Picked {
 	shine: number;
 	/** How far its light goes, metres; 0 is by its size. */
 	reach_m: number;
+	/** Whether it is copied when asked: all but what belongs to its place, a landmark or a portal. */
+	copies: boolean;
 	/** Whether it is a lamp: a cube in the light finish, or a landmark. */
 	lamp: boolean;
 	/** Whether it is a 3D model whose file gives a light of its own, which its shine is the measure of: 1 as the file says. */
@@ -167,10 +170,10 @@ function motionOf(value: unknown): Motion | undefined {
 
 /** Reads a `picked` event: the part picked, or null when none is, or when the event is no part. */
 export function parsePicked(event: Record<string, unknown>): Picked | null {
-	const { id, item, at, rotation, scale, solid, by_shape, shapeless, shine, reach_m, lamp, emits, sound, muted, volume, name, to, rim, cart, skin, placed_by, set_by } = event;
+	const { id, item, at, rotation, scale, solid, by_shape, shapeless, shine, reach_m, copies, lamp, emits, sound, muted, volume, name, to, rim, cart, skin, placed_by, set_by } = event;
 	if (typeof id !== 'number' || !isItem(item)) return null;
 	if (!isVector(at) || !isVector(rotation) || !isVector(scale) || typeof solid !== 'boolean' || typeof shine !== 'number' || typeof reach_m !== 'number' || typeof lamp !== 'boolean') return null;
-	const picked: Picked = { id, item, at, rotation, scale, solid, shapeless: shapeless === true, shine, reach_m, lamp, emits: emits === true, sound: sound === true, muted: muted === true, volume: typeof volume === 'number' ? volume : 1 };
+	const picked: Picked = { id, item, at, rotation, scale, solid, shapeless: shapeless === true, shine, reach_m, copies: copies === true, lamp, emits: emits === true, sound: sound === true, muted: muted === true, volume: typeof volume === 'number' ? volume : 1 };
 	if (typeof name === 'string') picked.name = name;
 	if (typeof by_shape === 'boolean') picked.by_shape = by_shape;
 	const motion = motionOf(event.motion);

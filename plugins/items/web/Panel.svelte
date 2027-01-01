@@ -383,8 +383,9 @@
 							</div>
 						{/if}
 					{/if}
+					{#if !picked.copies}<p class="muted">{t('refused.place')}</p>{/if}
 					<div class="row">
-						{#if !(alone && pickedKind?.leads)}
+						{#if picked.copies}
 							<Button type="button" onclick={onduplicate}>{t('duplicate')} <kbd>{t('hint.duplicate.keys')}</kbd></Button>
 						{/if}
 						<Button variant="danger" type="button" onclick={onremove}>{t('remove')} <kbd>Del</kbd></Button>

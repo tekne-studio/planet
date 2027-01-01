@@ -200,8 +200,9 @@ impl core::fmt::Debug for Name {
 
 impl Shape {
     /// Whether it belongs to the place it stands at and not to what is built
-    /// there: a landmark names the place and a portal leads to one, so
-    /// neither goes where a build is copied to.
+    /// there: a landmark names the place and a portal leads to one. None of
+    /// these is ever copied: not with a build, into a file or a space, nor by
+    /// itself ([`Part::copy`]). A kind that is to stay joins them here.
     pub fn is_of_the_place(&self) -> bool {
         matches!(self, Shape::Landmark(_) | Shape::Portal(_))
     }
@@ -705,23 +706,19 @@ impl Part {
         }
     }
 
-    /// What a copy of this part holds: the whole of its record, so a file
-    /// it names is named by the same hash and nothing is sent again, a
-    /// portal leads where this one does and a cabinet runs the same
-    /// cartridge in the same skin. Its name, a landmark's or the one its
-    /// builder gave it, is one number on, so the chart and the list tell
-    /// the two apart. What a part does while it stands, a game played or a
-    /// video's moment, is no part of its record: a copy starts its own.
-    pub fn copy(&self) -> Part {
-        let shape = match self.shape {
-            Shape::Landmark(name) => Shape::Landmark(name.next()),
-            shape => shape,
-        };
-        Part {
-            shape,
+    /// What a copy of this part holds, `None` of one that belongs to its
+    /// place: the whole of its record, so a file it names is named by the
+    /// same hash and nothing is sent again, and a cabinet runs the same
+    /// cartridge in the same skin. The name its builder gave it is one number
+    /// on, so the list tells the two apart. What a part does while it stands,
+    /// a game played or a video's moment, is no part of its record: a copy
+    /// starts its own.
+    pub fn copy(&self) -> Option<Part> {
+        let copy = Part {
             name: self.name.as_ref().map(Name::next),
             ..*self
-        }
+        };
+        (!self.shape.is_of_the_place()).then_some(copy)
     }
 
     /// Whether what is said of the part beside its pose is sound: a shine
@@ -1039,10 +1036,6 @@ mod tests {
             Shape::Image(still),
             Shape::Image(video),
             Shape::Sound(Clip::parse(&file("mp3"), 4000).unwrap()),
-            Shape::Portal(Portal {
-                to: Some(PartId(7)),
-                rim: 30,
-            }),
             Shape::Cabinet(Cabinet {
                 cart: Some(ContentId([3; 32])),
                 skin: Some(still),
@@ -1066,39 +1059,41 @@ mod tests {
                 muted: true,
                 volume: 0.4,
             };
-            assert_eq!(part.copy(), part, "{shape:?} unnamed is copied whole");
+            assert_eq!(part.copy(), Some(part), "{shape:?} unnamed is copied whole");
             let named_part = Part {
                 name: Some(named("Parede")),
                 ..part
             };
             assert_eq!(
                 named_part.copy(),
-                Part {
+                Some(Part {
                     name: Some(named("Parede 2")),
                     ..part
-                },
+                }),
                 "{shape:?} named"
             );
         }
-        // A landmark's name is its shape's: the copy's is one on, and the
-        // chart tells the two apart.
-        let star = Part {
-            shape: Shape::Landmark(named("Espaço TRI")),
-            pose: Pose::upright([1.0, 2.0, 3.0], [2.0, 2.0, 0.16]),
-            paint: 4,
-            solid: false,
-            met: Met::Own,
-            motion: None,
-            shine: 0.0,
-            reach_m: 0.0,
-            name: None,
-            muted: false,
-            volume: 0.0,
+        // What belongs to its place is not copied.
+        let portal = Portal {
+            to: Some(PartId(7)),
+            rim: 30,
         };
-        let copy = star.copy();
-        assert_eq!(copy.shape, Shape::Landmark(named("Espaço TRI 2")));
-        assert_eq!((copy.pose, copy.paint), (star.pose, star.paint));
-        assert_eq!(copy.copy().shape, Shape::Landmark(named("Espaço TRI 3")));
+        for shape in [Shape::Landmark(named("Espaço TRI")), Shape::Portal(portal)] {
+            let part = Part {
+                shape,
+                pose: Pose::upright([1.0, 2.0, 3.0], [2.0, 2.0, 0.16]),
+                paint: 4,
+                solid: false,
+                met: Met::Own,
+                motion: None,
+                shine: 0.0,
+                reach_m: 0.0,
+                name: None,
+                muted: false,
+                volume: 0.0,
+            };
+            assert_eq!(part.copy(), None, "{shape:?}");
+        }
     }
 
     #[test]
