@@ -13,7 +13,7 @@ use synth::Filter::{Band, High, Low, Open};
 use synth::Source::{Noise, Wave as Tone};
 use synth::Wave::{Saw, Square, Triangle};
 use synth::{Envelope, Layer, Pitch, Vary, Voice};
-use topology::{Sector, SurfacePoint};
+use topology::{BLOCK_M, Sector, SurfacePoint};
 use wasm_bindgen::prelude::wasm_bindgen;
 use worldgen::{Field, Generator, Source};
 
@@ -440,6 +440,41 @@ pub fn parts_frame() {
         client.drain_terrain_changes();
         client.drain_model_changes();
     });
+}
+
+/// Lifts the body 600 metres over the parts and lets it fall: gone down a
+/// step at a time, a fall asks what holds it up as often as it is long.
+#[wasm_bindgen]
+pub fn fall_start() {
+    PARTS.with(|parts| {
+        let mut parts = parts.borrow_mut();
+        let (client, _) = parts.as_mut().expect("parts_start comes first");
+        let here = client::Pose {
+            h: Some((600.0 / BLOCK_M) as i16),
+            ..client.here()
+        };
+        let place = here.text(client.sphere().blocks());
+        client.go_to(&place).expect("a place it said itself");
+        client.settled_frame();
+        let mut input = Input::default();
+        input.key(Key::ToggleMode, true);
+        client.update(1.0 / 60.0, &mut input);
+    });
+}
+
+/// A tenth of a second of the fall, the longest a frame counts for. The host
+/// times the call. How high over the datum the body is, in metres.
+#[wasm_bindgen]
+pub fn fall_frame() -> f64 {
+    PARTS.with(|parts| {
+        let mut parts = parts.borrow_mut();
+        let (client, _) = parts.as_mut().expect("parts_start comes first");
+        client.update(0.1, &mut Input::default());
+        client.drain_events();
+        client.drain_terrain_changes();
+        client.drain_model_changes();
+        client.host("bench").feet().height_m
+    })
 }
 
 /// How many parts the frame draws: what the scene holds, so a budget is

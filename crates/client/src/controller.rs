@@ -2322,6 +2322,23 @@ impl Controller {
         let sea_m = (self.aloft() && self.below(generator, built).wet).then_some(SEA_OVER_M);
         let built = self.built(built);
         let (seat, point) = self.over(generator);
+        // A fall of more than a step in one frame is gone down a step at a
+        // time, or a floor thinner than the fall is over the feet when it is
+        // looked for, and is passed.
+        if self.on_feet() {
+            let (fell_m, mut over_m) = (self.height_m, stood_m - STEP_M);
+            while over_m > fell_m {
+                self.height_m = over_m;
+                let floor_m = (self.held_at(seat, point, generator, built))
+                    .holds(stood_m)
+                    .floor_m;
+                if floor_m.is_some_and(|floor_m| floor_m >= over_m) {
+                    break;
+                }
+                over_m -= STEP_M;
+                self.height_m = fell_m;
+            }
+        }
         let footing =
             (self.held_at(seat, point, generator, built)).holds(stood_m.max(self.height_m));
         let floor_m = match self.moves {
@@ -2896,6 +2913,48 @@ mod tests {
             put(u64::from(controller.grounded()));
         }
         fold
+    }
+
+    /// A plate a centimetre thick holds a body whatever height it comes down
+    /// from and however long a frame is: a fall of metres a frame is not past
+    /// it before it is looked for.
+    #[test]
+    fn a_body_comes_down_on_a_thin_plate_from_any_height() {
+        let generator = Generator::new(Recipe::new(1)).unwrap();
+        let side = f64::from(generator.sphere().blocks().side());
+        let point = SurfacePoint::new(Sector::new(4).unwrap(), side * 0.41, side * 0.37);
+        let mut cells = Cells::default();
+        let [_, _, top] = cells.floor(&generator, point);
+        let mut parts = Parts::default();
+        let plate = part::Part {
+            shape: part::Shape::Cube,
+            pose: part::Pose::upright([point.u, point.v, f64::from(top + 8)], [12.0, 12.0, 0.02]),
+            paint: 0,
+            solid: true,
+            shine: 0.0,
+            reach_m: 0.0,
+            name: None,
+            muted: false,
+            volume: 0.0,
+        };
+        parts.place(&generator, Seat::Sector(point.sector), plate);
+        let plate_m = (f64::from(top + 8) + 0.02) * BLOCK_M;
+        let built = Built {
+            cells: &cells,
+            parts: &parts,
+            trunks: &Trunks::default(),
+        };
+        for from_m in [4.0, 10.0, 16.5, 45.0, 300.0] {
+            for dt in [1.0 / 60.0, 0.05, 0.1] {
+                let mut controller = Controller::spawn(point, &generator);
+                controller.height_m = plate_m + from_m;
+                for _ in 0..(8.0 / dt) as usize {
+                    controller.update(dt, Wish::default(), &generator, built);
+                }
+                let over_m = controller.height_m - plate_m;
+                assert!(over_m.abs() < 1e-3, "{from_m} m, {dt} s: {over_m}");
+            }
+        }
     }
 
     /// The walker's frames are the ones kept: a change to them is on purpose.

@@ -183,6 +183,17 @@ const PICK_BUDGET_MS = 0.05;
 	const [at, past] = [pick(true), pick(false)];
 	report(`planet: a picture pointed at among ${count} parts`, at, PICK_BUDGET_MS);
 	console.log(`     ${(at * 1000).toFixed(1)} us at the picture, ${(past * 1000).toFixed(1)} us at none`);
+	bench.fall_start();
+	const fall: number[] = [];
+	for (let height = Infinity; fall.length < 200; ) {
+		const before = performance.now();
+		const now = bench.fall_frame();
+		fall.push(performance.now() - before);
+		if (now >= height) break;
+		height = now;
+	}
+	report('planet: worst frame of a 600 m fall on them, ten a second', Math.max(...fall), FRAME_BUDGET_MS);
+	console.log(`     ${fall.length} frames, median ${fall.sort((a, b) => a - b)[fall.length >> 1].toFixed(2)} ms`);
 }
 
 // A platform of 64 laid on a solid base over the steepest plot near the test
