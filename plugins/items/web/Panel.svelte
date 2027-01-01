@@ -14,13 +14,11 @@
 	// stands, how it is turned, how big it is, whether it is solid, and the
 	// ways to duplicate and to remove it. Then the material, the palette as building shows
 	// it, which paints what is placed next and the item picked alike. The
-	// foot says what to do. For anyone, in its place: the chart, the landmarks of the
+	// foot says what to do until an item is picked. For anyone, in its place: the chart, the landmarks of the
 	// world, a line a place to travel to, under a search by name. The home
 	// heads it under a house, then the favourites, then the rest; a line's
 	// star and house choose them.
 	interface Props {
-		/** Whether this session builds: the kinds, the lists of what is near and the picked item are a builder's. */
-		builder: boolean;
 		/** Whether a build is seen alone, with no world round it: there is nowhere to be led to, so no chart, and no kind that leads. */
 		alone: boolean;
 		/** Whether the menu is open: the pointer picks items in the world. */
@@ -71,7 +69,6 @@
 	}
 
 	let {
-		builder,
 		alone,
 		editing,
 		item,
@@ -164,7 +161,7 @@
 		{#if !editing}
 			<section class="first">
 				{#if landmarks.length === 0}
-					<p class="muted">{builder ? t('landmarks.empty') : t('landmarks.none')}</p>
+					<p class="muted">{t('landmarks.empty')}</p>
 				{:else}
 					<Input
 						type="search"
@@ -362,7 +359,7 @@
 					{/if}
 				</section>
 			{/if}
-			<p class="foot">{t(item ? 'help.place' : picked ? 'help.edit' : 'help.pick')}</p>
+			{#if item || !picked}<p class="foot">{t(item ? 'help.place' : 'help.pick')}</p>{/if}
 		{/if}
 	</Panel>
 {/if}

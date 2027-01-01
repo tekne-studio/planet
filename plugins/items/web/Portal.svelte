@@ -12,7 +12,8 @@
 	// panel asks.
 	let { seam, picked }: KindProps = $props();
 
-	let landmarks = $state<LandmarkOne[]>([]);
+	/** What the chart says; null until it does. */
+	let landmarks = $state<LandmarkOne[] | null>(null);
 	/** The landmark chosen, by its name in the world; 0 is nowhere. */
 	let to = $state(0);
 	/** The rim's width, of the ring's width: 0 is none, 0.5 the middle. */
@@ -23,7 +24,7 @@
 	const NOWHERE = '0';
 	const options = $derived([
 		{ value: NOWHERE, label: t('portal.nowhere') },
-		...landmarks.map((one) => ({ value: String(one.id), label: one.name }))
+		...(landmarks ?? []).map((one) => ({ value: String(one.id), label: one.name }))
 	]);
 	/** The chosen landmark may be gone from the chart: it is still shown, by its name in the world. */
 	const value = $derived(options.some((option) => option.value === String(to)) ? String(to) : NOWHERE);
@@ -65,7 +66,7 @@
 </script>
 
 <Select label={t('portal.to')} {options} {value} onselect={chosen} />
-<p class="hint">{t('portal.to.hint')}</p>
+{#if landmarks?.length === 0}<p class="hint">{t('portal.to.hint')}</p>{/if}
 <Slider
 	label={t('portal.rim')}
 	value={rim}

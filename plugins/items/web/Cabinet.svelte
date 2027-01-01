@@ -143,7 +143,6 @@
 	{#if sending}
 		<Spinner label={t('cabinet.sending')} />
 	{:else}
-		{#if !picked}<p>{t('cabinet.drop')}</p>{/if}
 		<Select label={t('cabinet.cart')} stacked {options} value={chosen} onselect={select}>
 			{#snippet option(one, listed)}
 				{@const game = offered.get(one.value)}
@@ -166,6 +165,7 @@
 				{/if}
 			{/snippet}
 		</Select>
+		{#if !picked && !cart}<p>{t('cabinet.drop')}</p>{/if}
 		{#if cart}
 			{@const said = mark(covers[cart])}
 			<div class="chosen" bind:clientWidth={wide}>
@@ -174,7 +174,7 @@
 				<Button variant="ghost" onclick={() => give('cart', '')}>{t('cabinet.clear')}</Button>
 			</div>
 		{/if}
-		<Field label={t('cabinet.skin')} hint={t('cabinet.skin.hint')}>
+		<Field label={t('cabinet.skin')}>
 			<p>{skin ? t('cabinet.skin.file', { name: short(skin) }) : t('cabinet.skin.none')}</p>
 			<div class="buttons">
 				<Button variant="ghost" onclick={() => skinPicker?.click()}>{t('cabinet.skin.choose')}</Button>

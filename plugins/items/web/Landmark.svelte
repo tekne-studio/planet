@@ -38,7 +38,7 @@
 </script>
 
 {#if !picked}
-	<Field label={t('landmark.name')} for="landmark-name" hint={t('landmark.name.hint')}>
+	<Field label={t('landmark.name')} for="landmark-name">
 		<Input id="landmark-name" bind:value={name} maxlength={64} placeholder={t('landmark.name.placeholder')} onchange={changed} onkeydown={keydown} />
 	</Field>
 {/if}

@@ -9,8 +9,8 @@
 	// and placed in front of the body at once, looping, heard within its
 	// reach and seen only by its gizmo. A file dropped anywhere on the page
 	// goes the same way (`Drop.svelte`); the list of what is near finds a
-	// placed sound again.
-	let { seam }: KindProps = $props();
+	// placed sound again. One picked in the world has none of them.
+	let { seam, picked }: KindProps = $props();
 
 	let held = $state(false);
 	let busy = $state(false);
@@ -42,14 +42,16 @@
 	}
 </script>
 
-<div class="sound">
-	<input bind:this={input} type="file" accept="audio/mpeg,audio/mp4,audio/x-m4a,audio/ogg,.mp3,.m4a,.ogg" onchange={chosen} hidden />
-	<Button variant="ghost" loading={busy} onclick={() => input?.click()}>
-		{busy ? t('sound.sending') : t('sound.pick')}
-	</Button>
-	{#if held}<span class="held">{t('sound.hint')}</span>{/if}
-	{#if error}<span class="error">{t(`sound.refused.${error}`)}</span>{/if}
-</div>
+{#if !picked}
+	<div class="sound">
+		<input bind:this={input} type="file" accept="audio/mpeg,audio/mp4,audio/x-m4a,audio/ogg,.mp3,.m4a,.ogg" onchange={chosen} hidden />
+		<Button variant="ghost" loading={busy} onclick={() => input?.click()}>
+			{busy ? t('sound.sending') : t('sound.pick')}
+		</Button>
+		{#if held}<span class="held">{t('sound.hint')}</span>{/if}
+		{#if error}<span class="error">{t(`sound.refused.${error}`)}</span>{/if}
+	</div>
+{/if}
 
 <style>
 	.sound {

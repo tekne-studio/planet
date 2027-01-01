@@ -113,7 +113,6 @@
 {/if}
 {#if !(lent && touch)}
 	<Panel
-		{builder}
 		{alone}
 		{editing}
 		{item}

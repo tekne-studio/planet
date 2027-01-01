@@ -11,12 +11,13 @@
 	// model weighed first, and the model it names is taken in hand; the next
 	// click places it. A file dropped anywhere on the page goes the same way
 	// (`Drop.svelte`). What is in hand is heard from the plugin, never kept
-	// here.
+	// here. A model picked in the world has none of them: its file is what
+	// it is.
 	interface Props extends KindProps {
 		kind?: 'model' | 'glb';
 	}
 
-	let { seam, kind = 'model' }: Props = $props();
+	let { seam, picked, kind = 'model' }: Props = $props();
 	const accept = $derived(kind === 'glb' ? '.glb' : '.vox');
 
 	let sending = $state(false);
@@ -59,23 +60,26 @@
 	const short = (asset: string) => asset.slice('asset://'.length, 'asset://'.length + 8);
 </script>
 
-<div class="model" role="group" aria-label={t(`kind.${kind}`)}>
-	{#if sending}
-		<Spinner label={t('model.sending')} />
-	{:else}
-		<p>{t(`${kind}.drop`)}</p>
-		<Button variant="ghost" onclick={() => picker?.click()}>{t('model.choose')}</Button>
-		<input bind:this={picker} type="file" {accept} hidden onchange={chosen} />
-		{#if model && loading}
-			<p class="inhand"><Spinner label={t('model.loading')} /> {t('model.loading')}</p>
-		{:else if model}
-			<p class="inhand">{t('model.inhand', { name: short(model) })}</p>
+{#if !picked}
+	<div class="model" role="group" aria-label={t(`kind.${kind}`)}>
+		{#if sending}
+			<Spinner label={t('model.sending')} />
+		{:else}
+			<Button variant="ghost" onclick={() => picker?.click()}>{t('model.choose')}</Button>
+			<input bind:this={picker} type="file" {accept} hidden onchange={chosen} />
+			{#if model && loading}
+				<p class="inhand"><Spinner label={t('model.loading')} /> {t('model.loading')}</p>
+			{:else if model}
+				<p class="inhand">{t('model.inhand', { name: short(model) })}</p>
+			{:else}
+				<p>{t(`${kind}.drop`)}</p>
+			{/if}
 		{/if}
-	{/if}
-	{#if refused}
-		<Alert variant="info">{t(`drop.refused.${refused}`, budget())}</Alert>
-	{/if}
-</div>
+		{#if refused}
+			<Alert variant="info">{t(`drop.refused.${refused}`, budget())}</Alert>
+		{/if}
+	</div>
+{/if}
 
 <style>
 	.model {
