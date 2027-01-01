@@ -76,6 +76,10 @@ export interface Picked {
 	rotation: [number, number, number];
 	scale: [number, number, number];
 	solid: boolean;
+	/** Whether a 3D model is met by its shape, in place of its box; absent for anything else. */
+	by_shape?: boolean;
+	/** Whether a 3D model has too much in it for its shape to be told apart, so its box is met whatever `by_shape` says. */
+	shapeless: boolean;
 	/** How much it shines with its own colour: 0 lit, 1 a screen, more a lamp. */
 	shine: number;
 	/** How far its light goes, metres; 0 is by its size. */
@@ -144,11 +148,12 @@ const isVector = (value: unknown): value is [number, number, number] =>
 
 /** Reads a `picked` event: the part picked, or null when none is, or when the event is no part. */
 export function parsePicked(event: Record<string, unknown>): Picked | null {
-	const { id, item, at, rotation, scale, solid, shine, reach_m, lamp, emits, sound, muted, volume, name, to, rim, cart, skin, placed_by, set_by } = event;
+	const { id, item, at, rotation, scale, solid, by_shape, shapeless, shine, reach_m, lamp, emits, sound, muted, volume, name, to, rim, cart, skin, placed_by, set_by } = event;
 	if (typeof id !== 'number' || !isItem(item)) return null;
 	if (!isVector(at) || !isVector(rotation) || !isVector(scale) || typeof solid !== 'boolean' || typeof shine !== 'number' || typeof reach_m !== 'number' || typeof lamp !== 'boolean') return null;
-	const picked: Picked = { id, item, at, rotation, scale, solid, shine, reach_m, lamp, emits: emits === true, sound: sound === true, muted: muted === true, volume: typeof volume === 'number' ? volume : 1 };
+	const picked: Picked = { id, item, at, rotation, scale, solid, shapeless: shapeless === true, shine, reach_m, lamp, emits: emits === true, sound: sound === true, muted: muted === true, volume: typeof volume === 'number' ? volume : 1 };
 	if (typeof name === 'string') picked.name = name;
+	if (typeof by_shape === 'boolean') picked.by_shape = by_shape;
 	if ('to' in event) picked.to = typeof to === 'number' ? to : null;
 	if (typeof rim === 'number') picked.rim = rim;
 	if ('cart' in event) picked.cart = typeof cart === 'string' ? cart : null;

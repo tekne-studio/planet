@@ -2915,6 +2915,163 @@ mod tests {
         fold
     }
 
+    /// A body at `h` blocks over a flat slab before a 3D model of `boxes`, met
+    /// by its shape or by its box, its middle `ahead` blocks on and `aside`
+    /// to the right: where each of `frames` frames of `dt` with `wish` held
+    /// takes it, in blocks on, and up from the floor.
+    fn before(
+        boxes: crate::columns::tests::Boxes,
+        met: part::Met,
+        [ahead, aside, h]: [f64; 3],
+        (wish, dt, frames): (Wish, f64, usize),
+    ) -> Vec<[f64; 2]> {
+        let generator = Generator::new(Recipe::new(1)).unwrap();
+        let side = f64::from(generator.sphere().blocks().side());
+        let point = SurfacePoint::new(Sector::new(4).unwrap(), side * 0.41, side * 0.37);
+        let mut cells = Cells::default();
+        let [_, _, top] = cells.floor(&generator, point);
+        // A slab to stand on, flat, over the rises around.
+        let floor = f64::from(top + 8);
+        let floor_m = floor * BLOCK_M;
+        let mut controller = Controller::spawn(point, &generator);
+        // On along the block axis nearest its way, so a model stands square.
+        let du = DVec3::from(generator.sphere().blocks().tangents(point).du).normalize();
+        controller.facing = du;
+        controller.view = du;
+        controller.height_m = floor_m + h * BLOCK_M;
+        let (columns, size) = boxes.read();
+        let mut parts = Parts::default();
+        parts.shape_arrived([7; 32], (columns, size));
+        let model = part::Part {
+            shape: part::Shape::Glb([7; 32]),
+            pose: part::Pose::upright([point.u + ahead, point.v + aside, floor], size),
+            paint: 0,
+            solid: true,
+            met,
+            shine: 0.0,
+            reach_m: 0.0,
+            name: None,
+            muted: false,
+            volume: 0.0,
+        };
+        let slab = part::Part {
+            shape: part::Shape::Cube,
+            pose: part::Pose::upright([point.u, point.v, floor - 1.0], [80.0, 80.0, 1.0]),
+            ..model
+        };
+        for part in [slab, model] {
+            parts.place(&generator, Seat::Sector(point.sector), part);
+        }
+        let trunks = Trunks::default();
+        let built = Built {
+            cells: &cells,
+            parts: &parts,
+            trunks: &trunks,
+        };
+        (0..frames)
+            .map(|_| {
+                controller.update(dt, wish, &generator, built);
+                [
+                    controller.point.u - point.u,
+                    controller.height_m / BLOCK_M - floor,
+                ]
+            })
+            .collect()
+    }
+
+    /// The step it holds to go on, sixty frames a second.
+    fn on(frames: usize) -> (Wish, f64, usize) {
+        let wish = Wish {
+            movement: [0.0, 1.0],
+            ..Wish::default()
+        };
+        (wish, 1.0 / 60.0, frames)
+    }
+
+    /// An arch across the way: legs two blocks wide, an opening of six.
+    fn arch() -> crate::columns::tests::Boxes {
+        crate::columns::tests::Boxes::default()
+            .with([-1.0, -5.0, 0.0], [1.0, -3.0, 8.0])
+            .with([-1.0, 3.0, 0.0], [1.0, 5.0, 8.0])
+            .with([-1.0, -5.0, 8.0], [1.0, 5.0, 10.0])
+    }
+
+    #[test]
+    fn a_body_passes_under_an_arch_and_is_stopped_by_its_leg() {
+        let last = |met, aside| {
+            *before(arch(), met, [8.0, aside, 0.0], on(300))
+                .last()
+                .unwrap()
+        };
+        let [through, height] = last(part::Met::Shape, 0.0);
+        assert!(through > 12.0 && height.abs() < 0.1, "{through} {height}");
+        // Its leg is a wall, and so is the whole of it met by its box.
+        for (met, aside) in [(part::Met::Shape, 4.0), (part::Met::Own, 0.0)] {
+            let [stopped, height] = last(met, aside);
+            assert!((5.5..7.0).contains(&stopped), "{stopped}");
+            assert!(height.abs() < 0.1, "never lifted onto it: {height}");
+        }
+    }
+
+    /// Two thin posts a door apart, in a model eighty blocks across: what a
+    /// person sees through, a body goes through.
+    #[test]
+    fn a_body_goes_between_posts_a_door_apart_in_a_wide_model() {
+        let posts = crate::columns::tests::Boxes::default()
+            .with([-0.1, -1.1, 0.0], [0.1, -0.9, 8.0])
+            .with([-0.1, 0.9, 0.0], [0.1, 1.1, 8.0])
+            .with([-0.1, -40.0, 20.0], [0.1, 40.0, 20.2]);
+        let last = |aside| {
+            *before(posts.clone(), part::Met::Shape, [8.0, aside, 0.0], on(200))
+                .last()
+                .unwrap()
+        };
+        assert!(last(0.0)[0] > 12.0, "through the middle: {:?}", last(0.0));
+        assert!(last(1.0)[0] < 7.5, "into a post: {:?}", last(1.0));
+    }
+
+    /// A gate cut out of a sheet, flat on the way: its opening is one.
+    #[test]
+    fn a_body_goes_through_the_opening_of_a_sheet() {
+        let gate = crate::columns::tests::Boxes::default()
+            .with([0.0, -8.0, 0.0], [0.01, -2.0, 8.0])
+            .with([0.0, 2.0, 0.0], [0.01, 8.0, 8.0])
+            .with([0.0, -8.0, 8.0], [0.01, 8.0, 10.0]);
+        let last = |aside| {
+            *before(gate.clone(), part::Met::Shape, [8.0, aside, 0.0], on(200))
+                .last()
+                .unwrap()
+        };
+        assert!(last(0.0)[0] > 12.0, "through the opening: {:?}", last(0.0));
+        assert!(last(5.0)[0] < 8.0, "into the sheet: {:?}", last(5.0));
+    }
+
+    #[test]
+    fn a_body_climbs_a_stair_by_its_treads() {
+        let stair = (0..12).fold(crate::columns::tests::Boxes::default(), |stair, i| {
+            let (x, z) = (i as f32, (i + 1) as f32 * 0.4);
+            stair.with([x, 0.0, 0.0], [x + 1.0, 6.0, z])
+        });
+        let way = before(stair, part::Met::Shape, [10.0, 0.0, 0.0], on(150));
+        // At the sixth tread's middle it stands on it, or on the next, where
+        // its front foot is.
+        let [_, height] = *way.iter().find(|[on, _]| *on >= 9.5).unwrap();
+        assert!((2.4..2.81).contains(&height), "{height}");
+        let top = way.iter().map(|[_, height]| *height).fold(0.0, f64::max);
+        assert!((top - 4.8).abs() < 0.01, "{top}");
+    }
+
+    #[test]
+    fn a_body_comes_down_on_the_plate_of_a_model_it_is_over() {
+        let plates = crate::columns::tests::Boxes::default()
+            .with([-6.0, -6.0, 0.0], [6.0, 6.0, 0.02])
+            .with([-6.0, -6.0, 8.0], [6.0, 6.0, 8.02]);
+        let fall = (Wish::default(), 1.0 / 20.0, 120);
+        let way = before(plates, part::Met::Shape, [0.0, 0.0, 33.0], fall);
+        let [_, height] = *way.last().unwrap();
+        assert!((height - 8.02).abs() < 0.01, "{height}");
+    }
+
     /// A plate a centimetre thick holds a body whatever height it comes down
     /// from and however long a frame is: a fall of metres a frame is not past
     /// it before it is looked for.
@@ -2931,6 +3088,7 @@ mod tests {
             pose: part::Pose::upright([point.u, point.v, f64::from(top + 8)], [12.0, 12.0, 0.02]),
             paint: 0,
             solid: true,
+            met: part::Met::Own,
             shine: 0.0,
             reach_m: 0.0,
             name: None,

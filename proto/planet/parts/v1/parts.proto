@@ -143,6 +143,17 @@ message Part {
   bool muted = 9;
   // How loud it sounds, 0 to 1, as the panel says it; 0 is full, as unset.
   float volume = 10;
+  // What of it a body meets, when it is solid.
+  Met met = 11;
+}
+
+// What of a solid part a body meets.
+enum Met {
+  // What its shape says: a model of voxels by its voxels, any other by its
+  // box.
+  MET_UNSPECIFIED = 0;
+  // A 3D model by its own shape, simplified.
+  MET_SHAPE = 1;
 }
 
 // A part as the world keeps it: under the name it gave, one more for each

@@ -343,6 +343,7 @@ pub fn parts_start(count: i32) {
             pose: PartPose::upright(at, CUBE),
             paint: (i % 16) as u8,
             solid: true,
+            met: client::PartMet::Own,
             shine: 0.0,
             reach_m: 0.0,
             name: None,
@@ -368,6 +369,7 @@ pub fn parts_start(count: i32) {
         pose: PartPose::upright([u + 4.5, v + 1.5, ground + 1.0], [3.0, 0.1, 4.0]),
         paint: 0,
         solid: false,
+        met: client::PartMet::Own,
         shine: 0.0,
         reach_m: 0.0,
         name: None,
@@ -510,6 +512,215 @@ pub fn parts_footings(count: i32) -> f64 {
         }
         sum
     })
+}
+
+/// What [`shapes_start`] stands around a body.
+#[wasm_bindgen]
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum Shapes {
+    /// One model of as many triangles as one may have: a closed rock.
+    Rock,
+    /// Twenty ribs, each a model of its own across a dome, so a body in the
+    /// middle is in the box of every one.
+    Ribs,
+}
+
+/// The files on their way to a client, each by the number it was asked under.
+type Coming = Vec<(u64, Vec<u8>)>;
+
+thread_local! {
+    static SHAPES: RefCell<Option<(Client, Coming)>> = const { RefCell::new(None) };
+}
+
+/// Stands a body among 3D models it meets by their shape, `side` blocks
+/// across, or by their box, their files asked for and not come yet.
+#[wasm_bindgen]
+pub fn shapes_start(kind: Shapes, side: f64, by_shape: bool) {
+    let mut client = Client::new(Recipe::new(1)).expect("the current generator version");
+    for plugin in plugins_client::all() {
+        client.plug(plugin);
+    }
+    client.rehearse(Level::Admin);
+    let across = f64::from(client.sphere().blocks().side());
+    let (u, v) = (PARTS_AT[0] * across, PARTS_AT[1] * across);
+    client.teleport(SurfacePoint::new(Sector::ALL[0], u, v));
+    let feet = client.host("bench").feet();
+    let ground = client.host("bench").ground(feet.seat, feet.point);
+    let files: Vec<Vec<u8>> = match kind {
+        Shapes::Rock => vec![glb(&rock(), side)],
+        Shapes::Ribs => (0..20)
+            .map(|i| glb(&rib(f64::from(i) / 20.0), side))
+            .collect(),
+    };
+    for i in 0..files.len() {
+        let part = client::Part {
+            shape: Shape::Glb([i as u8 + 1; 32]),
+            pose: PartPose::upright([u, v, ground - 1.0], [side, side, side / 2.0]),
+            paint: 0,
+            solid: true,
+            met: match by_shape {
+                true => client::PartMet::Shape,
+                false => client::PartMet::Own,
+            },
+            shine: 0.0,
+            reach_m: 0.0,
+            name: None,
+            muted: false,
+            volume: 0.0,
+        };
+        client
+            .host("bench")
+            .place_part(Seat::Sector(feet.seat.sector()), part)
+            .expect("a builder places");
+    }
+    client.settled_frame();
+    let coming = client
+        .drain_asset_requests()
+        .into_iter()
+        .filter_map(|request| {
+            let i = (0..files.len()).find(|&i| {
+                Shape::Glb([i as u8 + 1; 32])
+                    .asset()
+                    .is_some_and(|name| request.path.contains(&name))
+            })?;
+            Some((request.id, files[i].clone()))
+        })
+        .collect();
+    SHAPES.with(|shapes| *shapes.borrow_mut() = Some((client, coming)));
+}
+
+/// The files of the models come, all of them, and are laid to be drawn. The
+/// host times the call. How many came.
+#[wasm_bindgen]
+pub fn shapes_arrive() -> u32 {
+    SHAPES.with(|shapes| {
+        let mut shapes = shapes.borrow_mut();
+        let (client, coming) = shapes.as_mut().expect("shapes_start comes first");
+        let many = coming.len() as u32;
+        for (id, bytes) in coming.drain(..) {
+            client.asset_loaded(id, Ok(bytes));
+        }
+        many
+    })
+}
+
+/// A frame after the files came: one shape is read, where one waits. The host
+/// times the call.
+#[wasm_bindgen]
+pub fn shapes_frame() {
+    SHAPES.with(|shapes| {
+        let mut shapes = shapes.borrow_mut();
+        let (client, _) = shapes.as_mut().expect("shapes_start comes first");
+        client.update(1.0 / 60.0, &mut Input::default());
+        client.drain_events();
+        client.drain_terrain_changes();
+        client.drain_model_changes();
+    });
+}
+
+/// `count` footings of a body as it goes across the middle of the models.
+/// The host times the call. How many held or roofed it.
+#[wasm_bindgen]
+pub fn shapes_footings(count: i32) -> u32 {
+    SHAPES.with(|shapes| {
+        let mut shapes = shapes.borrow_mut();
+        let (client, _) = shapes.as_mut().expect("shapes_start comes first");
+        let feet = client.host("bench").feet();
+        (0..count)
+            .filter(|i| {
+                let spread = f64::from(i % 400) * 0.02;
+                let (u, v) = (feet.point.u + spread, feet.point.v + spread * 0.3);
+                let point = SurfacePoint::new(feet.point.sector, u, v);
+                client
+                    .parts()
+                    .footing(client.generator(), feet.seat, point, feet.height_m)
+                    .is_some()
+            })
+            .count() as u32
+    })
+}
+
+/// A closed ball of 65 280 triangles, uneven as a rock is.
+fn rock() -> Vec<[f32; 3]> {
+    const ROUND: u32 = 256;
+    const TALL: u32 = 128;
+    let at = |i: u32, j: u32| {
+        let (a, b) = (
+            (i % ROUND) as f32 / ROUND as f32 * core::f32::consts::TAU,
+            j as f32 / TALL as f32 * core::f32::consts::PI,
+        );
+        let r = 1.0 + 0.1 * (a * 7.0).sin() * (b * 9.0).sin();
+        [r * b.sin() * a.cos(), r * b.cos(), r * b.sin() * a.sin()]
+    };
+    let mut corners = Vec::new();
+    for j in 0..TALL {
+        for i in 0..ROUND {
+            let [a, b, c, d] = [at(i, j), at(i + 1, j), at(i + 1, j + 1), at(i, j + 1)];
+            if j > 0 {
+                corners.extend([a, b, c]);
+            }
+            if j + 1 < TALL {
+                corners.extend([a, c, d]);
+            }
+        }
+    }
+    corners
+}
+
+/// A rib over a dome from side to side, `turn` of half a round about: a bar
+/// a fortieth of the dome thick, in thirty two lengths.
+fn rib(turn: f64) -> Vec<[f32; 3]> {
+    const LENGTHS: u32 = 32;
+    let (sin, cos) = (turn * core::f64::consts::PI).sin_cos();
+    let at = |k: u32, out: f64, aside: f64| {
+        let (up, along) = (f64::from(k) / f64::from(LENGTHS) * core::f64::consts::PI).sin_cos();
+        let (along, aside) = (along * out, aside * 0.025);
+        [
+            (along * cos - aside * sin) as f32,
+            (up * out) as f32,
+            (along * sin + aside * cos) as f32,
+        ]
+    };
+    let mut corners = Vec::new();
+    for k in 0..LENGTHS {
+        let ring = |k| {
+            [
+                at(k, 1.0, -1.0),
+                at(k, 1.0, 1.0),
+                at(k, 0.95, 1.0),
+                at(k, 0.95, -1.0),
+            ]
+        };
+        let (a, b) = (ring(k), ring(k + 1));
+        for i in 0..4 {
+            let j = (i + 1) % 4;
+            corners.extend([a[i], a[j], b[j], a[i], b[j], b[i]]);
+        }
+    }
+    corners
+}
+
+/// The `.glb` of a mesh about two across, three corners a triangle, made
+/// `side` blocks across.
+fn glb(corners: &[[f32; 3]], side: f64) -> Vec<u8> {
+    let scale = (side * BLOCK_M / 2.0) as f32;
+    let bin: Vec<u8> = (corners.iter().flatten().map(|at| at * scale))
+        .flat_map(|at| at.to_le_bytes())
+        .collect();
+    let (long, count) = (bin.len(), corners.len());
+    let mut json = format!(
+        r#"{{"asset":{{"version":"2.0"}},"scene":0,"scenes":[{{"nodes":[0]}}],"nodes":[{{"mesh":0}}],"meshes":[{{"primitives":[{{"attributes":{{"POSITION":0}}}}]}}],"accessors":[{{"bufferView":0,"componentType":5126,"count":{count},"type":"VEC3","min":[-2,-2,-2],"max":[2,2,2]}}],"bufferViews":[{{"buffer":0,"byteLength":{long}}}],"buffers":[{{"byteLength":{long}}}]}}"#
+    );
+    json.extend(std::iter::repeat_n(' ', (4 - json.len() % 4) % 4));
+    let word = |n: usize| (n as u32).to_le_bytes();
+    let mut out = b"glTF".to_vec();
+    out.extend([word(2), word(28 + json.len() + long), word(json.len())].concat());
+    out.extend(b"JSON");
+    out.extend(json.as_bytes());
+    out.extend(word(long));
+    out.extend(b"BIN\0");
+    out.extend(bin);
+    out
 }
 
 /// The rate a voice is rendered at.
@@ -777,6 +988,7 @@ impl Stage {
             ),
             paint: 0,
             solid: true,
+            met: client::PartMet::Own,
             shine: 0.0,
             reach_m: 0.0,
             name: None,

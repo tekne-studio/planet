@@ -39,7 +39,7 @@ mod view;
 
 use client::{
     Act, Cabinet, Clip, ContentId, Eye, Host, ImageKind, KeyAsk, Landmarked, Media, Name, Part,
-    PartId, PartPose, PictureLevel, Plugin, Portal, Relayed, Seat, Shape, Someone, Turn,
+    PartId, PartMet, PartPose, PictureLevel, Plugin, Portal, Relayed, Seat, Shape, Someone, Turn,
 };
 
 use glam::{DQuat, DVec3, EulerRot};
@@ -505,6 +505,8 @@ struct Set {
     rotation: Option<[f64; 3]>,
     scale: Option<[f64; 3]>,
     solid: Option<bool>,
+    /// Whether a 3D model is met by its shape, in place of its box.
+    by_shape: Option<bool>,
     /// How much the part shines with its own colour.
     shine: Option<f32>,
     /// How far its light goes, metres; 0 is by its size.
@@ -576,6 +578,15 @@ struct Hand {
     skin: Option<String>,
 }
 
+/// What the panel shows of a part that only its file tells.
+#[derive(Clone, Copy, PartialEq, Eq, Default)]
+struct Told {
+    /// It gives a light of its own.
+    emits: bool,
+    /// Its shape has too much in it to be told apart.
+    shapeless: bool,
+}
+
 /// A part as the panel shows it.
 #[derive(Serialize)]
 struct Picked {
@@ -591,6 +602,14 @@ struct Picked {
     scale: Option<[f64; 3]>,
     #[serde(skip_serializing_if = "Option::is_none")]
     solid: Option<bool>,
+    /// Whether a 3D model is met by its shape, in place of its box; absent
+    /// for anything else.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    by_shape: Option<bool>,
+    /// Whether its shape has too much in it to be told apart, so its box is
+    /// met whatever `by_shape` says.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    shapeless: Option<bool>,
     #[serde(skip_serializing_if = "Option::is_none")]
     shine: Option<f32>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -697,9 +716,8 @@ pub struct Items {
     model: Option<Shape>,
     /// Whether the model in hand was still on its way, as last said.
     loading: bool,
-    /// Whether the part picked was a model that gives a light of its own,
-    /// as last said.
-    emits: bool,
+    /// What the file of the part picked said of it, as last said.
+    told: Told,
     /// The name the next landmark bears. None until one is given.
     name: Option<Name>,
     /// The landmark the next portal leads to. None until one is chosen.
@@ -757,7 +775,7 @@ impl Default for Items {
             clip: None,
             model: None,
             loading: false,
-            emits: false,
+            told: Told::default(),
             name: None,
             to: None,
             rim: Portal::RIM,
@@ -958,6 +976,12 @@ impl Items {
         }
         if let Some(solid) = set.solid {
             part.solid = solid;
+        }
+        if let Some(by_shape) = set.by_shape {
+            part.met = match by_shape {
+                true => PartMet::Shape,
+                false => PartMet::Own,
+            };
         }
         if let Some(shine) = set.shine {
             part.shine = shine;
@@ -1189,16 +1213,20 @@ impl Items {
             .is_some_and(|shape| host.model_size(shape).is_none())
     }
 
-    /// Whether the part picked is a model that gives a light of its own:
-    /// said anew when its file arrives.
-    fn picked_emits(&self, host: &Host<'_>) -> bool {
-        self.picked
-            .as_ref()
-            .is_some_and(|gizmo| host.model_emits(gizmo.part.shape))
+    /// What the file of the part picked says of it: said anew when it
+    /// arrives.
+    fn told_of_picked(&self, host: &Host<'_>) -> Told {
+        let Some(gizmo) = &self.picked else {
+            return Told::default();
+        };
+        Told {
+            emits: host.model_emits(gizmo.part.shape),
+            shapeless: host.model_shapeless(gizmo.part.shape),
+        }
     }
 
     fn say_picked(&mut self, host: &mut Host<'_>) {
-        self.emits = self.picked_emits(host);
+        self.told = self.told_of_picked(host);
         let parts = host.parts();
         let by = self
             .picked
@@ -1214,10 +1242,13 @@ impl Items {
                 rotation: Some(gizmo.degrees(host)),
                 scale: Some(gizmo.part.pose.scale),
                 solid: Some(gizmo.part.solid),
+                by_shape: matches!(gizmo.part.shape, Shape::Glb(_))
+                    .then_some(gizmo.part.met == PartMet::Shape),
+                shapeless: Some(self.told.shapeless),
                 shine: Some(gizmo.part.shine),
                 reach_m: Some(gizmo.part.reach_m),
                 lamp: Some(client::is_lamp(&gizmo.part)),
-                emits: Some(self.emits),
+                emits: Some(self.told.emits),
                 sound: Some(match gizmo.part.shape {
                     Shape::Image(media) => media.sounds(),
                     Shape::Sound(_) => true,
@@ -1256,6 +1287,8 @@ impl Items {
                 rotation: None,
                 scale: None,
                 solid: None,
+                by_shape: None,
+                shapeless: None,
                 shine: None,
                 reach_m: None,
                 lamp: None,
@@ -1709,7 +1742,7 @@ impl Plugin for Items {
             self.loading = loading;
             self.say_hand(host);
         }
-        if self.picked_emits(host) != self.emits {
+        if self.told_of_picked(host) != self.told {
             self.say_picked(host);
         }
         // A place that waits on a file is tried every turn: a file read from
@@ -2770,6 +2803,71 @@ mod tests {
         }
     }
 
+    /// The shape of a 3D model costs to read, so nobody pays for one not
+    /// asked for: its file comes again when a part is first met by it, and
+    /// one met by its box is asked for once.
+    #[test]
+    fn a_3d_model_is_read_for_its_shape_only_when_one_is_met_by_it() {
+        let asset = format!("asset://{}.glb", "cd".repeat(32));
+        let mut client = client();
+        client.command_json(&format!(
+            r#"{{"type":"items.take","item":"glb","asset":"{asset}"}}"#
+        ));
+        let asked = |client: &mut Client| -> Vec<u64> {
+            let asked = client.drain_asset_requests().into_iter();
+            asked
+                .filter(|request| request.path == asset)
+                .map(|request| request.id)
+                .collect()
+        };
+        let first = asked(&mut client);
+        assert_eq!(first.len(), 1);
+        client.asset_loaded(first[0], Ok(standing_glb(None)));
+        client.settled_frame();
+        assert!(asked(&mut client).is_empty(), "in hand, none is met by it");
+
+        // Placed by its shape, and made to be met by its box before its file
+        // came again; the same file serves both.
+        click(&mut client, [0.5, 0.7]);
+        let (id, seat, part) = client
+            .parts()
+            .all()
+            .map(|(id, seat, part)| (id, seat, *part))
+            .next()
+            .unwrap();
+        assert_eq!(part.met, PartMet::Shape, "from now on");
+        let again = asked(&mut client);
+        assert_eq!(again.len(), 1);
+        // A file that does not come is asked for by the next that wants it.
+        client.asset_loaded(again[0], Err("away".into()));
+        client.command_json(&format!(r#"{{"type":"items.pick","id":{}}}"#, id.0));
+        client.command_json(r#"{"type":"items.set","by_shape":false}"#);
+        assert!(
+            asked(&mut client).is_empty(),
+            "met by its box, nothing is read"
+        );
+        client.command_json(r#"{"type":"items.set","by_shape":true}"#);
+        let again = asked(&mut client);
+        assert_eq!(again.len(), 1);
+        client.asset_loaded(again[0], Ok(standing_glb(None)));
+        client.command_json(r#"{"type":"items.set","by_shape":false}"#);
+        client.command_json(r#"{"type":"items.set","by_shape":true}"#);
+        client.settled_frame();
+        assert!(asked(&mut client).is_empty(), "read once");
+        let said = events(&mut client);
+        let picked = said.iter().rfind(|event| event["type"] == "items.picked");
+        assert_eq!(picked.unwrap()["by_shape"], true);
+        assert_eq!(picked.unwrap()["shapeless"], false);
+
+        // A second part of the same file, met by its box, asks nothing.
+        let boxed = Part {
+            met: PartMet::Own,
+            ..part
+        };
+        client.host("items").place_part(seat, boxed).unwrap();
+        assert!(asked(&mut client).is_empty());
+    }
+
     #[test]
     fn a_3d_model_stands_facing_the_eye_and_one_over_the_budget_is_refused() {
         let mut client = client();
@@ -2806,6 +2904,11 @@ mod tests {
         // In its own metres, two blocks each; a sheet as thin as a part is.
         assert_eq!(placed[0].pose.scale, [4.0, part::MIN_SCALE, 2.0]);
         assert_eq!(placed[0].paint, 0, "its colours are its file's");
+        assert_eq!(
+            placed[0].met,
+            PartMet::Shape,
+            "met by its shape from now on"
+        );
         let frame = client.settled_frame();
         let model = frame
             .models

@@ -60,6 +60,8 @@ pub(crate) enum Purpose {
     Clip(crate::figure::Gait),
     /// A model's file, by its shape: `part::Shape::Vox` or `Glb`.
     Model(part::Shape),
+    /// A 3D model's file again, by its hash, for the shape a body meets.
+    Outline([u8; 32]),
     /// A picture inside a 3D model's file, by the file's hash and the
     /// picture's place among the model's.
     ModelPicture([u8; 32], usize),

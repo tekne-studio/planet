@@ -38,10 +38,10 @@
 //! kept by the world and said with each chart; a visitor's, and alone, are
 //! kept here, handed in by the front end and told back to it to keep.
 
-use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap, VecDeque};
 
 use glam::{DAffine3, DVec3};
-use part::{ContentId, Gap, Media, Part, PartId, Portal, Pose, Shape};
+use part::{ContentId, Gap, Media, Met, Part, PartId, Portal, Pose, Shape};
 use protocol::parts as wire;
 use protocol::{Body, Message};
 use scene::{
@@ -60,6 +60,7 @@ use crate::cells::{
     Ask, LAMP_FAR_M, LAMP_GAIN, LAMP_GROWS_M, LAMP_REACH_M, LAMP_SIDES, paint_look, paint_rgb,
 };
 use crate::collision::{BODY_HALF, Footing, STEP_M};
+use crate::columns::Columns;
 use crate::controls::Pad;
 use crate::keeper::{Keeper, NO_VERSION};
 use crate::marker::{Choice as MarkerChoice, Marked, Marker};
@@ -206,10 +207,42 @@ enum File {
     Glb {
         size: [f64; 3],
         emits: bool,
+        outline: Outline,
         decoding: Option<Box<Decoding>>,
     },
     /// Never drawn, and why: its box stays glass, with no mark over it.
     Refused(ModelRefusal),
+}
+
+/// The shape of a 3D model a body meets, read only for a part met by it:
+/// most models are met by their box or by nothing, and reading costs.
+enum Outline {
+    /// No part has asked for it.
+    Unread,
+    /// Asked for: its file on its way again, or its mesh waiting its turn.
+    Waiting,
+    /// Read. `None` with too much in it to be told apart: its box is met.
+    Read(Option<Columns>),
+}
+
+/// A mesh whose shape waits to be read.
+struct Unread {
+    hash: [u8; 32],
+    at: Vec<glam::Vec3>,
+    triangles: Vec<u32>,
+    size: [f64; 3],
+}
+
+impl Unread {
+    fn of(hash: [u8; 32], laid: &model3d::Laid) -> Self {
+        let vertices = laid.mesh.vertices.iter();
+        Self {
+            hash,
+            at: vertices.map(|vertex| vertex.position.into()).collect(),
+            triangles: laid.mesh.indices.clone(),
+            size: laid.size,
+        }
+    }
 }
 
 /// A 3D model's mesh waiting for its pictures. Every picture answers,
@@ -453,6 +486,11 @@ pub struct Parts {
     files: HashMap<FileKey, File>,
     /// The files to ask for, since last asked.
     wanted: Vec<Shape>,
+    /// The 3D models whose files to ask for again, since last asked, for
+    /// their shape: their mesh went to be drawn.
+    wanted_again: Vec<[u8; 32]>,
+    /// The meshes whose shape is still to be read, one a frame.
+    unread: VecDeque<Unread>,
     /// Where the moon is now, from the planet's centre.
     moon: DVec3,
     /// The marks a hand shows over the world this frame: cubes in a paint,
@@ -576,6 +614,7 @@ impl Parts {
         if matches!(part.shape, Shape::Image(_)) {
             self.pictures.insert(id);
         }
+        self.want_outline(&part);
         before
     }
 
@@ -1745,7 +1784,6 @@ impl Parts {
             DVec3::from(tangents.du).normalize() * half_m,
             DVec3::from(tangents.dv).normalize() * half_m,
         );
-        let feet = [DVec3::ZERO, -du - dv, du - dv, -du + dv, du + dv];
         // The parts of the column's bucket, and those over a seam of this
         // body, whichever sector they are seated on.
         let bucket = [
@@ -1765,7 +1803,7 @@ impl Parts {
                 if across > part.reach() * BLOCK_M + half_m {
                     return None;
                 }
-                self.gap_of(part, &placed.inverse(), foot, up, &feet)
+                self.gap_of(part, &placed.inverse(), foot, up, [du, dv])
             })
             .map(move |gap| Footing {
                 floor_m: gap.floor.map(|t| feet_m + t),
@@ -2102,14 +2140,70 @@ impl Parts {
         self.wanted.push(shape);
     }
 
-    /// Whether a model's file is owed an asking for.
+    /// Whether a model's file is owed an asking for, or a shape its reading.
     pub(crate) fn wants(&self) -> bool {
-        !self.wanted.is_empty()
+        !(self.wanted.is_empty() && self.wanted_again.is_empty() && self.unread.is_empty())
     }
 
     /// The files asked for since last taken.
     pub(crate) fn wanted(&mut self) -> Vec<Shape> {
         core::mem::take(&mut self.wanted)
+    }
+
+    /// Asks for the file of a 3D model again when a part is met by its shape
+    /// and nobody has read it. One still on its way is read as it arrives.
+    fn want_outline(&mut self, part: &Part) {
+        let Shape::Glb(hash) = part.shape else {
+            return;
+        };
+        if by_shape(part)
+            && let Some(File::Glb { outline, .. }) = self.files.get_mut(&FileKey::Glb(hash))
+            && matches!(outline, Outline::Unread)
+        {
+            *outline = Outline::Waiting;
+            self.wanted_again.push(hash);
+        }
+    }
+
+    /// The 3D models whose files are asked for again since last taken.
+    pub(crate) fn wanted_again(&mut self) -> Vec<[u8; 32]> {
+        core::mem::take(&mut self.wanted_again)
+    }
+
+    /// The file of a 3D model came again, for its shape, or did not: then the
+    /// next part set to be met by it asks anew.
+    pub(crate) fn came_again(
+        &mut self,
+        hash: [u8; 32],
+        bytes: Result<Vec<u8>, String>,
+    ) -> Result<(), String> {
+        let laid =
+            bytes.and_then(|bytes| model3d::read(&bytes).map_err(|why| why.code().to_string()));
+        match laid {
+            Ok(laid) => {
+                self.unread.push_back(Unread::of(hash, &laid));
+                Ok(())
+            }
+            Err(message) => {
+                self.outlined(hash, Outline::Unread);
+                Err(message)
+            }
+        }
+    }
+
+    fn outlined(&mut self, hash: [u8; 32], read: Outline) {
+        if let Some(File::Glb { outline, .. }) = self.files.get_mut(&FileKey::Glb(hash)) {
+            *outline = read;
+        }
+    }
+
+    /// Reads the shape of one 3D model that waits for it: one a frame, since
+    /// the largest takes about two.
+    pub(crate) fn read_outline(&mut self) {
+        if let Some(next) = self.unread.pop_front() {
+            let read = Columns::read(&next.at, &next.triangles, next.size);
+            self.outlined(next.hash, Outline::Read(read));
+        }
     }
 
     /// A model's file arrived. Unread or over the budget, it is refused, and
@@ -2152,6 +2246,20 @@ impl Parts {
         self.files.insert(key, File::Vox(model.grid));
     }
 
+    /// A 3D model of this shape and size stands for a file, as one read.
+    #[cfg(test)]
+    pub(crate) fn shape_arrived(&mut self, hash: [u8; 32], (columns, size): (Columns, [f64; 3])) {
+        self.files.insert(
+            FileKey::Glb(hash),
+            File::Glb {
+                size,
+                emits: false,
+                outline: Outline::Read(Some(columns)),
+                decoding: None,
+            },
+        );
+    }
+
     /// A 3D model's file arrived: read within the budget, its size kept and
     /// each of its pictures asked to be decoded. Its mesh is announced once
     /// they all answered.
@@ -2165,11 +2273,25 @@ impl Parts {
         let laid = model3d::read(bytes).inspect_err(|&why| {
             self.files.insert(key, File::Refused(why));
         })?;
+        self.glb_laid(hash, laid, requests);
+        Ok(())
+    }
+
+    fn glb_laid(&mut self, hash: [u8; 32], laid: model3d::Laid, requests: &mut Requests) {
+        let key = FileKey::Glb(hash);
         let name = Shape::Glb(hash).asset().unwrap_or_default();
         for (index, bytes) in laid.pictures.iter().enumerate() {
             let purpose = Purpose::ModelPicture(hash, index);
             requests.ask_embedded(name.clone(), purpose, bytes.clone(), PICTURE_SIDE);
         }
+        let met = |(_, part): &(Seat, Part)| part.shape == Shape::Glb(hash) && by_shape(part);
+        let outline = match self.held.values().any(met) {
+            true => {
+                self.unread.push_back(Unread::of(hash, &laid));
+                Outline::Waiting
+            }
+            false => Outline::Unread,
+        };
         let emits = laid.mesh.runs.iter().any(|run| run.emission != [0.0; 3]);
         let decoding = Decoding {
             mesh: laid.mesh,
@@ -2181,11 +2303,11 @@ impl Parts {
             File::Glb {
                 size: laid.size,
                 emits,
+                outline,
                 decoding: Some(Box::new(decoding)),
             },
         );
         self.dress(hash);
-        Ok(())
     }
 
     /// A picture of a 3D model answered: its pixels, or `None` when it
@@ -2275,27 +2397,59 @@ impl Parts {
             .is_some_and(|key| matches!(self.files.get(&key), Some(File::Glb { emits: true, .. })))
     }
 
+    /// Whether a 3D model has too much in it for its shape to be told apart,
+    /// so a part met by it is met by its box: false while it is on its way.
+    pub fn is_shapeless(&self, shape: Shape) -> bool {
+        FileKey::of(shape).is_some_and(|key| {
+            let file = self.files.get(&key);
+            matches!(
+                file,
+                Some(File::Glb {
+                    outline: Outline::Read(None),
+                    ..
+                })
+            )
+        })
+    }
+
     /// What a body standing at `foot` in the world has under and over it of
     /// one part, along `up`, as `part::gap_along` says it: its box, and for
-    /// a model whose file arrived, its own voxels. `inward` is the part's
-    /// own space from the world.
+    /// a model whose file arrived, its own voxels, or its shape when it is
+    /// met by it. `inward` is the part's own space from the world, and `du`
+    /// and `dv` half the body's width along each axis.
     fn gap_of(
         &self,
         part: &Part,
         inward: &DAffine3,
         foot: DVec3,
         up: DVec3,
-        feet: &[DVec3],
+        [du, dv]: [DVec3; 2],
     ) -> Option<Gap> {
-        let boxed = part::gap_along(inward, foot, up, feet, STEP_M)?;
-        // A 3D model is met as its box: its mesh is not read for what a
-        // body meets inside it.
-        let Shape::Vox(hash) = part.shape else {
-            return Some(boxed);
-        };
-        match self.files.get(&FileKey::Vox(hash)) {
-            Some(File::Vox(grid)) => model_gap(grid, inward, foot, up, feet, STEP_M),
-            _ => Some(boxed),
+        let feet = [DVec3::ZERO, -du - dv, du - dv, -du + dv, du + dv];
+        let file = FileKey::of(part.shape).and_then(|key| self.files.get(&key));
+        match file {
+            Some(File::Vox(grid)) => {
+                let solid = |a, b, runs: &mut _| in_grid(grid, a, b, runs);
+                gap_within(solid, inward, foot, up, feet.into_iter(), STEP_M)
+            }
+            Some(File::Glb {
+                outline: Outline::Read(Some(columns)),
+                ..
+            }) if part.met == Met::Shape => {
+                columns.gap(part.pose.scale, inward, foot, up, [du, dv], STEP_M)
+            }
+            // Its shape still to come, the box stops who is outside it. Who is
+            // inside, arrived under a dome or had one placed over them, stays
+            // there and is not put on its roof.
+            None
+            | Some(
+                File::Asked
+                | File::Glb {
+                    outline: Outline::Unread | Outline::Waiting,
+                    ..
+                },
+            ) if by_shape(part) && in_box(inward.transform_point3(foot)) => None,
+            _ => part::gap_along(inward, foot, up, &feet, STEP_M),
         }
     }
 }
@@ -2345,6 +2499,16 @@ pub(crate) fn away_m(generator: &Generator, seat: Seat, pose: &Pose, body: (Body
     }
     let anchor = seat::seated(seat.sphere(generator), seat.sector(), pose).translation;
     anchor.distance(body.1)
+}
+
+/// Whether a part is a 3D model a body meets by its shape.
+fn by_shape(part: &Part) -> bool {
+    part.solid && part.met == Met::Shape && matches!(part.shape, Shape::Glb(_))
+}
+
+/// Whether a place in a part's own space is inside its box, under its top.
+fn in_box(at: DVec3) -> bool {
+    at.x.abs() < 0.5 && at.y.abs() < 0.5 && (0.0..1.0 - 1e-6).contains(&at.z)
 }
 
 /// Whether a part is a lamp, lighting what is near: a cube in the light
@@ -2402,56 +2566,46 @@ fn model_of_file(key: FileKey) -> ModelId {
 }
 
 /// What a body standing at `foot` has under its feet and over its head of
-/// a model's own voxels, along `up`, read through the part's pose: up each
-/// foot's line through the part's box, the solid runs of the grid along it.
-/// Solid at the height of the step is a wall whose top is the floor
-/// offered, below it a floor, above it a roof, as a box answers
+/// what is solid in a part's box, along `up`, read through the part's pose:
+/// up each foot's line through the box, the stretches `solid` says are solid
+/// between two places of the unit box, as shares of the way, each put in the
+/// list it is handed. Solid at the height of the step is a wall whose top is
+/// the floor offered, below it a floor, above it a roof, as a box answers
 /// (`part::gap_along`), in the same frame and units.
-fn model_gap(
-    grid: &vox::Grid,
+pub(crate) fn gap_within(
+    solid: impl Fn(DVec3, DVec3, &mut Vec<(f64, f64)>),
     inward: &DAffine3,
     foot: DVec3,
     up: DVec3,
-    feet: &[DVec3],
+    feet: impl Iterator<Item = DVec3>,
     reach: f64,
 ) -> Option<Gap> {
     let up_in = inward.transform_vector3(up);
-    let size = grid.size.map(f64::from);
-    let to_grid = |p: DVec3| [(p.x + 0.5) * size[0], (p.y + 0.5) * size[1], p.z * size[2]];
-    let mut gap: Option<Gap> = None;
-    for &at in feet {
+    let (mut floor, mut ceiling): (Option<f64>, Option<f64>) = (None, None);
+    let mut runs = Vec::new();
+    for at in feet {
         let foot_in = inward.transform_point3(foot + at);
         let Some((low, high)) = part::through(foot_in, up_in) else {
             continue;
         };
-        let runs = grid.solid_runs(
-            to_grid(foot_in + up_in * low),
-            to_grid(foot_in + up_in * high),
-        );
-        let mut found = Gap {
-            floor: None,
-            ceiling: None,
-        };
-        for (a, b) in runs {
+        solid(foot_in + up_in * low, foot_in + up_in * high, &mut runs);
+        for &(a, b) in &runs {
             let (h0, h1) = (low + a * (high - low), low + b * (high - low));
             if h0 <= reach && reach <= h1 || h1 <= reach {
-                found.floor = Some(found.floor.map_or(h1, |floor| floor.max(h1)));
+                floor = pick(floor, Some(h1), f64::max);
             } else {
-                found.ceiling = Some(found.ceiling.map_or(h0, |roof| roof.min(h0)));
+                ceiling = pick(ceiling, Some(h0), f64::min);
             }
         }
-        if found.floor.is_none() && found.ceiling.is_none() {
-            continue;
-        }
-        gap = Some(match gap {
-            None => found,
-            Some(gap) => Gap {
-                floor: pick(gap.floor, found.floor, f64::max),
-                ceiling: pick(gap.ceiling, found.ceiling, f64::min),
-            },
-        });
     }
-    gap
+    (floor.is_some() || ceiling.is_some()).then_some(Gap { floor, ceiling })
+}
+
+/// The voxels of a model that are solid between two places of its unit box.
+fn in_grid(grid: &vox::Grid, a: DVec3, b: DVec3, runs: &mut Vec<(f64, f64)>) {
+    let size = grid.size.map(f64::from);
+    let to_grid = |p: DVec3| [(p.x + 0.5) * size[0], (p.y + 0.5) * size[1], p.z * size[2]];
+    *runs = grid.solid_runs(to_grid(a), to_grid(b));
 }
 
 fn pick(a: Option<f64>, b: Option<f64>, f: fn(f64, f64) -> f64) -> Option<f64> {
@@ -2809,6 +2963,7 @@ mod tests {
             pose: Pose::upright([0.0; 3], [4.0, 0.1, 4.0]),
             paint: 5,
             solid: false,
+            met: part::Met::Own,
             shine: 0.0,
             reach_m: 0.0,
             name: None,
@@ -2838,6 +2993,7 @@ mod tests {
             pose: Pose::upright([side - 0.5, side / 2.0, 20.0], [4.0, 4.0, 2.0]),
             paint: 0,
             solid: true,
+            met: part::Met::Own,
             shine: 0.0,
             reach_m: 0.0,
             name: None,
@@ -2916,6 +3072,7 @@ mod tests {
                     pose,
                     paint: 0,
                     solid: true,
+                    met: part::Met::Own,
                     shine: 0.0,
                     reach_m: 0.0,
                     name: None,
@@ -2965,6 +3122,7 @@ mod tests {
             pose: Pose::upright([1000.0, v, 10.0], [2.0, 2.0, 2.0]),
             paint,
             solid: true,
+            met: part::Met::Own,
             shine: 0.0,
             reach_m: 0.0,
             name: None,
@@ -3009,6 +3167,7 @@ mod tests {
             pose: Pose::upright([u, v, 10.0], CUBE),
             paint: 0,
             solid: true,
+            met: part::Met::Own,
             shine: 0.0,
             reach_m: 0.0,
             name: None,
@@ -3043,6 +3202,7 @@ mod tests {
             pose: Pose::upright(at, CUBE),
             paint: 0,
             solid: true,
+            met: part::Met::Own,
             shine: 0.0,
             reach_m: 0.0,
             name: None,
@@ -3101,6 +3261,7 @@ mod tests {
             pose: Pose::upright([1000.0, 1000.0, 10.0], [0.8, 0.7, 1.8]),
             paint: 0,
             solid: true,
+            met: part::Met::Own,
             shine: 0.0,
             reach_m: 0.0,
             name: None,
@@ -3155,6 +3316,7 @@ mod tests {
             pose: Pose::upright([1000.0, 1000.0, 10.0], [4.0, 1.0, 4.0]),
             paint: 0,
             solid: true,
+            met: part::Met::Own,
             shine: 0.0,
             reach_m: 0.0,
             name: None,
@@ -3215,5 +3377,73 @@ mod tests {
         let pillar = SurfacePoint::new(seat.sector(), 998.5, 1000.0);
         let wall = parts.footing(&generator, seat, pillar, feet_m).unwrap();
         assert!(near(wall.floor_m, 14.0 * BLOCK_M), "{wall:?}");
+    }
+
+    /// A 3D model stands by its box, by nothing and by its shape: the file is
+    /// read for the last alone, a frame after it came, and until then it does
+    /// not lift who is inside it.
+    #[test]
+    fn the_shape_of_a_3d_model_is_read_for_who_is_met_by_it() {
+        let generator = Generator::new(worldgen::Recipe::new(1)).unwrap();
+        let seat = Seat::Sector(topology::Sector::new(0).unwrap());
+        let part = |met, solid| Part {
+            shape: Shape::Glb([5; 32]),
+            pose: Pose::upright([1000.0, 1000.0, 10.0], [8.0, 8.0, 4.0]),
+            paint: 0,
+            solid,
+            met,
+            shine: 0.0,
+            reach_m: 0.0,
+            name: None,
+            muted: false,
+            volume: 0.0,
+        };
+        let corner = |x, y, z| scene::TexturedVertex {
+            position: [x, y, z],
+            normal: [0.0, 0.0, 1.0],
+            uv: [0.0; 2],
+            color: [255; 4],
+        };
+        // A roof over the whole of it, and nothing under.
+        let roof = || model3d::Laid {
+            size: [8.0, 8.0, 4.0],
+            mesh: TexturedMesh {
+                vertices: vec![
+                    corner(-0.5, -0.5, 1.0),
+                    corner(0.5, -0.5, 1.0),
+                    corner(0.5, 0.5, 1.0),
+                    corner(-0.5, 0.5, 1.0),
+                ],
+                indices: vec![0, 1, 2, 0, 2, 3],
+                runs: Vec::new(),
+                images: Vec::new(),
+            },
+            pictures: Vec::new(),
+        };
+        let point = SurfacePoint::new(seat.sector(), 1000.0, 1000.0);
+        let inside_m = 10.5 * BLOCK_M;
+        for (met, solid, read) in [
+            (Met::Own, true, false),
+            (Met::Shape, false, false),
+            (Met::Shape, true, true),
+        ] {
+            let mut parts = Parts::default();
+            parts.place(&generator, seat, part(met, solid));
+            let under = |parts: &Parts| parts.footing(&generator, seat, point, inside_m);
+            let lifted = under(&parts).is_some_and(|held| held.floor_m.is_some());
+            assert_eq!(lifted, met == Met::Own, "until its file comes");
+            parts.glb_laid([5; 32], roof(), &mut Requests::default());
+            assert!(parts.wants(), "the mesh is asked for");
+            parts.wanted();
+            assert_eq!(parts.wants(), read);
+            assert_eq!(parts.unread.len(), usize::from(read));
+            parts.read_outline();
+            assert!(!parts.wants());
+            if read {
+                let under = under(&parts).unwrap();
+                assert_eq!(under.floor_m, None);
+                assert!((under.ceiling_m.unwrap() - 14.0 * BLOCK_M).abs() < 1e-3);
+            }
+        }
     }
 }

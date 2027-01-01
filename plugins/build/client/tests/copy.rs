@@ -72,6 +72,7 @@ fn part(shape: Shape, at: [f64; 3]) -> Part {
         pose: PartPose::upright(at, [2.0, 1.0, 3.0]),
         paint: 5,
         solid: true,
+        met: client::PartMet::Own,
         shine: 0.0,
         reach_m: 0.0,
         name: None,

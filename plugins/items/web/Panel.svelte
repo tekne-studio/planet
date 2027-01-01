@@ -311,6 +311,12 @@
 							locked
 						/>
 						<Checkbox checked={picked.solid} onchange={(solid) => onset({ solid })}>{t('solid')}</Checkbox>
+						{#if picked.solid && picked.by_shape !== undefined}
+							<Checkbox checked={picked.by_shape && !picked.shapeless} disabled={picked.shapeless} onchange={(by_shape) => onset({ by_shape })}>{t('solid.shape')}</Checkbox>
+							{#if picked.shapeless}
+								<Alert variant="info">{t('solid.shapeless')}</Alert>
+							{/if}
+						{/if}
 					{/if}
 					{#if picked.item === 'picture' || picked.item === 'video' || picked.lamp || picked.emits}
 						<Slider label={t('shine')} value={picked.shine} min={0} max={8} step={0.1} format={(n) => n.toFixed(1)} oninput={(shine) => onset({ shine })} />

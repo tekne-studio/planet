@@ -1584,6 +1584,12 @@ impl Host<'_> {
         self.lent.parts.emits(shape)
     }
 
+    /// Whether a 3D model has no shape a body can be told to meet, and is
+    /// met by its box whatever its part says: false while it is on its way.
+    pub fn model_shapeless(&self, shape: Shape) -> bool {
+        self.lent.parts.is_shapeless(shape)
+    }
+
     /// Removes a part by its name.
     pub fn remove_part(&mut self, id: PartId) -> Result<(), PartRefusal> {
         self.may_place()?;

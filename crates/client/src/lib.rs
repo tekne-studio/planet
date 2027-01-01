@@ -17,6 +17,7 @@ pub mod cabinet;
 mod carts;
 mod cells;
 pub mod collision;
+mod columns;
 mod controller;
 mod controls;
 pub mod day;
@@ -99,8 +100,8 @@ pub use offer::{
 use offer::{Offered, Press, Pressed};
 pub use paces::{Arc, Backing, Flight, Jump, Least, Pace, Paces, Spring};
 pub use part::{
-    CARTRIDGE, Cabinet, Clip, ClipKind, ContentId, IMAGE_QUAD, ImageKind, Media, NAME_BYTES, Name,
-    Part, PartId, PictureLevel, Portal, Pose as PartPose, Shape,
+    CARTRIDGE, Cabinet, Clip, ClipKind, ContentId, IMAGE_QUAD, ImageKind, Media, Met as PartMet,
+    NAME_BYTES, Name, Part, PartId, PictureLevel, Portal, Pose as PartPose, Shape,
 };
 pub use parts::{By, CUBE, Facing, Landmarked, Mark, PartRefusal, Parts, Someone, VOXEL};
 pub use parts::{is_lamp, part_box};
@@ -2097,6 +2098,11 @@ impl Client {
                 self.requests.ask(name, Purpose::Model(shape));
             }
         }
+        for hash in self.parts.wanted_again() {
+            if let Some(name) = Shape::Glb(hash).asset() {
+                self.requests.ask(name, Purpose::Outline(hash));
+            }
+        }
         self.requests.drain()
     }
 
@@ -2157,6 +2163,7 @@ impl Client {
             Purpose::Model(shape) => {
                 bytes.and_then(|bytes| self.parts.file_arrived(*shape, &bytes, &mut self.requests))
             }
+            Purpose::Outline(hash) => self.parts.came_again(*hash, bytes),
             Purpose::Picture(id) => Err(format!("{}: a picture is answered as pixels", id.hex())),
             Purpose::ModelPicture(..) => Err("a picture is answered as pixels".into()),
         };
@@ -2835,6 +2842,7 @@ impl Client {
         self.controller.set_drawn_footprint(footprint_m);
         self.cells.orbit(moon);
         self.parts.orbit(moon);
+        self.parts.read_outline();
         // The trunks about the body, whatever this machine draws: the
         // animals and the pets meet them all the same.
         let (seat, point) = self.controller.over(&self.generator);

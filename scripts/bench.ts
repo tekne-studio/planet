@@ -196,6 +196,43 @@ const PICK_BUDGET_MS = 0.05;
 	console.log(`     ${fall.length} frames, median ${fall.sort((a, b) => a - b)[fall.length >> 1].toFixed(2)} ms`);
 }
 
+// A 3D model met by its shape is read into columns once its file came, one
+// model a frame: two frames and a half at most, on the largest a model may
+// be. One met by its box costs the frame nothing. The ribs are a dome's, each
+// a model whose box is over all of it, so a body inside asks every one.
+const SHAPE_BUDGET_MS = 50;
+for (const [kind, side, what] of [
+	[bench.Shapes.Rock, 64, 'a rock of 65 280 triangles, 32 m across'],
+	[bench.Shapes.Ribs, 56, 'twenty ribs of a dome 28 m across']
+]) {
+	for (const byShape of [false, true]) {
+		let [came, worst] = [Infinity, Infinity];
+		for (let take = 0; take < 3; take++) {
+			bench.shapes_start(kind, side, byShape);
+			let before = performance.now();
+			const many = bench.shapes_arrive();
+			came = Math.min(came, performance.now() - before);
+			let frames = 0;
+			for (let frame = 0; frame <= many; frame++) {
+				before = performance.now();
+				bench.shapes_frame();
+				frames = Math.max(frames, performance.now() - before);
+			}
+			worst = Math.min(worst, frames);
+		}
+		const by = byShape ? 'shape' : 'box';
+		report(`planet: ${what}, met by its ${by}, the worst frame after it came`, worst, byShape ? SHAPE_BUDGET_MS : FRAME_BUDGET_MS);
+		console.log(`     ${came.toFixed(2)} ms to lay them to be drawn`);
+	}
+	const rounds = 2000;
+	bench.shapes_footings(rounds);
+	const start = performance.now();
+	bench.shapes_footings(rounds);
+	const ms = (performance.now() - start) / rounds;
+	report('planet: four footings of a body in the midst of it', ms * 4, FOOTING_BUDGET_MS);
+	console.log(`     ${(ms * 1000).toFixed(1)} us a footing`);
+}
+
 // A platform of 64 laid on a solid base over the steepest plot near the test
 // world: the frame the command lands in, and every frame after it until each
 // chunk it changed is drawn. The worst of them is what a hand feels.

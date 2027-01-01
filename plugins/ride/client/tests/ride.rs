@@ -1297,6 +1297,7 @@ fn a_rider_whose_world_stops_answering_stands_on_what_was_built() {
         ),
         paint: 1,
         solid: true,
+        met: client::PartMet::Own,
         shine: 0.0,
         reach_m: 0.0,
         name: None,

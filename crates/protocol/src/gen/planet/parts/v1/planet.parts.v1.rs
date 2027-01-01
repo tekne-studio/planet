@@ -163,6 +163,9 @@ pub struct Part {
     /// How loud it sounds, 0 to 1, as the panel says it; 0 is full, as unset.
     #[prost(float, tag="10")]
     pub volume: f32,
+    /// What of it a body meets, when it is solid.
+    #[prost(enumeration="Met", tag="11")]
+    pub met: i32,
 }
 /// A part as the world keeps it: under the name it gave, one more for each
 /// change that landed in it, and who placed it and who set it last. Each is
@@ -428,6 +431,36 @@ impl ImageKind {
             "IMAGE_KIND_WEBP" => Some(Self::Webp),
             "IMAGE_KIND_GIF" => Some(Self::Gif),
             "IMAGE_KIND_MP4" => Some(Self::Mp4),
+            _ => None,
+        }
+    }
+}
+/// What of a solid part a body meets.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, ::prost::Enumeration)]
+#[repr(i32)]
+pub enum Met {
+    /// What its shape says: a model of voxels by its voxels, any other by its
+    /// box.
+    Unspecified = 0,
+    /// A 3D model by its own shape, simplified.
+    Shape = 1,
+}
+impl Met {
+    /// String value of the enum field names used in the ProtoBuf definition.
+    ///
+    /// The values are not transformed in any way and thus are considered stable
+    /// (if the ProtoBuf definition does not change) and safe for programmatic use.
+    pub fn as_str_name(&self) -> &'static str {
+        match self {
+            Self::Unspecified => "MET_UNSPECIFIED",
+            Self::Shape => "MET_SHAPE",
+        }
+    }
+    /// Creates an enum from field names used in the ProtoBuf definition.
+    pub fn from_str_name(value: &str) -> ::core::option::Option<Self> {
+        match value {
+            "MET_UNSPECIFIED" => Some(Self::Unspecified),
+            "MET_SHAPE" => Some(Self::Shape),
             _ => None,
         }
     }

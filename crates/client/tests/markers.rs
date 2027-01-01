@@ -180,6 +180,7 @@ fn star(client: &mut Client, name: &str, ahead: f64) -> (client::PartId, client:
         pose,
         paint: 0,
         solid: false,
+        met: client::PartMet::Own,
         shine: 0.0,
         reach_m: 0.0,
         name: None,

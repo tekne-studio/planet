@@ -140,6 +140,56 @@ func (ImageKind) EnumDescriptor() ([]byte, []int) {
 	return file_planet_parts_v1_parts_proto_rawDescGZIP(), []int{1}
 }
 
+// What of a solid part a body meets.
+type Met int32
+
+const (
+	// What its shape says: a model of voxels by its voxels, any other by its
+	// box.
+	Met_MET_UNSPECIFIED Met = 0
+	// A 3D model by its own shape, simplified.
+	Met_MET_SHAPE Met = 1
+)
+
+// Enum value maps for Met.
+var (
+	Met_name = map[int32]string{
+		0: "MET_UNSPECIFIED",
+		1: "MET_SHAPE",
+	}
+	Met_value = map[string]int32{
+		"MET_UNSPECIFIED": 0,
+		"MET_SHAPE":       1,
+	}
+)
+
+func (x Met) Enum() *Met {
+	p := new(Met)
+	*p = x
+	return p
+}
+
+func (x Met) String() string {
+	return protoimpl.X.EnumStringOf(x.Descriptor(), protoreflect.EnumNumber(x))
+}
+
+func (Met) Descriptor() protoreflect.EnumDescriptor {
+	return file_planet_parts_v1_parts_proto_enumTypes[2].Descriptor()
+}
+
+func (Met) Type() protoreflect.EnumType {
+	return &file_planet_parts_v1_parts_proto_enumTypes[2]
+}
+
+func (x Met) Number() protoreflect.EnumNumber {
+	return protoreflect.EnumNumber(x)
+}
+
+// Deprecated: Use Met.Descriptor instead.
+func (Met) EnumDescriptor() ([]byte, []int) {
+	return file_planet_parts_v1_parts_proto_rawDescGZIP(), []int{2}
+}
+
 // What a part is. A shape a file gives is named by the hash of its content,
 // a variant beside the cube.
 type Shape struct {
@@ -824,7 +874,9 @@ type Part struct {
 	// Whether what sounds of it is silenced: a video's track, a sound's file.
 	Muted bool `protobuf:"varint,9,opt,name=muted,proto3" json:"muted,omitempty"`
 	// How loud it sounds, 0 to 1, as the panel says it; 0 is full, as unset.
-	Volume        float32 `protobuf:"fixed32,10,opt,name=volume,proto3" json:"volume,omitempty"`
+	Volume float32 `protobuf:"fixed32,10,opt,name=volume,proto3" json:"volume,omitempty"`
+	// What of it a body meets, when it is solid.
+	Met           Met `protobuf:"varint,11,opt,name=met,proto3,enum=planet.parts.v1.Met" json:"met,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -927,6 +979,13 @@ func (x *Part) GetVolume() float32 {
 		return x.Volume
 	}
 	return 0
+}
+
+func (x *Part) GetMet() Met {
+	if x != nil {
+		return x.Met
+	}
+	return Met_MET_UNSPECIFIED
 }
 
 // A part as the world keeps it: under the name it gave, one more for each
@@ -2056,7 +2115,7 @@ const file_planet_parts_v1_parts_proto_rawDesc = "" +
 	"\x02sx\x18\b \x01(\x01R\x02sx\x12\x0e\n" +
 	"\x02sy\x18\t \x01(\x01R\x02sy\x12\x0e\n" +
 	"\x02sz\x18\n" +
-	" \x01(\x01R\x02sz\"\xa7\x02\n" +
+	" \x01(\x01R\x02sz\"\xcf\x02\n" +
 	"\x04Part\x12)\n" +
 	"\x04seat\x18\x01 \x01(\v2\x15.planet.cells.v1.SeatR\x04seat\x12)\n" +
 	"\x04pose\x18\x02 \x01(\v2\x15.planet.parts.v1.PoseR\x04pose\x12,\n" +
@@ -2068,7 +2127,8 @@ const file_planet_parts_v1_parts_proto_rawDesc = "" +
 	"\x04name\x18\b \x01(\tR\x04name\x12\x14\n" +
 	"\x05muted\x18\t \x01(\bR\x05muted\x12\x16\n" +
 	"\x06volume\x18\n" +
-	" \x01(\x02R\x06volume\"\xf7\x01\n" +
+	" \x01(\x02R\x06volume\x12&\n" +
+	"\x03met\x18\v \x01(\x0e2\x14.planet.parts.v1.MetR\x03met\"\xf7\x01\n" +
 	"\x06Record\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\x04R\x02id\x12)\n" +
 	"\x04part\x18\x02 \x01(\v2\x15.planet.parts.v1.PartR\x04part\x12\x18\n" +
@@ -2143,7 +2203,10 @@ const file_planet_parts_v1_parts_proto_rawDesc = "" +
 	"\x0eIMAGE_KIND_JPG\x10\x02\x12\x13\n" +
 	"\x0fIMAGE_KIND_WEBP\x10\x03\x12\x12\n" +
 	"\x0eIMAGE_KIND_GIF\x10\x04\x12\x12\n" +
-	"\x0eIMAGE_KIND_MP4\x10\x05BEZCgithub.com/tekne-studio/planet/server/internal/protocol/parts;partsb\x06proto3"
+	"\x0eIMAGE_KIND_MP4\x10\x05*)\n" +
+	"\x03Met\x12\x13\n" +
+	"\x0fMET_UNSPECIFIED\x10\x00\x12\r\n" +
+	"\tMET_SHAPE\x10\x01BEZCgithub.com/tekne-studio/planet/server/internal/protocol/parts;partsb\x06proto3"
 
 var (
 	file_planet_parts_v1_parts_proto_rawDescOnce sync.Once
@@ -2157,71 +2220,73 @@ func file_planet_parts_v1_parts_proto_rawDescGZIP() []byte {
 	return file_planet_parts_v1_parts_proto_rawDescData
 }
 
-var file_planet_parts_v1_parts_proto_enumTypes = make([]protoimpl.EnumInfo, 2)
+var file_planet_parts_v1_parts_proto_enumTypes = make([]protoimpl.EnumInfo, 3)
 var file_planet_parts_v1_parts_proto_msgTypes = make([]protoimpl.MessageInfo, 29)
 var file_planet_parts_v1_parts_proto_goTypes = []any{
 	(ClipKind)(0),      // 0: planet.parts.v1.ClipKind
 	(ImageKind)(0),     // 1: planet.parts.v1.ImageKind
-	(*Shape)(nil),      // 2: planet.parts.v1.Shape
-	(*Cabinet)(nil),    // 3: planet.parts.v1.Cabinet
-	(*Clip)(nil),       // 4: planet.parts.v1.Clip
-	(*Cube)(nil),       // 5: planet.parts.v1.Cube
-	(*Landmark)(nil),   // 6: planet.parts.v1.Landmark
-	(*Portal)(nil),     // 7: planet.parts.v1.Portal
-	(*Media)(nil),      // 8: planet.parts.v1.Media
-	(*Pose)(nil),       // 9: planet.parts.v1.Pose
-	(*Part)(nil),       // 10: planet.parts.v1.Part
-	(*Record)(nil),     // 11: planet.parts.v1.Record
-	(*By)(nil),         // 12: planet.parts.v1.By
-	(*Place)(nil),      // 13: planet.parts.v1.Place
-	(*PlaceAll)(nil),   // 14: planet.parts.v1.PlaceAll
-	(*Set)(nil),        // 15: planet.parts.v1.Set
-	(*Remove)(nil),     // 16: planet.parts.v1.Remove
-	(*TakeBack)(nil),   // 17: planet.parts.v1.TakeBack
-	(*PutBack)(nil),    // 18: planet.parts.v1.PutBack
-	(*Look)(nil),       // 19: planet.parts.v1.Look
-	(*Held)(nil),       // 20: planet.parts.v1.Held
-	(*Placed)(nil),     // 21: planet.parts.v1.Placed
-	(*Changed)(nil),    // 22: planet.parts.v1.Changed
-	(*RemoveAll)(nil),  // 23: planet.parts.v1.RemoveAll
-	(*Removed)(nil),    // 24: planet.parts.v1.Removed
-	(*Seen)(nil),       // 25: planet.parts.v1.Seen
-	(*Chart)(nil),      // 26: planet.parts.v1.Chart
-	(*Charted)(nil),    // 27: planet.parts.v1.Charted
-	(*Favour)(nil),     // 28: planet.parts.v1.Favour
-	(*Home)(nil),       // 29: planet.parts.v1.Home
-	(*Choices)(nil),    // 30: planet.parts.v1.Choices
-	(*cells.Seat)(nil), // 31: planet.cells.v1.Seat
+	(Met)(0),           // 2: planet.parts.v1.Met
+	(*Shape)(nil),      // 3: planet.parts.v1.Shape
+	(*Cabinet)(nil),    // 4: planet.parts.v1.Cabinet
+	(*Clip)(nil),       // 5: planet.parts.v1.Clip
+	(*Cube)(nil),       // 6: planet.parts.v1.Cube
+	(*Landmark)(nil),   // 7: planet.parts.v1.Landmark
+	(*Portal)(nil),     // 8: planet.parts.v1.Portal
+	(*Media)(nil),      // 9: planet.parts.v1.Media
+	(*Pose)(nil),       // 10: planet.parts.v1.Pose
+	(*Part)(nil),       // 11: planet.parts.v1.Part
+	(*Record)(nil),     // 12: planet.parts.v1.Record
+	(*By)(nil),         // 13: planet.parts.v1.By
+	(*Place)(nil),      // 14: planet.parts.v1.Place
+	(*PlaceAll)(nil),   // 15: planet.parts.v1.PlaceAll
+	(*Set)(nil),        // 16: planet.parts.v1.Set
+	(*Remove)(nil),     // 17: planet.parts.v1.Remove
+	(*TakeBack)(nil),   // 18: planet.parts.v1.TakeBack
+	(*PutBack)(nil),    // 19: planet.parts.v1.PutBack
+	(*Look)(nil),       // 20: planet.parts.v1.Look
+	(*Held)(nil),       // 21: planet.parts.v1.Held
+	(*Placed)(nil),     // 22: planet.parts.v1.Placed
+	(*Changed)(nil),    // 23: planet.parts.v1.Changed
+	(*RemoveAll)(nil),  // 24: planet.parts.v1.RemoveAll
+	(*Removed)(nil),    // 25: planet.parts.v1.Removed
+	(*Seen)(nil),       // 26: planet.parts.v1.Seen
+	(*Chart)(nil),      // 27: planet.parts.v1.Chart
+	(*Charted)(nil),    // 28: planet.parts.v1.Charted
+	(*Favour)(nil),     // 29: planet.parts.v1.Favour
+	(*Home)(nil),       // 30: planet.parts.v1.Home
+	(*Choices)(nil),    // 31: planet.parts.v1.Choices
+	(*cells.Seat)(nil), // 32: planet.cells.v1.Seat
 }
 var file_planet_parts_v1_parts_proto_depIdxs = []int32{
-	5,  // 0: planet.parts.v1.Shape.cube:type_name -> planet.parts.v1.Cube
-	8,  // 1: planet.parts.v1.Shape.image:type_name -> planet.parts.v1.Media
-	6,  // 2: planet.parts.v1.Shape.landmark:type_name -> planet.parts.v1.Landmark
-	7,  // 3: planet.parts.v1.Shape.portal:type_name -> planet.parts.v1.Portal
-	4,  // 4: planet.parts.v1.Shape.clip:type_name -> planet.parts.v1.Clip
-	3,  // 5: planet.parts.v1.Shape.cabinet:type_name -> planet.parts.v1.Cabinet
-	8,  // 6: planet.parts.v1.Cabinet.skin:type_name -> planet.parts.v1.Media
+	6,  // 0: planet.parts.v1.Shape.cube:type_name -> planet.parts.v1.Cube
+	9,  // 1: planet.parts.v1.Shape.image:type_name -> planet.parts.v1.Media
+	7,  // 2: planet.parts.v1.Shape.landmark:type_name -> planet.parts.v1.Landmark
+	8,  // 3: planet.parts.v1.Shape.portal:type_name -> planet.parts.v1.Portal
+	5,  // 4: planet.parts.v1.Shape.clip:type_name -> planet.parts.v1.Clip
+	4,  // 5: planet.parts.v1.Shape.cabinet:type_name -> planet.parts.v1.Cabinet
+	9,  // 6: planet.parts.v1.Cabinet.skin:type_name -> planet.parts.v1.Media
 	0,  // 7: planet.parts.v1.Clip.kind:type_name -> planet.parts.v1.ClipKind
 	1,  // 8: planet.parts.v1.Media.kind:type_name -> planet.parts.v1.ImageKind
-	31, // 9: planet.parts.v1.Part.seat:type_name -> planet.cells.v1.Seat
-	9,  // 10: planet.parts.v1.Part.pose:type_name -> planet.parts.v1.Pose
-	2,  // 11: planet.parts.v1.Part.shape:type_name -> planet.parts.v1.Shape
-	10, // 12: planet.parts.v1.Record.part:type_name -> planet.parts.v1.Part
-	12, // 13: planet.parts.v1.Record.placed_by:type_name -> planet.parts.v1.By
-	12, // 14: planet.parts.v1.Record.set_by:type_name -> planet.parts.v1.By
-	10, // 15: planet.parts.v1.Place.part:type_name -> planet.parts.v1.Part
-	10, // 16: planet.parts.v1.PlaceAll.parts:type_name -> planet.parts.v1.Part
-	10, // 17: planet.parts.v1.Set.part:type_name -> planet.parts.v1.Part
-	20, // 18: planet.parts.v1.Look.held:type_name -> planet.parts.v1.Held
-	11, // 19: planet.parts.v1.Placed.record:type_name -> planet.parts.v1.Record
-	11, // 20: planet.parts.v1.Changed.record:type_name -> planet.parts.v1.Record
-	11, // 21: planet.parts.v1.Seen.records:type_name -> planet.parts.v1.Record
-	11, // 22: planet.parts.v1.Charted.records:type_name -> planet.parts.v1.Record
-	23, // [23:23] is the sub-list for method output_type
-	23, // [23:23] is the sub-list for method input_type
-	23, // [23:23] is the sub-list for extension type_name
-	23, // [23:23] is the sub-list for extension extendee
-	0,  // [0:23] is the sub-list for field type_name
+	32, // 9: planet.parts.v1.Part.seat:type_name -> planet.cells.v1.Seat
+	10, // 10: planet.parts.v1.Part.pose:type_name -> planet.parts.v1.Pose
+	3,  // 11: planet.parts.v1.Part.shape:type_name -> planet.parts.v1.Shape
+	2,  // 12: planet.parts.v1.Part.met:type_name -> planet.parts.v1.Met
+	11, // 13: planet.parts.v1.Record.part:type_name -> planet.parts.v1.Part
+	13, // 14: planet.parts.v1.Record.placed_by:type_name -> planet.parts.v1.By
+	13, // 15: planet.parts.v1.Record.set_by:type_name -> planet.parts.v1.By
+	11, // 16: planet.parts.v1.Place.part:type_name -> planet.parts.v1.Part
+	11, // 17: planet.parts.v1.PlaceAll.parts:type_name -> planet.parts.v1.Part
+	11, // 18: planet.parts.v1.Set.part:type_name -> planet.parts.v1.Part
+	21, // 19: planet.parts.v1.Look.held:type_name -> planet.parts.v1.Held
+	12, // 20: planet.parts.v1.Placed.record:type_name -> planet.parts.v1.Record
+	12, // 21: planet.parts.v1.Changed.record:type_name -> planet.parts.v1.Record
+	12, // 22: planet.parts.v1.Seen.records:type_name -> planet.parts.v1.Record
+	12, // 23: planet.parts.v1.Charted.records:type_name -> planet.parts.v1.Record
+	24, // [24:24] is the sub-list for method output_type
+	24, // [24:24] is the sub-list for method input_type
+	24, // [24:24] is the sub-list for extension type_name
+	24, // [24:24] is the sub-list for extension extendee
+	0,  // [0:24] is the sub-list for field type_name
 }
 
 func init() { file_planet_parts_v1_parts_proto_init() }
@@ -2244,7 +2309,7 @@ func file_planet_parts_v1_parts_proto_init() {
 		File: protoimpl.DescBuilder{
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_planet_parts_v1_parts_proto_rawDesc), len(file_planet_parts_v1_parts_proto_rawDesc)),
-			NumEnums:      2,
+			NumEnums:      3,
 			NumMessages:   29,
 			NumExtensions: 0,
 			NumServices:   0,

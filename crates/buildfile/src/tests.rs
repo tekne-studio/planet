@@ -37,6 +37,7 @@ fn part(shape: Shape, at: [f64; 3]) -> Part {
         },
         paint: 37,
         solid: true,
+        met: part::Met::Own,
         shine: 1.5,
         reach_m: 12.0,
         name: Name::new("a thing"),

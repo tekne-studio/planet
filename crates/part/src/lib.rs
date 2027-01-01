@@ -561,6 +561,8 @@ pub struct Part {
     pub paint: u8,
     /// Whether a body stands on it and is stopped by it.
     pub solid: bool,
+    /// What of it a body meets, when it is solid.
+    pub met: Met,
     /// How much it shines with its own colour: 0 lit by what falls on it, 1
     /// its own colour as a screen shows it, more a lamp, up to [`MAX_SHINE`].
     /// Of a 3D model, how much of the light its file gives: 1 as it says.
@@ -576,6 +578,18 @@ pub struct Part {
     /// How loud it sounds, 0 to 1, as the panel says it; 0 is full, as
     /// unset, read through [`Part::loudness`].
     pub volume: f32,
+}
+
+/// What of a solid part a body meets.
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
+pub enum Met {
+    /// What its shape says: a model of voxels by its voxels, any other by
+    /// its box.
+    #[default]
+    Own,
+    /// A 3D model by its own shape, simplified. Any other shape has none
+    /// but what it says.
+    Shape,
 }
 
 /// The most a part shines with its own colour.
@@ -910,6 +924,7 @@ mod tests {
                 },
                 paint: 37,
                 solid: false,
+                met: Met::Own,
                 shine: 1.5,
                 reach_m: 12.0,
                 name: None,
@@ -937,6 +952,7 @@ mod tests {
             pose: Pose::upright([1.0, 2.0, 3.0], [2.0, 2.0, 0.16]),
             paint: 4,
             solid: false,
+            met: Met::Own,
             shine: 0.0,
             reach_m: 0.0,
             name: None,
@@ -984,6 +1000,7 @@ mod tests {
             pose,
             paint: 0,
             solid: true,
+            met: Met::Own,
             shine: 0.0,
             reach_m: 0.0,
             name: None,

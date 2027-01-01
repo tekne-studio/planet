@@ -303,6 +303,7 @@ mod tests {
                 pose: client::PartPose::upright([0.0, 0.0, 0.0], [2.0, 2.0, 2.0]),
                 paint: 0,
                 solid: true,
+                met: client::PartMet::Own,
                 shine: 0.0,
                 reach_m: 0.0,
                 name: None,

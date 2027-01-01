@@ -387,6 +387,11 @@ pub fn part_wire(seat: Seat, part: &part::Part) -> parts_wire::Part {
         shape: Some(parts_wire::Shape { shape: Some(shape) }),
         paint: u32::from(part.paint),
         solid: part.solid,
+        met: match part.met {
+            part::Met::Own => parts_wire::Met::Unspecified,
+            part::Met::Shape => parts_wire::Met::Shape,
+        }
+        .into(),
         shine: part.shine,
         reach_m: part.reach_m,
         name: part
@@ -463,6 +468,11 @@ pub fn part_from_wire(part: &parts_wire::Part) -> Option<(Seat, part::Part)> {
         pose,
         paint,
         solid: part.solid,
+        // One this version does not know is met as its shape says.
+        met: match part.met() {
+            parts_wire::Met::Unspecified => part::Met::Own,
+            parts_wire::Met::Shape => part::Met::Shape,
+        },
         shine: part.shine,
         reach_m: part.reach_m,
         name: match part.name.as_str() {
@@ -657,6 +667,7 @@ mod tests {
                 pose: part::Pose::upright([100.0, 200.0, 3.0], [2.0, 0.1, 2.0]),
                 paint: 5,
                 solid: false,
+                met: part::Met::Shape,
                 shine: 0.0,
                 reach_m: 0.0,
                 name: None,
@@ -672,6 +683,7 @@ mod tests {
                 pose: part::Pose::upright([1.0, 1.0, 1.0], [1.0, 1.0, 1.0]),
                 paint: 0,
                 solid: true,
+                met: part::Met::Own,
                 shine: 0.0,
                 reach_m: 0.0,
                 name: None,
@@ -692,6 +704,7 @@ mod tests {
                 pose: part::Pose::upright([1.0, 1.0, 1.0], [2.0, 2.0, 0.2]),
                 paint: 0,
                 solid: false,
+                met: part::Met::Own,
                 shine: 0.0,
                 reach_m: 0.0,
                 name: None,
@@ -715,6 +728,7 @@ mod tests {
                     pose: part::Pose::upright([1.0, 1.0, 1.0], [1.6, 1.4, 3.6]),
                     paint: 0,
                     solid: true,
+                    met: part::Met::Own,
                     shine: 0.0,
                     reach_m: 0.0,
                     name: None,
