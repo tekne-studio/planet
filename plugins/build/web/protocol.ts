@@ -47,9 +47,9 @@ export const stairSteps = [4, 8, 16, 32] as const;
 /** How far around the body a copy or a delete takes, in cells of half a metre. The engine takes the nearest. */
 export const reaches = [32, 64, 128, 256] as const;
 
-/** How a build brought meets the ground: on it, as low as it goes with no more ground showing in it than there was, or at the height of the feet. */
-export type Footing = 'as_is' | 'pillars';
-export const footings = ['as_is', 'pillars'] as const satisfies readonly Footing[];
+/** How a build brought meets the ground: on it with none of it under, as high as it stood, or as high with its columns taken down to the ground. */
+export type Footing = 'as_is' | 'as_it_stood' | 'pillars';
+export const footings = ['as_is', 'as_it_stood', 'pillars'] as const satisfies readonly Footing[];
 
 /** Why what was asked for was not done: where the body stands, who it is, what is there, or what a file holds. */
 const refusals = ['sea', 'seam', 'high', 'large', 'low', 'level', 'empty', 'nothing', 'steps', 'far', 'size', 'much', 'busy', 'format', 'newer', 'damaged', 'world'] as const;
@@ -94,6 +94,8 @@ export interface Brought {
 	/** How far it was moved from the body, in cells: along the sector's two ways, and up. */
 	by: [number, number, number];
 	footing: Footing;
+	/** Whether it says the ground it stood on, to stand as high over the ground here. */
+	stood: boolean;
 	/** Whether a column of it stood on the ground, to be taken down to it. */
 	pillars: boolean;
 	/** Whether it stays where it is as the body goes. */
@@ -224,11 +226,11 @@ export function parseNeeds(event: Record<string, unknown>): number | null {
 export function parseBrought(event: Record<string, unknown>): Brought | null {
 	const now = event.now as Record<string, unknown> | null | undefined;
 	if (!now) return null;
-	const { quarters, by, pillars, held, ready } = now;
+	const { quarters, by, stood, pillars, held, ready } = now;
 	const footing = footings.find((footing) => footing === now.footing);
-	if (typeof quarters !== 'number' || typeof pillars !== 'boolean' || typeof held !== 'boolean' || typeof ready !== 'boolean' || !footing) return null;
+	if (typeof quarters !== 'number' || typeof stood !== 'boolean' || typeof pillars !== 'boolean' || typeof held !== 'boolean' || typeof ready !== 'boolean' || !footing) return null;
 	if (!Array.isArray(by) || by.length !== 3 || !by.every((n) => typeof n === 'number')) return null;
-	return { quarters, by: [by[0], by[1], by[2]], footing, pillars, held, ready, refusal: parseRefused({ reason: now.refusal }) };
+	return { quarters, by: [by[0], by[1], by[2]], footing, stood, pillars, held, ready, refusal: parseRefused({ reason: now.refusal }) };
 }
 
 /** Reads a `written` event: the first bytes of the file of what was copied, and the change what is seen alone stood at. Null for one that holds none. */

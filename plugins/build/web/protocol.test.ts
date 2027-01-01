@@ -65,11 +65,12 @@ describe('building at the seam', () => {
 	});
 
 	test('reads the build in hand, and that it is down', () => {
-		const now = { quarters: 1, by: [0, -2, 3], footing: 'pillars', pillars: true, held: false, ready: false, refusal: 'sea' };
+		const now = { quarters: 1, by: [0, -2, 3], footing: 'pillars', stood: true, pillars: true, held: false, ready: false, refusal: 'sea' };
 		expect(parseBrought({ now })).toEqual(now as ReturnType<typeof parseBrought> & object);
 		expect(parseBrought({ now: null })).toBeNull();
 		expect(parseBrought({ now: { ...now, footing: 'sky' } })).toBeNull();
 		expect(parseBrought({ now: { ...now, pillars: undefined } })).toBeNull();
+		expect(parseBrought({ now: { ...now, stood: undefined } })).toBeNull();
 	});
 
 	test('reads how many cells a stroke covers, and that none is drawn', () => {

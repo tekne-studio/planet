@@ -4,7 +4,7 @@
 
 mod world;
 
-use buildfile::{Build, Opened};
+use buildfile::{Build, Ground, Opened};
 use client::{Client, Event, Host, Part, PartId, PartPose, Recipe, Seat, Shape};
 use glam::{DQuat, DVec2, DVec3};
 use part::{ContentId, ImageKind, Media, Name, Portal};
@@ -849,6 +849,118 @@ fn a_build_with_nothing_that_stood_on_the_ground_has_no_pillars_to_take_down() {
     bring(&mut world, a, &head, 60);
     world.live(0.5);
     assert_eq!(offered(&mut world), false);
+}
+
+/// Stands a build of a file as it is met here, and says how it was offered.
+fn met(world: &mut World, at: usize, (head, files): (&str, u64), footing: &str) -> Value {
+    bring(world, at, head, files);
+    ask(world, at, json!({"type": "build.hold", "on": true}));
+    ask(world, at, json!({"type": "build.meet", "footing": footing}));
+    world.live(1.0);
+    let now = heard(world, at, "brought").last().unwrap()["now"].clone();
+    ask(world, at, json!({"type": "build.stand"}));
+    world.live(1.0);
+    now
+}
+
+/// A hut on a hillside of its own: its foundation three blocks under the
+/// ground, and a light buried with it. Every side of it stands on a slope
+/// that rises two blocks in five.
+fn dug_in(with_cells: bool) -> Build {
+    let mut build = Build::new(3);
+    let slope = |x: i32| f64::from(x) * 0.4;
+    for (x, y) in (0..12).flat_map(|x| (0..8).map(move |y| (x, y))) {
+        let (floor, inside) = (slope(x).floor() as i32, with_cells);
+        for z in (floor - 3..8).filter(|_| inside) {
+            build.set([x, y, z], Cell::solid(9));
+        }
+    }
+    let light = Part {
+        shape: Shape::Cube,
+        pose: PartPose::upright([6.0, 4.0, slope(6) - 5.0], [2.0; 3]),
+        paint: 3,
+        solid: false,
+        met: client::PartMet::Own,
+        motion: None,
+        shine: 4.0,
+        reach_m: 0.0,
+        name: None,
+        muted: false,
+        volume: 0.0,
+    };
+    build.take_parts(&[(PartId(1), light)]);
+    let heights = (0..3).flat_map(|_| (0..4).map(|n| slope(n * 4) as f32));
+    build.ground = Some(Ground {
+        corner: [0, 0],
+        step: 4,
+        across: 4,
+        heights: heights.collect(),
+    });
+    build
+}
+
+#[test]
+fn a_build_stands_as_it_stood_with_what_was_under_the_ground_under_it() {
+    let (mut world, a, _) = elsewhere();
+    let feet = host(&mut world, a).feet();
+    let (seat, sector) = (feet.seat, feet.point.sector);
+    let origin = [feet.point.u, feet.point.v].map(|n| n.floor() as i32);
+    for with_cells in [true, false] {
+        let build = dug_in(with_cells);
+        let head = build_client::base64(&build.write(&[]).unwrap());
+        let mut landed = |footing: &str| {
+            let now = met(&mut world, a, (&head, 0), footing);
+            assert_eq!(now["stood"], true);
+            assert_eq!(now["pillars"], with_cells, "none of its cells, none");
+            let cells = solid(world.client(a), seat).len();
+            let parts = host(&mut world, a);
+            let light = parts.parts().all().next().expect("its light").2.pose.at[2];
+            ask(&mut world, a, json!({"type": "build.undo"}));
+            world.live(1.5);
+            (cells, light - build.parts()[0].pose.at[2])
+        };
+        let (cells, rise) = landed("as_it_stood");
+        assert_eq!(cells, build.solid(), "nothing is added");
+        let (_, rested) = landed("as_is");
+        assert!(rested > rise, "out of the ground: {rested} {rise}");
+
+        // As the ground says: nowhere deeper than it was, and by less than a
+        // block as deep.
+        let ground = build.ground.as_ref().unwrap();
+        let host = host(&mut world, a);
+        let over = ground.heights.iter().enumerate().map(|(n, &was)| {
+            let (x, y) = (n as i32 % 4 * 4, n as i32 / 4 * 4);
+            let at = [origin[0] + x, origin[1] + y].map(f64::from);
+            let here = host.ground(seat, SurfacePoint::new(sector, at[0], at[1]));
+            rise + f64::from(was) - here
+        });
+        let least = over.fold(f64::MAX, f64::min);
+        assert!((-0.01..1.0).contains(&least), "{with_cells}: {least}");
+    }
+}
+
+#[test]
+fn a_build_put_back_where_it_was_copied_stands_to_the_block_where_it_stood() {
+    let (mut world, a, _) = elsewhere();
+    let point = host(&mut world, a).feet().point;
+    build_there(&mut world, a);
+    let seat = host(&mut world, a).feet().seat;
+    let was = solid(world.client(a), seat);
+    ask(&mut world, a, json!({"type": "build.reach", "reach": 32}));
+    ask(&mut world, a, json!({"type": "build.copy"}));
+    world.live(0.5);
+    let head = written(&mut world, a, &[400, 300, 300]);
+    ask(
+        &mut world,
+        a,
+        json!({"type": "build.raze", "cells": true, "parts": true}),
+    );
+    world.live(1.0);
+    assert!(solid(world.client(a), seat).is_empty());
+    world.client(a).teleport(point);
+    world.live(1.5);
+    met(&mut world, a, (&head, 1000), "as_it_stood");
+    assert_eq!(solid(world.client(a), seat), was);
 }
 
 /// Lays a slab so wide that it takes more than one op.

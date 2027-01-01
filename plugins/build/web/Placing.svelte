@@ -22,7 +22,12 @@
 
 	let { brought, standing, onturn, onshift, onmeet, onhold, onstand, ondrop }: Props = $props();
 
-	const footingOptions = $derived(footings.map((value) => ({ value, label: t(`bring.${value}`) })));
+	/** The ways there are for this build: the others take what its file says of the ground. */
+	const footingOptions = $derived(
+		footings
+			.filter((value) => value === 'as_is' || (value === 'pillars' ? brought.pillars : brought.stood))
+			.map((value) => ({ value, label: t(`bring.${value}`) }))
+	);
 
 	/** How far it is moved at most, in blocks. */
 	const FAR = 1024;
@@ -57,11 +62,12 @@
 		resetLabel={t('bring.by.reset')}
 	/>
 	<p>{height}</p>
-	{#if brought.pillars}
+	{#if footingOptions.length > 1}
 		<div class="row">
 			<span>{t('bring.footing')}</span>
 			<Segmented options={footingOptions} value={brought.footing} label={t('bring.footing')} onselect={onmeet} />
 		</div>
+		{#if brought.footing === 'as_it_stood'}<p>{t('bring.stood')}</p>{/if}
 	{/if}
 	<Checkbox checked={brought.held} disabled={standing} onchange={onhold}>{t('bring.held')}</Checkbox>
 	{#if brought.refusal}

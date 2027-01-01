@@ -55,7 +55,7 @@
 //! {"type":"build.unsaved","on":true,"at":7}
 //! {"type":"build.written","head":"iUJMRA0K..."}
 //! {"type":"build.needs","bytes":9120}
-//! {"type":"build.brought","now":{"quarters":0,"by":[0,0,0],"footing":"as_is","pillars":true,"held":false,"ready":true,"refusal":null}}
+//! {"type":"build.brought","now":{"quarters":0,"by":[0,0,0],"footing":"as_is","stood":true,"pillars":true,"held":false,"ready":true,"refusal":null}}
 //! {"type":"build.stood"}
 //! ```
 

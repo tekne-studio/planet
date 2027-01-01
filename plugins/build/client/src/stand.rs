@@ -25,9 +25,12 @@ pub enum Footing {
     /// the ground.
     #[default]
     AsIs,
-    /// Its columns that stood on the ground stand on it here: it is as low
-    /// as it can be with no more ground showing in it than there was, and
-    /// those columns go down to meet the ground where it falls away.
+    /// As high over the ground as it stood, with nothing added: as low as it
+    /// can be with no more ground showing in it than there was, so what was
+    /// under the ground is under it here. For one that says its ground.
+    AsItStood,
+    /// As high as it stood, and its columns that stood on the ground go down
+    /// to meet it where it falls away.
     Pillars,
 }
 
@@ -49,6 +52,10 @@ const REST_STEP: i32 = 4;
 /// Blocks of a column that go into the ground under where it meets it: the
 /// ground is read every few columns, and none of it may show under a wall.
 const BURIED: i32 = 1;
+
+/// Blocks a height read back from a file may be off by: over the ground it
+/// left, a build stands where it stood and not a block higher.
+const ROUNDED: f64 = 1e-3;
 
 /// A column of a build that stood on the ground.
 struct Foot {
@@ -165,6 +172,8 @@ pub struct Stands {
     pub quarters: u8,
     pub by: [i32; 3],
     pub footing: Footing,
+    /// Whether it says the ground it stood on, to stand as high here.
+    pub stood: bool,
     /// Whether a column of it stood on the ground, to be taken down to it.
     pub pillars: bool,
     /// Whether it is held where it is, and no longer follows the body.
@@ -395,7 +404,7 @@ impl Standing {
     fn reads(&self) -> &[Read] {
         match self.footing {
             Footing::AsIs => &self.rest,
-            Footing::Pillars => &self.ground,
+            Footing::AsItStood | Footing::Pillars => &self.ground,
         }
     }
 
@@ -508,6 +517,7 @@ impl Standing {
             quarters: self.quarters,
             by: self.by,
             footing: self.footing,
+            stood: self.build.ground.is_some(),
             pillars: !self.feet.is_empty(),
             held: self.held.is_some(),
             ready: done.is_some_and(Result::is_ok),
@@ -573,7 +583,8 @@ impl Standing {
                     true => {
                         let rise = self.reads().iter().zip(&read);
                         let rise = rise.map(|(there, here)| here - there.height);
-                        let ground = rise.reduce(f64::max).map(|rise| rise.ceil() as i32);
+                        let ground = rise.reduce(f64::max);
+                        let ground = ground.map(|rise| (rise - ROUNDED).ceil() as i32);
                         let high = match ground {
                             Some(ground) if !self.fixed => ground + self.by[2],
                             _ => at[2],
