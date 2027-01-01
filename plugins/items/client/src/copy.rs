@@ -10,7 +10,7 @@
 //! beside its part along the part's own `x`, touching it.
 
 use client::{Host, PartId, PartPose, Seat};
-use glam::{DQuat, DVec3};
+use glam::DVec3;
 
 use crate::{Items, Refusal, item_of, refuse};
 
@@ -68,10 +68,9 @@ impl Items {
         }
     }
 
-    /// The step from a part to its copy, in blocks in the flat frame of its
-    /// seat: the one from the last part duplicated to this, its copy, when
-    /// both stand on this seat and apart; else the part's own length along
-    /// its own `x`.
+    /// The step from a part to its copy, in blocks of its seat: the one from
+    /// the last part duplicated to this, its copy, when both stand on this
+    /// seat and apart; else the part's own length along its own `x`.
     fn step(&self, id: PartId, seat: Seat, pose: &PartPose, host: &Host<'_>) -> DVec3 {
         let repeated = self
             .chain
@@ -80,13 +79,14 @@ impl Items {
             .filter(|(original_seat, _)| *original_seat == seat)
             .map(|(_, original)| DVec3::from(pose.at) - DVec3::from(original.pose.at))
             .filter(|step| step.length() > STILL);
-        repeated.unwrap_or_else(|| beside(pose.rotation, pose.scale))
+        repeated.unwrap_or_else(|| beside(&host.squared(seat, pose)))
     }
 }
 
-/// A part's own length along its own `x`, in the flat frame of its seat.
-fn beside(rotation: DQuat, scale: [f64; 3]) -> DVec3 {
-    rotation * DVec3::X * scale[0]
+/// A part's own length along its own `x`, in blocks of its seat, from its
+/// pose on square cells: beside a picture on a wall is along that wall.
+fn beside(square: &PartPose) -> DVec3 {
+    square.rotation * DVec3::X * square.scale[0]
 }
 
 #[cfg(test)]

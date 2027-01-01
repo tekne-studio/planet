@@ -39,7 +39,7 @@ mod view;
 
 use client::{
     Act, Cabinet, Clip, ContentId, Eye, Host, ImageKind, KeyAsk, Landmarked, Media, Name, Part,
-    PartId, PictureLevel, Plugin, Portal, Relayed, Shape, Someone, Turn,
+    PartId, PartPose, PictureLevel, Plugin, Portal, Relayed, Seat, Shape, Someone, Turn,
 };
 
 use glam::{DQuat, DVec3, EulerRot};
@@ -181,9 +181,11 @@ pub const TAKE: &str = "take";
 pub const PICK: &str = "pick";
 /// `items.mode`: what a drag of a handle does.
 pub const MODE: &str = "mode";
-/// `items.set`: set the part picked: where it stands, how it is turned, in
-/// degrees about its own axes, how long its sides are, in blocks, and
-/// whether it is solid. What is left out stays.
+/// `items.set`: set the part picked: where it stands, how it is turned, how
+/// long its sides are, in blocks, and whether it is solid. What is left out
+/// stays. The turn is in degrees about its own axes, by the cells it stands
+/// among, as `items.picked` says it: at 90 about `z` what is hung lies flat
+/// on a wall along `v`.
 /// With `media`, another picture takes the place of the one picked, as
 /// wide as its aspect makes it at the same height. With `cart` or `skin`,
 /// the cabinet picked runs another game, by its asset name, or wears
@@ -794,6 +796,17 @@ fn radians(degrees: [f64; 3]) -> DQuat {
     DQuat::from_euler(EulerRot::XYZ, x, y, z)
 }
 
+/// A pose turned so many degrees about its own axes by the cells it stands
+/// among: at 90 about `z` its longer side runs along `v` and so lies flat on
+/// a wall built along it, wherever on its sector that is.
+fn by_the_cells(degrees: [f64; 3], seat: Seat, pose: &PartPose, host: &Host<'_>) -> PartPose {
+    let square = PartPose {
+        rotation: radians(degrees),
+        ..*pose
+    };
+    host.leaned(seat, &square)
+}
+
 /// Whether two quaternions are one turn: the same, or each other's
 /// negative, within a hair.
 fn same_turn(a: DQuat, b: DQuat) -> bool {
@@ -940,9 +953,6 @@ impl Items {
         if let Some(at) = set.at {
             part.pose.at = at;
         }
-        if let Some(rotation) = set.rotation {
-            part.pose.rotation = radians(rotation);
-        }
         if let Some(scale) = set.scale {
             part.pose.scale = scale;
         }
@@ -1016,6 +1026,11 @@ impl Items {
             part.shape = Shape::Cabinet(cabinet);
         }
         let (id, seat) = (gizmo.id, gizmo.seat);
+        // By the cells where it is to stand, and by its sides as they are
+        // to be.
+        if let Some(rotation) = set.rotation {
+            part.pose = by_the_cells(rotation, seat, &part.pose, host);
+        }
         if let (Some(rotation), Some(gizmo)) = (set.rotation, &mut self.picked) {
             // Said angles are shown back as said; a turn made another way
             // is read off the part.
@@ -1196,12 +1211,7 @@ impl Items {
                 id: Some(gizmo.id.0),
                 item: Some(item_of(gizmo.part.shape)),
                 at: Some(gizmo.part.pose.at),
-                rotation: Some(
-                    gizmo
-                        .euler
-                        .filter(|said| same_turn(radians(*said), gizmo.part.pose.rotation))
-                        .unwrap_or_else(|| degrees(gizmo.part.pose.rotation)),
-                ),
+                rotation: Some(gizmo.degrees(host)),
                 scale: Some(gizmo.part.pose.scale),
                 solid: Some(gizmo.part.solid),
                 shine: Some(gizmo.part.shine),
@@ -1756,6 +1766,7 @@ impl Plugin for Items {
 mod tests {
     use super::*;
     use client::{Client, Event, Input, Key, Level, Recipe};
+    use topology::SurfacePoint;
 
     pub(crate) fn client() -> Client {
         let mut client = Client::new(Recipe::new(1)).unwrap();
@@ -3079,6 +3090,89 @@ mod tests {
         events(&mut client);
         let part = client.parts().all().next().unwrap().2;
         assert!(same_turn(part.pose.rotation, DQuat::IDENTITY));
+    }
+
+    /// What the panel was last told of the part picked.
+    fn told(client: &mut Client) -> Value {
+        let said = events(client);
+        let picked = said.into_iter().rev().find(|e| e["type"] == "items.picked");
+        picked.expect("a part picked")
+    }
+
+    fn turned_by(client: &mut Client) -> [f64; 3] {
+        serde_json::from_value(told(client)["rotation"].clone()).unwrap()
+    }
+
+    #[test]
+    fn a_part_typed_along_a_wall_lies_along_it_wherever_on_a_sector_it_is() {
+        let sphere = Recipe::new(1).sphere().unwrap();
+        let side = f64::from(sphere.blocks().side());
+        // The cells lean more the nearer a corner: not in the middle, and
+        // past twenty degrees here, each way.
+        for (at, leans) in [([0.5, 0.5], 0.0), ([0.05, 0.1], 20.0), ([0.05, 0.9], -20.0)] {
+            let mut client = client();
+            let sector = client.host(NAME).feet().point.sector;
+            client.teleport(SurfacePoint::new(sector, side * at[0], side * at[1]));
+            client.command_json(r#"{"type":"items.take","item":"cube","ahead":true}"#);
+            update(&mut client, &mut Input::default());
+            client.command_json(r#"{"type":"items.set","scale":[12.85,0.2,12.1]}"#);
+            let held = |client: &Client| *client.parts().all().next().expect("placed").2;
+            let id = client.parts().all().next().unwrap().0.0;
+            let part = held(&client);
+            let cells = sphere.blocks().tangents(SurfacePoint::new(
+                sector,
+                part.pose.at[0],
+                part.pose.at[1],
+            ));
+            let (along_u, along_v) = (DVec3::from(cells.du), DVec3::from(cells.dv));
+            let corner = along_u.angle_between(along_v).to_degrees() - 90.0;
+            assert!(
+                corner.abs() >= f64::abs(leans) && corner * leans >= 0.0,
+                "{corner}"
+            );
+            for (degrees, wall) in [
+                (0, along_u),
+                (90, along_v),
+                (180, -along_u),
+                (-90, -along_v),
+            ] {
+                client.command_json(&format!(
+                    r#"{{"type":"items.set","rotation":[0,0,{degrees}]}}"#
+                ));
+                assert_eq!(turned_by(&mut client), [0.0, 0.0, f64::from(degrees)]);
+                let part = held(&client);
+                let stands = client.host(NAME).part_transform(PartId(id)).unwrap();
+                let off = stands.transform_vector3(DVec3::X).angle_between(wall);
+                assert!(off.to_degrees() < 1e-4, "{degrees}: {off}");
+
+                // Let go and picked anew, it is read off as it stands, and
+                // looking at it changes nothing.
+                client.command_json(r#"{"type":"items.pick","id":null}"#);
+                client.command_json(&format!(r#"{{"type":"items.pick","id":{id}}}"#));
+                let read = turned_by(&mut client);
+                assert!(
+                    (read[2].abs() - f64::from(degrees).abs()).abs() < 1e-6,
+                    "{read:?}"
+                );
+                assert_eq!(held(&client), part);
+                // Said back as it was read, it is the same turn.
+                client.command_json(
+                    &serde_json::json!({"type": "items.set", "rotation": read}).to_string(),
+                );
+                let again = held(&client).pose.rotation;
+                assert!(again.angle_between(part.pose.rotation) < 1e-7);
+
+                // Its copy stands beside it along the same wall.
+                client.command_json(r#"{"type":"items.duplicate"}"#);
+                let copy = *client.parts().all().last().unwrap().2;
+                let step = DVec3::from(copy.pose.at) - DVec3::from(part.pose.at);
+                let across = [step.y, step.x][usize::from(degrees % 180 != 0)];
+                assert!(across.abs() < 1e-4, "{degrees}: {step}");
+                client.take_back();
+                client.command_json(&format!(r#"{{"type":"items.pick","id":{id}}}"#));
+                events(&mut client);
+            }
+        }
     }
 
     #[test]

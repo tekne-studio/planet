@@ -76,7 +76,7 @@ impl Items {
     /// where the line that found them started, the eye.
     fn place_at(&mut self, item: Item, feet: Feet, from: DVec3, host: &mut Host<'_>) {
         let at = [feet.point.u, feet.point.v, feet.height_m / BLOCK_M];
-        let part = match item {
+        let mut part = match item {
             Item::Cube => client::Part {
                 shape: Shape::Cube,
                 pose: PartPose::upright(at, CUBE),
@@ -222,6 +222,8 @@ impl Items {
                 }
             }
         };
+        // Turned by the cells there: before a wall, flat along it.
+        part.pose = host.leaned(feet.seat, &part.pose);
         match host.place_part(feet.seat, part) {
             Ok(id) => {
                 self.take(None, host);
@@ -289,10 +291,10 @@ fn met(host: &Host<'_>, from: DVec3, toward: DVec3) -> Option<Feet> {
     nearest.map(|(_, feet)| feet)
 }
 
-/// The turn that faces a part's front, its box's `-y` side, toward where
-/// the eye stands, by the eye's column of the seat: a picture's, a
-/// portal's, a 3D model's; and a landmark's back, so its point, `+y`, is
-/// the way the eye looks.
+/// The turn, on square cells, that faces a part's front, its box's `-y`
+/// side, toward where the eye stands, by the eye's column of the seat: a
+/// picture's, a portal's, a 3D model's; and a landmark's back, so its point,
+/// `+y`, is the way the eye looks.
 fn facing(host: &Host<'_>, from: DVec3, at: [f64; 3]) -> DQuat {
     let eye = host.feet_at(from);
     let toward = [eye.point.u - at[0], eye.point.v - at[1]];

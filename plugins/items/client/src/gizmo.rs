@@ -13,6 +13,8 @@ use serde::{Deserialize, Serialize};
 use topology::BLOCK_M;
 use voxel::{Finish, Paint};
 
+use crate::{by_the_cells, degrees, same_turn};
+
 /// What a drag of a handle does to the part.
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Default, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -113,6 +115,18 @@ impl Gizmo {
             }
             None => false,
         }
+    }
+
+    /// How the part is turned by the cells it stands among, degrees about its
+    /// own axes: as last said, while that is still its turn.
+    pub fn degrees(&self, host: &Host<'_>) -> [f64; 3] {
+        let pose = &self.part.pose;
+        let still = |said: &[f64; 3]| {
+            let turned = by_the_cells(*said, self.seat, pose, host);
+            same_turn(turned.rotation, pose.rotation)
+        };
+        let read = || degrees(host.squared(self.seat, pose).rotation);
+        self.euler.filter(still).unwrap_or_else(read)
     }
 
     /// The part's frame on its body: its world transform with the body's

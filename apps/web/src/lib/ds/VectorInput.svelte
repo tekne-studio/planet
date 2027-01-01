@@ -114,7 +114,8 @@
 
 	function commit() {
 		if (typing === null) return;
-		const value = Number(draft.replace(',', '.'));
+		// Left as it was shown, it stays what it is, past the digits shown.
+		const value = draft === show(values[typing]) ? NaN : Number(draft.replace(',', '.'));
 		if (Number.isFinite(value)) set(typing, value);
 		typing = null;
 	}
