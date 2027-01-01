@@ -103,6 +103,10 @@ mundos hosts Planet worlds: it runs the image, mounts the world folder at
 - `bun run dev` and `bun run server` set `PLANET_DEV_LEVEL=admin` and
   `ASSETS_DIR` to the repository's `assets/` unless `.env` says otherwise.
 
+## Contributing
+
+[CONTRIBUTING.md](CONTRIBUTING.md): start with an issue, and send changes to `dev`.
+
 ## Releases
 
 - Versions count from 0.0.1, the tag on the history's first commit.
