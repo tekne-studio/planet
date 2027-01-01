@@ -67,6 +67,15 @@ export interface Hand {
 	skin: string | null;
 }
 
+/** How a part moves by itself, about its own axes: turns a minute, signed; how far it goes and comes back, blocks, in so many seconds; and what it turns about, from the middle of its box, in shares of its sides. */
+export interface Motion {
+	on: boolean;
+	turn: [number, number, number];
+	travel: [number, number, number];
+	period_s: number;
+	pivot: [number, number, number];
+}
+
 /** `items.picked`: the part picked as it stands: where, in blocks of its seat; how it is turned, degrees about its own axes; how long its sides are, in blocks; whether it is solid. */
 export interface Picked {
 	id: number;
@@ -80,6 +89,8 @@ export interface Picked {
 	by_shape?: boolean;
 	/** Whether a 3D model has too much in it for its shape to be told apart, so its box is met whatever `by_shape` says. */
 	shapeless: boolean;
+	/** How it moves by itself; absent for what never does. */
+	motion?: Motion;
 	/** How much it shines with its own colour: 0 lit, 1 a screen, more a lamp. */
 	shine: number;
 	/** How far its light goes, metres; 0 is by its size. */
@@ -146,6 +157,14 @@ export function parseHand(event: Record<string, unknown>): Hand | null {
 const isVector = (value: unknown): value is [number, number, number] =>
 	Array.isArray(value) && value.length === 3 && value.every((n) => typeof n === 'number');
 
+/** Reads how a part moves, or nothing. */
+function motionOf(value: unknown): Motion | undefined {
+	if (typeof value !== 'object' || value === null) return undefined;
+	const { on, turn, travel, period_s, pivot } = value as Record<string, unknown>;
+	if (typeof on !== 'boolean' || !isVector(turn) || !isVector(travel) || typeof period_s !== 'number' || !isVector(pivot)) return undefined;
+	return { on, turn, travel, period_s, pivot };
+}
+
 /** Reads a `picked` event: the part picked, or null when none is, or when the event is no part. */
 export function parsePicked(event: Record<string, unknown>): Picked | null {
 	const { id, item, at, rotation, scale, solid, by_shape, shapeless, shine, reach_m, lamp, emits, sound, muted, volume, name, to, rim, cart, skin, placed_by, set_by } = event;
@@ -154,6 +173,8 @@ export function parsePicked(event: Record<string, unknown>): Picked | null {
 	const picked: Picked = { id, item, at, rotation, scale, solid, shapeless: shapeless === true, shine, reach_m, lamp, emits: emits === true, sound: sound === true, muted: muted === true, volume: typeof volume === 'number' ? volume : 1 };
 	if (typeof name === 'string') picked.name = name;
 	if (typeof by_shape === 'boolean') picked.by_shape = by_shape;
+	const motion = motionOf(event.motion);
+	if (motion) picked.motion = motion;
 	if ('to' in event) picked.to = typeof to === 'number' ? to : null;
 	if (typeof rim === 'number') picked.rim = rim;
 	if ('cart' in event) picked.cart = typeof cart === 'string' ? cart : null;

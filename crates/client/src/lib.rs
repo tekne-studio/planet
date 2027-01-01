@@ -101,7 +101,8 @@ use offer::{Offered, Press, Pressed};
 pub use paces::{Arc, Backing, Flight, Jump, Least, Pace, Paces, Spring};
 pub use part::{
     CARTRIDGE, Cabinet, Clip, ClipKind, ContentId, IMAGE_QUAD, ImageKind, Media, Met as PartMet,
-    NAME_BYTES, Name, Part, PartId, PictureLevel, Portal, Pose as PartPose, Shape,
+    Motion as PartMotion, NAME_BYTES, Name, Part, PartId, PictureLevel, Portal, Pose as PartPose,
+    Shape,
 };
 pub use parts::{By, CUBE, Facing, Landmarked, Mark, PartRefusal, Parts, Someone, VOXEL};
 pub use parts::{is_lamp, part_box};
@@ -618,6 +619,7 @@ impl Client {
     /// headless renders.
     pub fn set_clock(&mut self, seconds: f64) {
         self.clock_s = seconds;
+        self.parts.tell_time(seconds);
     }
 
     /// Sets how long the day is, minutes, and says so: the world's on Welcome
@@ -1409,7 +1411,7 @@ impl Client {
     /// plugins take their turn and the parts play, and the rest of a world
     /// is not there.
     fn alone_frame(&mut self, dt: f64, taken: &input::Taken, input: &mut Input) -> Frame {
-        self.clock_s += dt.max(0.0);
+        self.set_clock(self.clock_s + dt.max(0.0));
         // One just opened is seen from the eye, and what was in hand was of
         // the one before.
         if self.alone.as_mut().is_some_and(Alone::take_fresh) {
@@ -2822,7 +2824,7 @@ impl Client {
         // The clock takes every second, a stalled tab's too, so it keeps
         // pace with the server's. Long frames must not tunnel the avatar
         // anywhere: the body takes a tenth at most.
-        self.clock_s += dt.max(0.0);
+        self.set_clock(self.clock_s + dt.max(0.0));
         let elapsed_s = dt.max(0.0);
         let dt = dt.clamp(0.0, 0.1);
         let wish = wished(input, &taken);
@@ -3977,7 +3979,6 @@ impl Client {
                 &self.generator,
                 self.drawn_from,
                 f64::from(self.effects.model_reach_m),
-                self.clock_s,
                 &self.skins,
                 played,
             ),
@@ -4205,7 +4206,7 @@ impl Client {
         self.moon_terrain.clear();
         self.animals.clear();
         // A new world starts its own clock, and its day is the client's own.
-        self.clock_s = 0.0;
+        self.set_clock(0.0);
         self.set_day(day::DEFAULT_MINUTES);
         self.events.push(Event::RecipeChanged {
             recipe: self.generator.recipe().clone(),

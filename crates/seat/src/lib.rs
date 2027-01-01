@@ -392,6 +392,7 @@ pub fn part_wire(seat: Seat, part: &part::Part) -> parts_wire::Part {
             part::Met::Shape => parts_wire::Met::Shape,
         }
         .into(),
+        motion: part.motion.as_ref().map(motion_wire),
         shine: part.shine,
         reach_m: part.reach_m,
         name: part
@@ -473,6 +474,7 @@ pub fn part_from_wire(part: &parts_wire::Part) -> Option<(Seat, part::Part)> {
             parts_wire::Met::Unspecified => part::Met::Own,
             parts_wire::Met::Shape => part::Met::Shape,
         },
+        motion: part.motion.as_ref().map(motion_from_wire),
         shine: part.shine,
         reach_m: part.reach_m,
         name: match part.name.as_str() {
@@ -483,6 +485,34 @@ pub fn part_from_wire(part: &parts_wire::Part) -> Option<(Seat, part::Part)> {
         volume: part.volume.clamp(0.0, 1.0),
     };
     read.is_sound().then_some((seat, read))
+}
+
+fn motion_wire(motion: &part::Motion) -> parts_wire::Motion {
+    let ([turn_x, turn_y, turn_z], [travel_x, travel_y, travel_z]) = (motion.turn, motion.travel);
+    let [pivot_x, pivot_y, pivot_z] = motion.pivot;
+    parts_wire::Motion {
+        turn_x,
+        turn_y,
+        turn_z,
+        travel_x,
+        travel_y,
+        travel_z,
+        period_s: motion.period_s,
+        pivot_x,
+        pivot_y,
+        pivot_z,
+        off: motion.off,
+    }
+}
+
+fn motion_from_wire(motion: &parts_wire::Motion) -> part::Motion {
+    part::Motion {
+        turn: [motion.turn_x, motion.turn_y, motion.turn_z],
+        travel: [motion.travel_x, motion.travel_y, motion.travel_z],
+        period_s: motion.period_s,
+        pivot: [motion.pivot_x, motion.pivot_y, motion.pivot_z],
+        off: motion.off,
+    }
 }
 
 /// A picture as the wire says it, a picture part's or a cabinet's skin.
@@ -668,6 +698,7 @@ mod tests {
                 paint: 5,
                 solid: false,
                 met: part::Met::Shape,
+                motion: None,
                 shine: 0.0,
                 reach_m: 0.0,
                 name: None,
@@ -676,6 +707,29 @@ mod tests {
             };
             assert_eq!(part_from_wire(&part_wire(seat, &sent)), Some((seat, sent)));
         }
+        let moving = part::Part {
+            shape: part::Shape::Cube,
+            pose: part::Pose::upright([100.0, 200.0, 3.0], [2.0, 0.1, 2.0]),
+            paint: 5,
+            solid: true,
+            met: part::Met::Own,
+            motion: Some(part::Motion {
+                turn: [1.0, -2.0, 3.0],
+                travel: [4.0, -5.0, 6.0],
+                period_s: 7.0,
+                pivot: [0.5, -0.25, 8.0],
+                off: true,
+            }),
+            shine: 0.0,
+            reach_m: 0.0,
+            name: None,
+            muted: false,
+            volume: 0.0,
+        };
+        let mut sent = part_wire(seat, &moving);
+        assert_eq!(part_from_wire(&sent), Some((seat, moving)));
+        sent.motion.as_mut().unwrap().turn_x = f32::NAN;
+        assert_eq!(part_from_wire(&sent), None, "a motion is bounded");
         let mut short = part_wire(
             seat,
             &part::Part {
@@ -684,6 +738,7 @@ mod tests {
                 paint: 0,
                 solid: true,
                 met: part::Met::Own,
+                motion: None,
                 shine: 0.0,
                 reach_m: 0.0,
                 name: None,
@@ -705,6 +760,7 @@ mod tests {
                 paint: 0,
                 solid: false,
                 met: part::Met::Own,
+                motion: None,
                 shine: 0.0,
                 reach_m: 0.0,
                 name: None,
@@ -729,6 +785,7 @@ mod tests {
                     paint: 0,
                     solid: true,
                     met: part::Met::Own,
+                    motion: None,
                     shine: 0.0,
                     reach_m: 0.0,
                     name: None,

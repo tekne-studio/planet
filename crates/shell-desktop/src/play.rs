@@ -162,6 +162,7 @@ fn place(client: &mut Client, cabinet: &Cabinet) -> Result<PartId, String> {
         paint: 0,
         solid: true,
         met: client::PartMet::Own,
+        motion: None,
         shine: 0.0,
         reach_m: 0.0,
         name: None,

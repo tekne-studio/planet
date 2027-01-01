@@ -73,6 +73,7 @@ fn part(shape: Shape, at: [f64; 3]) -> Part {
         paint: 5,
         solid: true,
         met: client::PartMet::Own,
+        motion: None,
         shine: 0.0,
         reach_m: 0.0,
         name: None,

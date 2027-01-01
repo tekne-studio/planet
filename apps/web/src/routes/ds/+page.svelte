@@ -430,6 +430,7 @@
 			<p>A vector, one field an axis: drag a field sideways to scrub its value, Shift for ten times the step, click to type.</p>
 			<VectorInput label="Position" axes={['u', 'v', 'h']} values={[1024.5, 980.25, 12]} step={0.5} onchange={() => {}} />
 			<VectorInput label="Rotation" axes={['x', 'y', 'z']} values={[0, 0, 45]} step={1} decimals={0} min={-180} max={180} onchange={() => {}} onreset={() => {}} resetLabel="Reset" />
+			<VectorInput label="Turn" axes={['x', 'y', 'z']} unit="rpm" values={[0, 0, 6]} step={1} decimals={1} onchange={() => {}} />
 			<VectorInput label="Size, locked" axes={['x', 'y', 'z']} values={[2, 2, 4]} step={0.5} onchange={() => {}} lockLabel="Keep the proportion" locked />
 		</section>
 		<section>

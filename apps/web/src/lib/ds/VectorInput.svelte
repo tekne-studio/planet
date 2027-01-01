@@ -20,6 +20,8 @@
 		fine?: number;
 		/** Digits after the point, as shown. */
 		decimals?: number;
+		/** What the values are in, after each. */
+		unit?: string;
 		min?: number;
 		max?: number;
 		/** The vector as it is now, after any one axis changed. */
@@ -34,7 +36,7 @@
 		locked?: boolean;
 	}
 
-	let { label, axes, values, step = 0.1, fine, decimals = 2, min = -Infinity, max = Infinity, onchange, onreset, resetLabel, lockLabel, locked: lockedAtFirst = false }: Props =
+	let { label, axes, values, unit, step = 0.1, fine, decimals = 2, min = -Infinity, max = Infinity, onchange, onreset, resetLabel, lockLabel, locked: lockedAtFirst = false }: Props =
 		$props();
 
 	// svelte-ignore state_referenced_locally
@@ -166,7 +168,7 @@
 					}}
 					onpointercancel={() => ((dragging = null), (pending = null))}
 				>
-					{show(values[index])}
+					{show(values[index])}{#if unit}<span class="unit">{unit}</span>{/if}
 				</button>
 			{/if}
 		</div>
@@ -231,6 +233,10 @@
 		color: var(--text);
 		font: inherit;
 		text-align: right;
+	}
+	.unit {
+		margin-left: 0.5ch;
+		color: var(--text-muted);
 	}
 	button.field {
 		cursor: ew-resize;

@@ -493,6 +493,10 @@ pub struct Parts {
     unread: VecDeque<Unread>,
     /// Where the moon is now, from the planet's centre.
     moon: DVec3,
+    /// The world's clock now, seconds: where what moves by itself is.
+    clock_s: f64,
+    /// The part a hand here is dragging: it stays where it was placed.
+    resting: Option<PartId>,
     /// The marks a hand shows over the world this frame: cubes in a paint,
     /// each where its transform puts it, drawn over everything.
     marks: Vec<ModelDraw>,
@@ -509,9 +513,11 @@ struct Bound {
     /// of its anchor ([`seat::frame`]): the ball's centre is its
     /// translation.
     frame: DAffine3,
-    /// How far a corner of the box reaches from the anchor, metres: the
-    /// ball's radius.
+    /// How far a corner of the box ever reaches from the anchor, metres:
+    /// the ball's radius.
     reach_m: f64,
+    /// How much nearer than its anchor its motion may bring it, metres.
+    strays_m: f64,
     /// Whether its box hides what is behind it: drawn whole
     /// ([`Shape::fills_box`]), and not of glass.
     hides: bool,
@@ -522,7 +528,8 @@ impl Bound {
         Self {
             body: seat.body(),
             frame: seat::frame(seat.sphere(generator), seat.sector(), part.pose.at),
-            reach_m: part.reach() * BLOCK_M,
+            reach_m: part.roams() * BLOCK_M,
+            strays_m: strays_m(part),
             hides: part.shape.fills_box() && !glass(part),
         }
     }
@@ -530,7 +537,7 @@ impl Bound {
     /// Whether the part's anchor is within `reach_m` of a body, on the
     /// body it stands on: as [`within`] measures it.
     fn within(&self, body: (Body, DVec3), reach_m: f64) -> bool {
-        self.body == body.0 && self.frame.translation.distance(body.1) <= reach_m
+        self.body == body.0 && self.frame.translation.distance(body.1) - self.strays_m <= reach_m
     }
 }
 
@@ -571,6 +578,34 @@ pub struct Mark {
 }
 
 impl Parts {
+    /// The world's clock is at `clock_s`.
+    pub(crate) fn tell_time(&mut self, clock_s: f64) {
+        self.clock_s = clock_s;
+    }
+
+    /// Has a part stay where it was placed, on this client alone, and lets
+    /// go of the one that did.
+    pub(crate) fn rest(&mut self, id: Option<PartId>) {
+        self.resting = id;
+    }
+
+    /// Where its motion has taken a part now, as [`Part::moved`] says it.
+    fn moved(&self, id: PartId, part: &Part) -> Option<DAffine3> {
+        match self.resting == Some(id) {
+            true => None,
+            false => part.moved(self.clock_s),
+        }
+    }
+
+    /// Where a part is in the world now: its box's frame, as it is seen.
+    fn stands(&self, generator: &Generator, id: PartId, seat: Seat, part: &Part) -> DAffine3 {
+        let placed = self.place_of(generator, seat, &part.pose);
+        match self.moved(id, part) {
+            Some(moved) => placed * moved,
+            None => placed,
+        }
+    }
+
     /// The moon is somewhere else: what is seated on it goes with it.
     pub(crate) fn orbit(&mut self, moon: DVec3) {
         if moon != self.moon && self.chosen_on(Body::Moon) {
@@ -1112,7 +1147,7 @@ impl Parts {
         let far: Vec<PartId> = self
             .held
             .iter()
-            .filter(|(_, (seat, part))| away_m(generator, *seat, &part.pose, body) > DROP_M)
+            .filter(|(_, (seat, part))| path_m(generator, *seat, part, body) > DROP_M)
             .map(|(&id, _)| id)
             .collect();
         for local in far {
@@ -1624,8 +1659,15 @@ impl Parts {
         true
     }
 
-    /// The world from a part's own space, with the centre of its body in it.
+    /// The world from a part's own space, with the centre of its body in it:
+    /// where it is now.
     pub fn transform(&self, generator: &Generator, id: PartId) -> Option<DAffine3> {
+        let (seat, part) = self.get(id)?;
+        Some(self.stands(generator, id, seat, part))
+    }
+
+    /// The same where it was placed, whatever its motion.
+    pub fn placed(&self, generator: &Generator, id: PartId) -> Option<DAffine3> {
         let (seat, part) = self.get(id)?;
         Some(self.place_of(generator, seat, &part.pose))
     }
@@ -1740,10 +1782,15 @@ impl Parts {
         let inward = bound.frame.inverse();
         let flat_from = inward.transform_point3(from - centre) + DVec3::from(part.pose.at);
         let flat_toward = inward.transform_vector3(toward).normalize();
-        let (blocks, side) = part.hit_side(flat_from, flat_toward)?;
+        // Met where it is seen.
+        let inward = match self.moved(id, part) {
+            Some(moved) => moved.inverse() * part.pose.inward(),
+            None => part.pose.inward(),
+        };
+        let (blocks, side) = part::side_met(&inward, flat_from, flat_toward)?;
         let outward = bound
             .frame
-            .transform_vector3(part.pose.inward().inverse().transform_vector3(side))
+            .transform_vector3(inward.inverse().transform_vector3(side))
             .normalize();
         Some((blocks * BLOCK_M, outward, side))
     }
@@ -1823,16 +1870,15 @@ impl Parts {
         generator: &Generator,
         body: (Body, DVec3),
         reach_per_block_m: f64,
-        clock_s: f64,
         skins: &HashMap<ContentId, PictureId>,
         played: Option<(PartId, [Pad; arcade::PADS])>,
     ) -> Vec<ModelDraw> {
         let mut drawn = Vec::new();
         for (id, seat, part) in self.all() {
-            if away_m(generator, seat, &part.pose, body) > reach_of(reach_per_block_m, &part.pose) {
+            if path_m(generator, seat, part, body) > reach_of(reach_per_block_m, &part.pose) {
                 continue;
             }
-            let transform = self.place_of(generator, seat, &part.pose);
+            let transform = self.stands(generator, id, seat, part);
             // A model whose file is still on its way: its box in glass, and
             // a mark turning over it. One refused keeps the glass box alone.
             if let Some(key) = FileKey::of(part.shape)
@@ -1851,7 +1897,7 @@ impl Parts {
                 if waiting && let Some(mesh) = model_id(Shape::Cube, WAITING_PAINT) {
                     drawn.push(ModelDraw {
                         mesh,
-                        transform: waiting_mark(&transform, clock_s),
+                        transform: waiting_mark(&transform, self.clock_s),
                         pass: ModelPass::Over,
                         picture: None,
                         emission: 0.0,
@@ -1942,7 +1988,7 @@ impl Parts {
             if !within(generator, seat, part, body, reach_m) {
                 return None;
             }
-            let world_from_quad = self.place_of(generator, seat, &part.pose) * part::IMAGE_QUAD;
+            let world_from_quad = self.stands(generator, id, seat, part) * part::IMAGE_QUAD;
             // As the part says; a picture in the light finish with no
             // shine said is a screen.
             let screen_like = Paint::of(part.paint).finish == Finish::Light;
@@ -2025,8 +2071,8 @@ impl Parts {
     pub fn lamps(&self, generator: &Generator) -> Vec<Lamp> {
         self.all()
             .filter(|(_, _, part)| is_lamp(part))
-            .map(|(_, seat, part)| {
-                let placed = self.place_of(generator, seat, &part.pose);
+            .map(|(id, seat, part)| {
+                let placed = self.stands(generator, id, seat, part);
                 let [sx, sy, sz] = part.pose.scale.map(|n| n as f32);
                 // The sides of its box, in a cell's sides.
                 let sides = 2.0 * (sx * sy + sy * sz + sz * sx);
@@ -2490,7 +2536,22 @@ fn within(
     body: (Body, DVec3),
     reach_m: f64,
 ) -> bool {
-    away_m(generator, seat, &part.pose, body) <= reach_m
+    path_m(generator, seat, part, body) <= reach_m
+}
+
+/// How far a body is from the nearest a part's motion brings it, metres, as
+/// [`away_m`] measures it: a part is drawn over the whole of its way or over
+/// none of it.
+fn path_m(generator: &Generator, seat: Seat, part: &Part, body: (Body, DVec3)) -> f64 {
+    away_m(generator, seat, &part.pose, body) - strays_m(part)
+}
+
+/// How much further than its box at rest a part's motion takes it, metres.
+fn strays_m(part: &Part) -> f64 {
+    match part.moves() {
+        true => (part.roams() - part.reach()) * BLOCK_M,
+        false => 0.0,
+    }
 }
 
 pub(crate) fn away_m(generator: &Generator, seat: Seat, pose: &Pose, body: (Body, DVec3)) -> f64 {
@@ -2964,6 +3025,7 @@ mod tests {
             paint: 5,
             solid: false,
             met: part::Met::Own,
+            motion: None,
             shine: 0.0,
             reach_m: 0.0,
             name: None,
@@ -2994,6 +3056,7 @@ mod tests {
             paint: 0,
             solid: true,
             met: part::Met::Own,
+            motion: None,
             shine: 0.0,
             reach_m: 0.0,
             name: None,
@@ -3073,6 +3136,7 @@ mod tests {
                     paint: 0,
                     solid: true,
                     met: part::Met::Own,
+                    motion: None,
                     shine: 0.0,
                     reach_m: 0.0,
                     name: None,
@@ -3123,6 +3187,7 @@ mod tests {
             paint,
             solid: true,
             met: part::Met::Own,
+            motion: None,
             shine: 0.0,
             reach_m: 0.0,
             name: None,
@@ -3168,6 +3233,7 @@ mod tests {
             paint: 0,
             solid: true,
             met: part::Met::Own,
+            motion: None,
             shine: 0.0,
             reach_m: 0.0,
             name: None,
@@ -3203,6 +3269,7 @@ mod tests {
             paint: 0,
             solid: true,
             met: part::Met::Own,
+            motion: None,
             shine: 0.0,
             reach_m: 0.0,
             name: None,
@@ -3262,6 +3329,7 @@ mod tests {
             paint: 0,
             solid: true,
             met: part::Met::Own,
+            motion: None,
             shine: 0.0,
             reach_m: 0.0,
             name: None,
@@ -3317,6 +3385,7 @@ mod tests {
             paint: 0,
             solid: true,
             met: part::Met::Own,
+            motion: None,
             shine: 0.0,
             reach_m: 0.0,
             name: None,
@@ -3392,6 +3461,7 @@ mod tests {
             paint: 0,
             solid,
             met,
+            motion: None,
             shine: 0.0,
             reach_m: 0.0,
             name: None,
@@ -3443,6 +3513,45 @@ mod tests {
                 let under = under(&parts).unwrap();
                 assert_eq!(under.floor_m, None);
                 assert!((under.ceiling_m.unwrap() - 14.0 * BLOCK_M).abs() < 1e-3);
+            }
+        }
+    }
+
+    /// A part that comes near only at the far end of its way is drawn from
+    /// there, and all along it: it never comes out of nothing.
+    #[test]
+    fn a_part_that_moves_is_drawn_over_the_whole_of_its_way() {
+        let generator = Generator::new(worldgen::Recipe::new(1)).unwrap();
+        let seat = Seat::Sector(topology::Sector::new(0).unwrap());
+        let part = |motion| Part {
+            shape: Shape::Cube,
+            pose: Pose::upright([1000.0, 1000.0, 10.0], [1.0; 3]),
+            paint: 0,
+            solid: true,
+            met: Met::Own,
+            motion,
+            shine: 0.0,
+            reach_m: 0.0,
+            name: None,
+            muted: false,
+            volume: 0.0,
+        };
+        let travels = part::Motion {
+            travel: [200.0, 0.0, 0.0],
+            period_s: 10.0,
+            ..part::Motion::default()
+        };
+        for (motion, drawn) in [(None, 0), (Some(travels), 1)] {
+            let mut parts = Parts::default();
+            parts.place(&generator, seat, part(motion));
+            let at = parts.place_of(&generator, seat, &part(None).pose);
+            // 210 m along its way, which brings it a hundred nearer.
+            let eye = at.translation + at.x_axis.normalize() * 210.0;
+            for clock_s in [0.0, 2.5, 5.0] {
+                parts.tell_time(clock_s);
+                let seen =
+                    parts.drawn(&generator, (seat.body(), eye), 128.0, &HashMap::new(), None);
+                assert_eq!(seen.len(), drawn, "{clock_s} s");
             }
         }
     }

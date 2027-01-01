@@ -14,6 +14,8 @@
 //! and stretches that box, so a cube of scale 1 is one cell, and a model,
 //! of voxels or of meshes, fills it whole.
 
+use core::f64::consts::TAU;
+
 use glam::{DAffine3, DMat3, DQuat, DVec3};
 
 /// Where a picture is drawn in its part's box ([`Shape::Image`]): the unit
@@ -217,6 +219,16 @@ impl Shape {
             | Shape::Landmark(_)
             | Shape::Sound(_)
             | Shape::Portal(_) => false,
+        }
+    }
+
+    /// Whether it may move by itself: what is only looked at. A place one
+    /// travels to, a ring one walks through, a game one stands at and a
+    /// sound stay where they are.
+    pub fn may_move(&self) -> bool {
+        match self {
+            Shape::Cube | Shape::Vox(_) | Shape::Glb(_) | Shape::Image(_) => true,
+            Shape::Landmark(_) | Shape::Sound(_) | Shape::Portal(_) | Shape::Cabinet(_) => false,
         }
     }
 
@@ -570,6 +582,8 @@ pub struct Part {
     /// How far the light of a part that is a lamp goes, metres, up to
     /// [`MAX_REACH_M`]. 0 is by its size.
     pub reach_m: f32,
+    /// How it moves by itself, when it does.
+    pub motion: Option<Motion>,
     /// What its builder calls it, for the list of what is near. A
     /// landmark's name is its shape's.
     pub name: Option<Name>,
@@ -590,6 +604,88 @@ pub enum Met {
     /// A 3D model by its own shape, simplified. Any other shape has none
     /// but what it says.
     Shape,
+}
+
+/// How a part moves by itself, about its own axes as its pose turns them:
+/// a turn that never ends, and a travel out and back. Where it stands is
+/// told from the world's clock alone, so everyone sees the same and nothing
+/// is sent.
+#[derive(Clone, Copy, PartialEq, Debug, Default)]
+pub struct Motion {
+    /// Turns a minute about each of its axes, signed: together one steady
+    /// turn about the axis the three make.
+    pub turn: [f32; 3],
+    /// How far it goes along each of its axes, blocks, and comes back.
+    pub travel: [f32; 3],
+    /// How long it takes to go and come back, seconds.
+    pub period_s: f32,
+    /// What it turns about, from the middle of its box, in shares of the
+    /// box's sides: half is a side.
+    pub pivot: [f32; 3],
+    /// Stopped, its numbers kept.
+    pub off: bool,
+}
+
+/// The fastest a part turns about one axis, turns a minute.
+pub const MAX_TURN: f32 = 240.0;
+/// The furthest a part travels along one axis, blocks.
+pub const MAX_TRAVEL: f32 = 256.0;
+/// The least a travel takes to go and come back, seconds.
+pub const MIN_PERIOD_S: f32 = 0.5;
+/// The furthest a pivot is from the middle of the box, in its sides.
+pub const MAX_PIVOT: f32 = 16.0;
+
+impl Motion {
+    fn turns(&self) -> bool {
+        self.turn != [0.0; 3]
+    }
+
+    fn travels(&self) -> bool {
+        self.travel != [0.0; 3]
+    }
+
+    /// Whether it is within what a part may do.
+    pub fn is_sound(&self) -> bool {
+        let within = |all: [f32; 3], most: f32| all.iter().all(|n| n.abs() <= most);
+        within(self.turn, MAX_TURN)
+            && within(self.travel, MAX_TRAVEL)
+            && within(self.pivot, MAX_PIVOT)
+            && self.period_s.is_finite()
+            && (!self.travels() || self.period_s >= MIN_PERIOD_S)
+    }
+
+    /// What it turns about from the anchor of a box so long on each side,
+    /// blocks along its axes.
+    fn pivot_of(&self, scale: DVec3) -> DVec3 {
+        (vec(self.pivot) + DVec3::new(0.0, 0.0, 0.5)) * scale
+    }
+
+    /// Where it has taken a part of this scale at `clock_s`: the part's own
+    /// space at rest from the same space as it is. It moves the box as
+    /// stretched, so a flat one turned is never sheared. The phase is taken
+    /// before anything is rounded, as smooth after a year as at once.
+    fn at(&self, scale: DVec3, clock_s: f64) -> DAffine3 {
+        let mut moved = DAffine3::IDENTITY;
+        if self.travels() {
+            let phase = (clock_s / f64::from(self.period_s)).rem_euclid(1.0);
+            let out = (1.0 - (phase * TAU).cos()) / 2.0;
+            moved = DAffine3::from_translation(vec(self.travel) * out);
+        }
+        if self.turns() {
+            let turn = vec(self.turn);
+            let rate = turn.length();
+            let angle = (clock_s * rate / 60.0).rem_euclid(1.0) * TAU;
+            let pivot = self.pivot_of(scale);
+            moved *= DAffine3::from_translation(pivot)
+                * DAffine3::from_axis_angle(turn / rate, angle)
+                * DAffine3::from_translation(-pivot);
+        }
+        DAffine3::from_scale(scale.recip()) * moved * DAffine3::from_scale(scale)
+    }
+}
+
+fn vec(of: [f32; 3]) -> DVec3 {
+    DVec3::from(of.map(f64::from))
 }
 
 /// The most a part shines with its own colour.
@@ -636,6 +732,39 @@ impl Part {
             && (0.0..=MAX_SHINE).contains(&self.shine)
             && self.reach_m.is_finite()
             && (0.0..=MAX_REACH_M).contains(&self.reach_m)
+            && self
+                .motion
+                .is_none_or(|motion| self.shape.may_move() && motion.is_sound())
+    }
+
+    /// Whether it moves by itself: its motion is on, and is one.
+    pub fn moves(&self) -> bool {
+        self.motion
+            .is_some_and(|motion| !motion.off && (motion.turns() || motion.travels()))
+    }
+
+    /// Where its motion has taken it at `clock_s`: its own space at rest
+    /// from the same space as it is. `None` of one that does not move.
+    pub fn moved(&self, clock_s: f64) -> Option<DAffine3> {
+        let motion = self.motion.filter(|_| self.moves())?;
+        Some(motion.at(DVec3::from(self.pose.scale), clock_s))
+    }
+
+    /// The furthest a corner of it is ever from its anchor, blocks: as
+    /// [`Part::reach`], over the whole of its motion.
+    pub fn roams(&self) -> f64 {
+        let Some(motion) = self.motion.filter(|_| self.moves()) else {
+            return self.reach();
+        };
+        let scale = DVec3::from(self.pose.scale);
+        let turned = match motion.turns() {
+            true => {
+                let corner = (vec(motion.pivot).abs() + 0.5) * scale;
+                motion.pivot_of(scale).length() + corner.length()
+            }
+            false => self.reach(),
+        };
+        turned + vec(motion.travel).length()
     }
 }
 
@@ -659,13 +788,7 @@ impl Part {
     /// along the line, and which way the side it meets faces in the part's
     /// own space: `+z` is its top. `None` past it or from inside it.
     pub fn hit_side(&self, from: DVec3, toward: DVec3) -> Option<(f64, DVec3)> {
-        let inward = self.pose.inward();
-        let (from, toward) = (
-            inward.transform_point3(from),
-            inward.transform_vector3(toward),
-        );
-        let (near, far, side) = slab(from, toward)?;
-        (near > 0.0 && far >= near).then_some((near, side))
+        side_met(&self.pose.inward(), from, toward)
     }
 
     /// What a body standing in a column has under its feet and over its
@@ -706,6 +829,17 @@ impl Part {
     pub fn placed(&self) -> DAffine3 {
         DAffine3::from_translation(DVec3::from(self.pose.at)) * self.pose.local()
     }
+}
+
+/// Where a line first meets a unit box whose own space `inward` is from the
+/// line's, how far along it, and which way the side it meets faces in the
+/// box's own space. `None` past it or from inside it.
+pub fn side_met(inward: &DAffine3, from: DVec3, toward: DVec3) -> Option<(f64, DVec3)> {
+    let (near, far, side) = slab(
+        inward.transform_point3(from),
+        inward.transform_vector3(toward),
+    )?;
+    (near > 0.0 && far >= near).then_some((near, side))
 }
 
 /// What a body standing at `foot` has under its feet and over its head of
@@ -925,6 +1059,7 @@ mod tests {
                 paint: 37,
                 solid: false,
                 met: Met::Own,
+                motion: None,
                 shine: 1.5,
                 reach_m: 12.0,
                 name: None,
@@ -953,6 +1088,7 @@ mod tests {
             paint: 4,
             solid: false,
             met: Met::Own,
+            motion: None,
             shine: 0.0,
             reach_m: 0.0,
             name: None,
@@ -1001,11 +1137,124 @@ mod tests {
             paint: 0,
             solid: true,
             met: Met::Own,
+            motion: None,
             shine: 0.0,
             reach_m: 0.0,
             name: None,
             muted: false,
             volume: 0.0,
+        }
+    }
+
+    fn moving(pose: Pose, motion: Motion) -> Part {
+        Part {
+            motion: Some(motion),
+            ..cube(pose)
+        }
+    }
+
+    #[test]
+    fn a_motion_is_bounded_and_only_of_what_is_looked_at() {
+        let pose = Pose::upright([0.0; 3], [1.0; 3]);
+        let sound = |motion| moving(pose, motion).is_sound();
+        let still = Motion::default();
+        assert!(sound(still) && !moving(pose, still).moves());
+        assert!(sound(Motion {
+            turn: [0.0, 0.0, -240.0],
+            ..still
+        }));
+        for wrong in [
+            Motion {
+                turn: [0.0, 241.0, 0.0],
+                ..still
+            },
+            Motion {
+                turn: [f32::NAN, 0.0, 0.0],
+                ..still
+            },
+            Motion {
+                travel: [1.0, 0.0, 0.0],
+                period_s: 0.4,
+                ..still
+            },
+            Motion {
+                travel: [257.0, 0.0, 0.0],
+                period_s: 9.0,
+                ..still
+            },
+            Motion {
+                period_s: f32::INFINITY,
+                ..still
+            },
+            Motion {
+                pivot: [0.0, 17.0, 0.0],
+                ..still
+            },
+        ] {
+            assert!(!sound(wrong), "{wrong:?}");
+        }
+        let star = Shape::Landmark(Name::new("here").unwrap());
+        let star = Part {
+            shape: star,
+            ..moving(pose, still)
+        };
+        assert!(!star.is_sound());
+    }
+
+    #[test]
+    fn a_travel_goes_out_and_comes_back_eased() {
+        let part = moving(
+            Pose::upright([0.0; 3], [2.0, 2.0, 4.0]),
+            Motion {
+                travel: [0.0, 0.0, 8.0],
+                period_s: 4.0,
+                ..Motion::default()
+            },
+        );
+        let over = |clock_s| {
+            let at = part.pose.local() * part.moved(clock_s).unwrap();
+            at.translation.z
+        };
+        for (clock_s, z) in [(0.0, 0.0), (1.0, 4.0), (2.0, 8.0), (3.0, 4.0), (4.0, 0.0)] {
+            assert!((over(clock_s) - z).abs() < 1e-9, "{clock_s}");
+        }
+        assert!(over(0.05) < 0.02 && over(1.95) > 7.98, "slow at both ends");
+    }
+
+    proptest! {
+        /// However it is stretched and turned, a part that moves is never
+        /// sheared, its pivot stays where it is, and no corner of it is ever
+        /// further than it is said to roam. Stopped, it is at rest.
+        #[test]
+        fn a_part_that_turns_stays_itself(
+            scale in prop::array::uniform3(0.05f64..40.0),
+            angle in 0.0f64..6.3,
+            turn in prop::array::uniform3(-240.0f32..240.0),
+            travel in prop::array::uniform3(-50.0f32..50.0),
+            pivot in prop::array::uniform3(-2.0f32..2.0),
+            clock_s in 0.0f64..1e8,
+        ) {
+            let pose = Pose { rotation: DQuat::from_rotation_y(angle), ..Pose::upright([0.0; 3], scale) };
+            let motion = Motion { turn, travel, period_s: 5.0, pivot, off: false };
+            let part = moving(pose, motion);
+            let at = pose.local() * part.moved(clock_s).unwrap();
+            let axes = [at.x_axis, at.y_axis, at.z_axis];
+            for (axis, long) in axes.iter().zip(scale) {
+                prop_assert!((axis.length() - long).abs() < 1e-6);
+            }
+            let [x, y, z] = axes.map(DVec3::normalize);
+            prop_assert!(x.dot(y).abs() < 1e-6 && y.dot(z).abs() < 1e-6);
+            for n in 0..8 {
+                let [i, j, k] = [n & 1, n >> 1 & 1, n >> 2].map(f64::from);
+                let corner = at.transform_point3(DVec3::new(i - 0.5, j - 0.5, k));
+                prop_assert!(corner.length() <= part.roams() + 1e-6);
+            }
+            let about = vec(pivot) + DVec3::new(0.0, 0.0, 0.5);
+            let turning = moving(pose, Motion { travel: [0.0; 3], ..motion });
+            let held = turning.moved(clock_s).unwrap().transform_point3(about);
+            prop_assert!(((held - about) * DVec3::from(scale)).length() < 1e-6);
+            let stopped = moving(pose, Motion { off: true, ..motion });
+            prop_assert!(!stopped.moves() && stopped.moved(clock_s).is_none());
         }
     }
 

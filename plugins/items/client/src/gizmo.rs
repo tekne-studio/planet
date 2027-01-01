@@ -132,7 +132,7 @@ impl Gizmo {
     /// The part's frame on its body: its world transform with the body's
     /// centre of this frame taken out.
     fn frame_of(host: &Host<'_>, id: PartId, seat: Seat) -> Option<DAffine3> {
-        let world = host.part_transform(id)?;
+        let world = host.part_placed(id)?;
         Some(DAffine3::from_translation(-host.body_centre(seat.body())) * world)
     }
 
@@ -304,6 +304,7 @@ mod tests {
                 paint: 0,
                 solid: true,
                 met: client::PartMet::Own,
+                motion: None,
                 shine: 0.0,
                 reach_m: 0.0,
                 name: None,

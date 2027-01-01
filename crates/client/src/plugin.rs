@@ -1468,6 +1468,18 @@ impl Host<'_> {
         self.lent.parts.transform(self.lent.generator, id)
     }
 
+    /// The same where it was placed, whatever its motion: where a hand finds
+    /// it to change it.
+    pub fn part_placed(&self, id: PartId) -> Option<DAffine3> {
+        self.lent.parts.placed(self.lent.generator, id)
+    }
+
+    /// Has a part stay where it was placed while a hand here drags it, and
+    /// lets the one before go on with its motion. Nobody else sees it.
+    pub fn rest_part(&mut self, id: Option<PartId>) {
+        self.lent.parts.rest(id);
+    }
+
     /// A pose said on a seat, settled on the sector its anchor stands over:
     /// as said while that is its own, else read back onto the next as a
     /// gizmo's drag is. `None` for a pose that is none.

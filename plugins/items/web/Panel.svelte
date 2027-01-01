@@ -335,6 +335,54 @@
 							oninput={(reach_m) => onset({ reach_m })}
 						/>
 					{/if}
+					{#if picked.motion}
+						{@const motion = picked.motion}
+						<Checkbox checked={motion.on} onchange={(on) => onset({ motion: { ...motion, on } })}>{t('animate')}</Checkbox>
+						{#if motion.on}
+							<div class="motion" role="group" aria-label={t('animate')}>
+								<VectorInput
+									label={t('animate.turn')}
+									axes={['x', 'y', 'z']}
+									unit="rpm"
+									values={motion.turn}
+									step={1}
+									decimals={1}
+									min={-240}
+									max={240}
+									onchange={(turn) => onset({ motion: { ...motion, turn: vector(turn) } })}
+									onreset={() => onset({ motion: { ...motion, turn: [0, 0, 0] } })}
+									resetLabel={t('reset')}
+								/>
+								<VectorInput
+									label={t('animate.travel')}
+									axes={['x', 'y', 'z']}
+									values={motion.travel}
+									step={0.5}
+									decimals={1}
+									min={-256}
+									max={256}
+									onchange={(travel) => onset({ motion: { ...motion, travel: vector(travel) } })}
+									onreset={() => onset({ motion: { ...motion, travel: [0, 0, 0] } })}
+									resetLabel={t('reset')}
+								/>
+								<Slider label={t('animate.period')} value={motion.period_s} min={0.5} max={60} step={0.5} format={(n) => `${n.toFixed(1)} s`} oninput={(period_s) => onset({ motion: { ...motion, period_s } })} />
+								<VectorInput
+									label={t('animate.pivot')}
+									axes={['x', 'y', 'z']}
+									unit="%"
+									values={motion.pivot.map((n) => n * 100)}
+									step={5}
+									fine={1}
+									decimals={0}
+									min={-1600}
+									max={1600}
+									onchange={(pivot) => onset({ motion: { ...motion, pivot: vector(pivot.map((n) => n / 100)) } })}
+									onreset={() => onset({ motion: { ...motion, pivot: [0, 0, 0] } })}
+									resetLabel={t('reset')}
+								/>
+							</div>
+						{/if}
+					{/if}
 					<div class="row">
 						{#if !(alone && pickedKind?.leads)}
 							<Button type="button" onclick={onduplicate}>{t('duplicate')} <kbd>{t('hint.duplicate.keys')}</kbd></Button>
@@ -490,6 +538,14 @@
 		justify-content: space-between;
 		align-items: center;
 		color: var(--text-muted);
+	}
+	/* What an animated item does, set in under its box. */
+	.motion {
+		display: flex;
+		flex-direction: column;
+		gap: var(--sp-3);
+		padding-left: var(--sp-3);
+		border-left: var(--bw) solid var(--border);
 	}
 	h3 {
 		letter-spacing: var(--ls-caps);

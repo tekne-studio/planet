@@ -181,6 +181,7 @@ fn star(client: &mut Client, name: &str, ahead: f64) -> (client::PartId, client:
         paint: 0,
         solid: false,
         met: client::PartMet::Own,
+        motion: None,
         shine: 0.0,
         reach_m: 0.0,
         name: None,

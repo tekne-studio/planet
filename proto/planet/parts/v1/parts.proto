@@ -145,6 +145,35 @@ message Part {
   float volume = 10;
   // What of it a body meets, when it is solid.
   Met met = 11;
+  // How it moves by itself; unset for one that never did.
+  Motion motion = 12;
+}
+
+// How a part moves by itself, along and about its own axes: where it is is
+// told from the world's clock alone, so nothing more is sent. A cube, a
+// model, a picture and a video may; any other part with one is refused.
+// What sets it going and stops it is later's, from 12 on.
+message Motion {
+  // Turns a minute about each axis, signed, 240 at most: together one steady
+  // turn about the axis the three make.
+  float turn_x = 1;
+  float turn_y = 2;
+  float turn_z = 3;
+  // How far it goes along each axis and comes back, blocks, 256 at most,
+  // eased at both ends.
+  float travel_x = 4;
+  float travel_y = 5;
+  float travel_z = 6;
+  // How long it takes to go and come back, seconds: half at least where it
+  // travels.
+  float period_s = 7;
+  // What it turns about, from the middle of its box, in shares of the box's
+  // sides: 0.5 is a side, 16 the most.
+  float pivot_x = 8;
+  float pivot_y = 9;
+  float pivot_z = 10;
+  // Stopped: it stands where it was placed, and the numbers are kept.
+  bool off = 11;
 }
 
 // What of a solid part a body meets.

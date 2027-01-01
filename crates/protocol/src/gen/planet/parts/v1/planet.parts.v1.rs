@@ -166,6 +166,47 @@ pub struct Part {
     /// What of it a body meets, when it is solid.
     #[prost(enumeration="Met", tag="11")]
     pub met: i32,
+    /// How it moves by itself; unset for one that never did.
+    #[prost(message, optional, tag="12")]
+    pub motion: ::core::option::Option<Motion>,
+}
+/// How a part moves by itself, along and about its own axes: where it is is
+/// told from the world's clock alone, so nothing more is sent. A cube, a
+/// model, a picture and a video may; any other part with one is refused.
+/// What sets it going and stops it is later's, from 12 on.
+#[derive(Clone, Copy, PartialEq, ::prost::Message)]
+pub struct Motion {
+    /// Turns a minute about each axis, signed, 240 at most: together one steady
+    /// turn about the axis the three make.
+    #[prost(float, tag="1")]
+    pub turn_x: f32,
+    #[prost(float, tag="2")]
+    pub turn_y: f32,
+    #[prost(float, tag="3")]
+    pub turn_z: f32,
+    /// How far it goes along each axis and comes back, blocks, 256 at most,
+    /// eased at both ends.
+    #[prost(float, tag="4")]
+    pub travel_x: f32,
+    #[prost(float, tag="5")]
+    pub travel_y: f32,
+    #[prost(float, tag="6")]
+    pub travel_z: f32,
+    /// How long it takes to go and come back, seconds: half at least where it
+    /// travels.
+    #[prost(float, tag="7")]
+    pub period_s: f32,
+    /// What it turns about, from the middle of its box, in shares of the box's
+    /// sides: 0.5 is a side, 16 the most.
+    #[prost(float, tag="8")]
+    pub pivot_x: f32,
+    #[prost(float, tag="9")]
+    pub pivot_y: f32,
+    #[prost(float, tag="10")]
+    pub pivot_z: f32,
+    /// Stopped: it stands where it was placed, and the numbers are kept.
+    #[prost(bool, tag="11")]
+    pub off: bool,
 }
 /// A part as the world keeps it: under the name it gave, one more for each
 /// change that landed in it, and who placed it and who set it last. Each is

@@ -39,7 +39,8 @@ mod view;
 
 use client::{
     Act, Cabinet, Clip, ContentId, Eye, Host, ImageKind, KeyAsk, Landmarked, Media, Name, Part,
-    PartId, PartMet, PartPose, PictureLevel, Plugin, Portal, Relayed, Seat, Shape, Someone, Turn,
+    PartId, PartMet, PartMotion, PartPose, PictureLevel, Plugin, Portal, Relayed, Seat, Shape,
+    Someone, Turn,
 };
 
 use glam::{DQuat, DVec3, EulerRot};
@@ -507,6 +508,8 @@ struct Set {
     solid: Option<bool>,
     /// Whether a 3D model is met by its shape, in place of its box.
     by_shape: Option<bool>,
+    /// How it moves by itself, whole.
+    motion: Option<MotionBody>,
     /// How much the part shines with its own colour.
     shine: Option<f32>,
     /// How far its light goes, metres; 0 is by its size.
@@ -537,6 +540,49 @@ struct Set {
     /// is none.
     #[serde(default)]
     skin: Option<SkinBody>,
+}
+
+/// How a part moves by itself, as the panel says and shows it
+/// ([`client::PartMotion`]).
+#[derive(Clone, Copy, Serialize, Deserialize)]
+struct MotionBody {
+    on: bool,
+    turn: [f32; 3],
+    travel: [f32; 3],
+    period_s: f32,
+    pivot: [f32; 3],
+}
+
+impl MotionBody {
+    /// What the panel shows of a part. One that never moved is offered a
+    /// slow turn, so that ticking it shows one.
+    fn of(part: &Part) -> Option<MotionBody> {
+        let motion = part.motion.unwrap_or(PartMotion {
+            turn: [0.0, 0.0, 6.0],
+            period_s: 4.0,
+            off: true,
+            ..PartMotion::default()
+        });
+        part.shape.may_move().then_some(MotionBody {
+            on: !motion.off,
+            turn: motion.turn,
+            travel: motion.travel,
+            period_s: motion.period_s,
+            pivot: motion.pivot,
+        })
+    }
+}
+
+impl From<MotionBody> for PartMotion {
+    fn from(body: MotionBody) -> PartMotion {
+        PartMotion {
+            turn: body.turn,
+            travel: body.travel,
+            period_s: body.period_s,
+            pivot: body.pivot,
+            off: !body.on,
+        }
+    }
 }
 
 #[derive(Deserialize)]
@@ -610,6 +656,9 @@ struct Picked {
     /// met whatever `by_shape` says.
     #[serde(skip_serializing_if = "Option::is_none")]
     shapeless: Option<bool>,
+    /// How it moves by itself; absent for what never does.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    motion: Option<MotionBody>,
     #[serde(skip_serializing_if = "Option::is_none")]
     shine: Option<f32>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -957,6 +1006,7 @@ impl Items {
 
     fn unpick(&mut self, host: &mut Host<'_>) {
         if self.picked.take().is_some() {
+            host.rest_part(None);
             host.mark(&[]);
             self.say_picked(host);
         }
@@ -982,6 +1032,9 @@ impl Items {
                 true => PartMet::Shape,
                 false => PartMet::Own,
             };
+        }
+        if let Some(motion) = set.motion {
+            part.motion = Some(motion.into());
         }
         if let Some(shine) = set.shine {
             part.shine = shine;
@@ -1245,6 +1298,7 @@ impl Items {
                 by_shape: matches!(gizmo.part.shape, Shape::Glb(_))
                     .then_some(gizmo.part.met == PartMet::Shape),
                 shapeless: Some(self.told.shapeless),
+                motion: MotionBody::of(&gizmo.part),
                 shine: Some(gizmo.part.shine),
                 reach_m: Some(gizmo.part.reach_m),
                 lamp: Some(client::is_lamp(&gizmo.part)),
@@ -1289,6 +1343,7 @@ impl Items {
                 solid: None,
                 by_shape: None,
                 shapeless: None,
+                motion: None,
                 shine: None,
                 reach_m: None,
                 lamp: None,
@@ -1364,6 +1419,9 @@ impl Items {
                 self.pick(id, host);
             }
         }
+        // A handle held, the part is at the handles and not on its way.
+        let held = self.picked.as_ref().filter(|gizmo| gizmo.drag.is_some());
+        host.rest_part(held.map(|gizmo| gizmo.id));
         let mut marks = Vec::new();
         if let Some(gizmo) = &self.picked {
             marks = gizmo.marks(host, mode_of(self.mode, gizmo));
@@ -2801,6 +2859,121 @@ mod tests {
             let drawn = frame.models.iter().map(|model| model.emission);
             assert_eq!(drawn.fold(0.0, f32::max), shine);
         }
+    }
+
+    /// Two people who came at other moments, at other frame rates, see a
+    /// part that moves at the same angle and place at the same instant, a
+    /// month into a world's life, and nothing is sent for it. Who has it
+    /// picked sees it move too.
+    #[test]
+    fn a_part_that_moves_is_in_the_same_place_for_everyone() {
+        let month_s = 30.0 * 24.0 * 3600.0;
+        let moving = |came_s: f64, frames: u32, fps: f64| {
+            let mut client = client();
+            client.command_json(r#"{"type":"items.take","item":"cube","ahead":true}"#);
+            update(&mut client, &mut Input::default());
+            let id = client.parts().all().next().unwrap().0;
+            let placed = client.host(NAME).part_transform(id).unwrap();
+            client.command_json(
+                r#"{"type":"items.set","motion":{"on":true,"turn":[3,-7.5,31],"travel":[0,4,2],"period_s":3.3,"pivot":[0.5,0,0]}}"#,
+            );
+            client.set_clock(month_s + came_s);
+            let picked = client.host(NAME).part_transform(id).unwrap();
+            assert_ne!(picked, placed, "picked, it moves");
+            assert_eq!(client.host(NAME).part_placed(id), Some(placed));
+            client.host(NAME).rest_part(Some(id));
+            let held = client.host(NAME).part_transform(id).unwrap();
+            assert_eq!(held, placed, "a handle held, it rests");
+            for _ in 0..frames {
+                client.update(1.0 / fps, &mut Input::default());
+            }
+            (client, id, placed)
+        };
+        let (mut early, a, placed) = moving(0.0, 600, 60.0);
+        let (mut late, b, _) = moving(7.0, 69, 23.0);
+        let seen = early.host(NAME).part_transform(a).unwrap();
+        let other = late.host(NAME).part_transform(b).unwrap();
+        assert!((seen.translation - placed.translation).length() > 0.1);
+        for corner in [[0.5, 0.5, 1.0], [-0.5, 0.5, 0.0], [0.5, -0.5, 1.0]] {
+            let [x, y] = [seen, other].map(|at| at.transform_point3(corner.into()));
+            assert!((x - y).length() < 1e-5, "{x} and {y}");
+        }
+
+        // Stopped, it is back where it was placed and its numbers are kept.
+        early.command_json(&format!(r#"{{"type":"items.pick","id":{}}}"#, a.0));
+        let mut motion = told(&mut early)["motion"].clone();
+        assert_eq!(motion["turn"], serde_json::json!([3.0, -7.5, 31.0]));
+        motion["on"] = false.into();
+        early.command_json(&serde_json::json!({"type": "items.set", "motion": motion}).to_string());
+        early.command_json(r#"{"type":"items.pick","id":null}"#);
+        assert_eq!(early.host(NAME).part_transform(a).unwrap(), placed);
+        let part = *early.parts().get(a).unwrap().1;
+        assert_eq!(part.motion.unwrap().turn, [3.0, -7.5, 31.0]);
+    }
+
+    /// Travelling along a wall it was turned to, a part keeps to the wall
+    /// wherever on a sector that is: its axes are by the cells already.
+    #[test]
+    fn a_part_moves_along_the_cells_it_stands_among() {
+        let sphere = Recipe::new(1).sphere().unwrap();
+        let side = f64::from(sphere.blocks().side());
+        let mut client = client();
+        let sector = client.host(NAME).feet().point.sector;
+        client.teleport(SurfacePoint::new(sector, side * 0.05, side * 0.1));
+        client.command_json(r#"{"type":"items.take","item":"cube","ahead":true}"#);
+        update(&mut client, &mut Input::default());
+        client.command_json(
+            r#"{"type":"items.set","scale":[6,0.2,4],"rotation":[0,0,90],"motion":{"on":true,"turn":[0,0,0],"travel":[8,0,0],"period_s":4,"pivot":[0,0,0]}}"#,
+        );
+        let (id, part) = client
+            .parts()
+            .all()
+            .map(|(id, _, part)| (id, *part))
+            .next()
+            .unwrap();
+        let [u, v, _] = part.pose.at;
+        let wall = DVec3::from(sphere.blocks().tangents(SurfacePoint::new(sector, u, v)).dv);
+        client.command_json(r#"{"type":"items.pick","id":null}"#);
+        client.set_clock(0.0);
+        let from = client.host(NAME).part_transform(id).unwrap().translation;
+        client.set_clock(2.0);
+        let to = client.host(NAME).part_transform(id).unwrap().translation;
+        assert!(((to - from).length() - 4.0).abs() < 1e-6, "eight blocks");
+        assert!((to - from).angle_between(wall).to_degrees() < 1e-4);
+    }
+
+    /// A part that moves is picked where it is seen, and not where it was
+    /// placed.
+    #[test]
+    fn a_part_that_moves_is_picked_where_it_is_seen() {
+        let mut client = client();
+        client.command_json(r#"{"type":"items.take","item":"cube","ahead":true}"#);
+        update(&mut client, &mut Input::default());
+        client.command_json(
+            r#"{"type":"items.set","motion":{"on":true,"turn":[0,0,0],"travel":[0,0,40],"period_s":4,"pivot":[0,0,0]}}"#,
+        );
+        client.command_json(r#"{"type":"items.pick","id":null}"#);
+        let id = client.parts().all().next().unwrap().0;
+        let ahead = |client: &mut Client| {
+            let at = client.host(NAME).part_transform(id).unwrap();
+            let middle = at.transform_point3(DVec3::new(0.0, 0.0, 0.5));
+            (middle + at.x_axis.normalize() * 5.0, -at.x_axis.normalize())
+        };
+        client.set_clock(0.0);
+        let (from, toward) = ahead(&mut client);
+        let (found, away_m) = client.parts().pick(from, toward).unwrap();
+        assert_eq!(found, id);
+        client.set_clock(2.0);
+        assert!(
+            client
+                .parts()
+                .pick(from, toward)
+                .is_none_or(|(id, _)| id != found)
+        );
+        let (from, toward) = ahead(&mut client);
+        let (found, again_m) = client.parts().pick(from, toward).unwrap();
+        assert_eq!(found, id);
+        assert!((again_m - away_m).abs() < 1e-6);
     }
 
     /// The shape of a 3D model costs to read, so nobody pays for one not

@@ -876,7 +876,9 @@ type Part struct {
 	// How loud it sounds, 0 to 1, as the panel says it; 0 is full, as unset.
 	Volume float32 `protobuf:"fixed32,10,opt,name=volume,proto3" json:"volume,omitempty"`
 	// What of it a body meets, when it is solid.
-	Met           Met `protobuf:"varint,11,opt,name=met,proto3,enum=planet.parts.v1.Met" json:"met,omitempty"`
+	Met Met `protobuf:"varint,11,opt,name=met,proto3,enum=planet.parts.v1.Met" json:"met,omitempty"`
+	// How it moves by itself; unset for one that never did.
+	Motion        *Motion `protobuf:"bytes,12,opt,name=motion,proto3" json:"motion,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -988,6 +990,150 @@ func (x *Part) GetMet() Met {
 	return Met_MET_UNSPECIFIED
 }
 
+func (x *Part) GetMotion() *Motion {
+	if x != nil {
+		return x.Motion
+	}
+	return nil
+}
+
+// How a part moves by itself, along and about its own axes: where it is is
+// told from the world's clock alone, so nothing more is sent. A cube, a
+// model, a picture and a video may; any other part with one is refused.
+// What sets it going and stops it is later's, from 12 on.
+type Motion struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Turns a minute about each axis, signed, 240 at most: together one steady
+	// turn about the axis the three make.
+	TurnX float32 `protobuf:"fixed32,1,opt,name=turn_x,json=turnX,proto3" json:"turn_x,omitempty"`
+	TurnY float32 `protobuf:"fixed32,2,opt,name=turn_y,json=turnY,proto3" json:"turn_y,omitempty"`
+	TurnZ float32 `protobuf:"fixed32,3,opt,name=turn_z,json=turnZ,proto3" json:"turn_z,omitempty"`
+	// How far it goes along each axis and comes back, blocks, 256 at most,
+	// eased at both ends.
+	TravelX float32 `protobuf:"fixed32,4,opt,name=travel_x,json=travelX,proto3" json:"travel_x,omitempty"`
+	TravelY float32 `protobuf:"fixed32,5,opt,name=travel_y,json=travelY,proto3" json:"travel_y,omitempty"`
+	TravelZ float32 `protobuf:"fixed32,6,opt,name=travel_z,json=travelZ,proto3" json:"travel_z,omitempty"`
+	// How long it takes to go and come back, seconds: half at least where it
+	// travels.
+	PeriodS float32 `protobuf:"fixed32,7,opt,name=period_s,json=periodS,proto3" json:"period_s,omitempty"`
+	// What it turns about, from the middle of its box, in shares of the box's
+	// sides: 0.5 is a side, 16 the most.
+	PivotX float32 `protobuf:"fixed32,8,opt,name=pivot_x,json=pivotX,proto3" json:"pivot_x,omitempty"`
+	PivotY float32 `protobuf:"fixed32,9,opt,name=pivot_y,json=pivotY,proto3" json:"pivot_y,omitempty"`
+	PivotZ float32 `protobuf:"fixed32,10,opt,name=pivot_z,json=pivotZ,proto3" json:"pivot_z,omitempty"`
+	// Stopped: it stands where it was placed, and the numbers are kept.
+	Off           bool `protobuf:"varint,11,opt,name=off,proto3" json:"off,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *Motion) Reset() {
+	*x = Motion{}
+	mi := &file_planet_parts_v1_parts_proto_msgTypes[9]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *Motion) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*Motion) ProtoMessage() {}
+
+func (x *Motion) ProtoReflect() protoreflect.Message {
+	mi := &file_planet_parts_v1_parts_proto_msgTypes[9]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use Motion.ProtoReflect.Descriptor instead.
+func (*Motion) Descriptor() ([]byte, []int) {
+	return file_planet_parts_v1_parts_proto_rawDescGZIP(), []int{9}
+}
+
+func (x *Motion) GetTurnX() float32 {
+	if x != nil {
+		return x.TurnX
+	}
+	return 0
+}
+
+func (x *Motion) GetTurnY() float32 {
+	if x != nil {
+		return x.TurnY
+	}
+	return 0
+}
+
+func (x *Motion) GetTurnZ() float32 {
+	if x != nil {
+		return x.TurnZ
+	}
+	return 0
+}
+
+func (x *Motion) GetTravelX() float32 {
+	if x != nil {
+		return x.TravelX
+	}
+	return 0
+}
+
+func (x *Motion) GetTravelY() float32 {
+	if x != nil {
+		return x.TravelY
+	}
+	return 0
+}
+
+func (x *Motion) GetTravelZ() float32 {
+	if x != nil {
+		return x.TravelZ
+	}
+	return 0
+}
+
+func (x *Motion) GetPeriodS() float32 {
+	if x != nil {
+		return x.PeriodS
+	}
+	return 0
+}
+
+func (x *Motion) GetPivotX() float32 {
+	if x != nil {
+		return x.PivotX
+	}
+	return 0
+}
+
+func (x *Motion) GetPivotY() float32 {
+	if x != nil {
+		return x.PivotY
+	}
+	return 0
+}
+
+func (x *Motion) GetPivotZ() float32 {
+	if x != nil {
+		return x.PivotZ
+	}
+	return 0
+}
+
+func (x *Motion) GetOff() bool {
+	if x != nil {
+		return x.Off
+	}
+	return false
+}
+
 // A part as the world keeps it: under the name it gave, one more for each
 // change that landed in it, and who placed it and who set it last. Each is
 // unset where the world does not know: `set_by` for a part never set.
@@ -1009,7 +1155,7 @@ type Record struct {
 
 func (x *Record) Reset() {
 	*x = Record{}
-	mi := &file_planet_parts_v1_parts_proto_msgTypes[9]
+	mi := &file_planet_parts_v1_parts_proto_msgTypes[10]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1021,7 +1167,7 @@ func (x *Record) String() string {
 func (*Record) ProtoMessage() {}
 
 func (x *Record) ProtoReflect() protoreflect.Message {
-	mi := &file_planet_parts_v1_parts_proto_msgTypes[9]
+	mi := &file_planet_parts_v1_parts_proto_msgTypes[10]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1034,7 +1180,7 @@ func (x *Record) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Record.ProtoReflect.Descriptor instead.
 func (*Record) Descriptor() ([]byte, []int) {
-	return file_planet_parts_v1_parts_proto_rawDescGZIP(), []int{9}
+	return file_planet_parts_v1_parts_proto_rawDescGZIP(), []int{10}
 }
 
 func (x *Record) GetId() uint64 {
@@ -1105,7 +1251,7 @@ type By struct {
 
 func (x *By) Reset() {
 	*x = By{}
-	mi := &file_planet_parts_v1_parts_proto_msgTypes[10]
+	mi := &file_planet_parts_v1_parts_proto_msgTypes[11]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1117,7 +1263,7 @@ func (x *By) String() string {
 func (*By) ProtoMessage() {}
 
 func (x *By) ProtoReflect() protoreflect.Message {
-	mi := &file_planet_parts_v1_parts_proto_msgTypes[10]
+	mi := &file_planet_parts_v1_parts_proto_msgTypes[11]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1130,7 +1276,7 @@ func (x *By) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use By.ProtoReflect.Descriptor instead.
 func (*By) Descriptor() ([]byte, []int) {
-	return file_planet_parts_v1_parts_proto_rawDescGZIP(), []int{10}
+	return file_planet_parts_v1_parts_proto_rawDescGZIP(), []int{11}
 }
 
 func (x *By) GetName() string {
@@ -1166,7 +1312,7 @@ type Place struct {
 
 func (x *Place) Reset() {
 	*x = Place{}
-	mi := &file_planet_parts_v1_parts_proto_msgTypes[11]
+	mi := &file_planet_parts_v1_parts_proto_msgTypes[12]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1178,7 +1324,7 @@ func (x *Place) String() string {
 func (*Place) ProtoMessage() {}
 
 func (x *Place) ProtoReflect() protoreflect.Message {
-	mi := &file_planet_parts_v1_parts_proto_msgTypes[11]
+	mi := &file_planet_parts_v1_parts_proto_msgTypes[12]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1191,7 +1337,7 @@ func (x *Place) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Place.ProtoReflect.Descriptor instead.
 func (*Place) Descriptor() ([]byte, []int) {
-	return file_planet_parts_v1_parts_proto_rawDescGZIP(), []int{11}
+	return file_planet_parts_v1_parts_proto_rawDescGZIP(), []int{12}
 }
 
 func (x *Place) GetPart() *Part {
@@ -1220,7 +1366,7 @@ type PlaceAll struct {
 
 func (x *PlaceAll) Reset() {
 	*x = PlaceAll{}
-	mi := &file_planet_parts_v1_parts_proto_msgTypes[12]
+	mi := &file_planet_parts_v1_parts_proto_msgTypes[13]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1232,7 +1378,7 @@ func (x *PlaceAll) String() string {
 func (*PlaceAll) ProtoMessage() {}
 
 func (x *PlaceAll) ProtoReflect() protoreflect.Message {
-	mi := &file_planet_parts_v1_parts_proto_msgTypes[12]
+	mi := &file_planet_parts_v1_parts_proto_msgTypes[13]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1245,7 +1391,7 @@ func (x *PlaceAll) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use PlaceAll.ProtoReflect.Descriptor instead.
 func (*PlaceAll) Descriptor() ([]byte, []int) {
-	return file_planet_parts_v1_parts_proto_rawDescGZIP(), []int{12}
+	return file_planet_parts_v1_parts_proto_rawDescGZIP(), []int{13}
 }
 
 func (x *PlaceAll) GetParts() []*Part {
@@ -1274,7 +1420,7 @@ type Set struct {
 
 func (x *Set) Reset() {
 	*x = Set{}
-	mi := &file_planet_parts_v1_parts_proto_msgTypes[13]
+	mi := &file_planet_parts_v1_parts_proto_msgTypes[14]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1286,7 +1432,7 @@ func (x *Set) String() string {
 func (*Set) ProtoMessage() {}
 
 func (x *Set) ProtoReflect() protoreflect.Message {
-	mi := &file_planet_parts_v1_parts_proto_msgTypes[13]
+	mi := &file_planet_parts_v1_parts_proto_msgTypes[14]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1299,7 +1445,7 @@ func (x *Set) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Set.ProtoReflect.Descriptor instead.
 func (*Set) Descriptor() ([]byte, []int) {
-	return file_planet_parts_v1_parts_proto_rawDescGZIP(), []int{13}
+	return file_planet_parts_v1_parts_proto_rawDescGZIP(), []int{14}
 }
 
 func (x *Set) GetId() uint64 {
@@ -1326,7 +1472,7 @@ type Remove struct {
 
 func (x *Remove) Reset() {
 	*x = Remove{}
-	mi := &file_planet_parts_v1_parts_proto_msgTypes[14]
+	mi := &file_planet_parts_v1_parts_proto_msgTypes[15]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1338,7 +1484,7 @@ func (x *Remove) String() string {
 func (*Remove) ProtoMessage() {}
 
 func (x *Remove) ProtoReflect() protoreflect.Message {
-	mi := &file_planet_parts_v1_parts_proto_msgTypes[14]
+	mi := &file_planet_parts_v1_parts_proto_msgTypes[15]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1351,7 +1497,7 @@ func (x *Remove) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Remove.ProtoReflect.Descriptor instead.
 func (*Remove) Descriptor() ([]byte, []int) {
-	return file_planet_parts_v1_parts_proto_rawDescGZIP(), []int{14}
+	return file_planet_parts_v1_parts_proto_rawDescGZIP(), []int{15}
 }
 
 func (x *Remove) GetId() uint64 {
@@ -1373,7 +1519,7 @@ type TakeBack struct {
 
 func (x *TakeBack) Reset() {
 	*x = TakeBack{}
-	mi := &file_planet_parts_v1_parts_proto_msgTypes[15]
+	mi := &file_planet_parts_v1_parts_proto_msgTypes[16]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1385,7 +1531,7 @@ func (x *TakeBack) String() string {
 func (*TakeBack) ProtoMessage() {}
 
 func (x *TakeBack) ProtoReflect() protoreflect.Message {
-	mi := &file_planet_parts_v1_parts_proto_msgTypes[15]
+	mi := &file_planet_parts_v1_parts_proto_msgTypes[16]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1398,7 +1544,7 @@ func (x *TakeBack) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use TakeBack.ProtoReflect.Descriptor instead.
 func (*TakeBack) Descriptor() ([]byte, []int) {
-	return file_planet_parts_v1_parts_proto_rawDescGZIP(), []int{15}
+	return file_planet_parts_v1_parts_proto_rawDescGZIP(), []int{16}
 }
 
 // `put_back`: puts back the last change this session took back.
@@ -1410,7 +1556,7 @@ type PutBack struct {
 
 func (x *PutBack) Reset() {
 	*x = PutBack{}
-	mi := &file_planet_parts_v1_parts_proto_msgTypes[16]
+	mi := &file_planet_parts_v1_parts_proto_msgTypes[17]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1422,7 +1568,7 @@ func (x *PutBack) String() string {
 func (*PutBack) ProtoMessage() {}
 
 func (x *PutBack) ProtoReflect() protoreflect.Message {
-	mi := &file_planet_parts_v1_parts_proto_msgTypes[16]
+	mi := &file_planet_parts_v1_parts_proto_msgTypes[17]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1435,7 +1581,7 @@ func (x *PutBack) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use PutBack.ProtoReflect.Descriptor instead.
 func (*PutBack) Descriptor() ([]byte, []int) {
-	return file_planet_parts_v1_parts_proto_rawDescGZIP(), []int{16}
+	return file_planet_parts_v1_parts_proto_rawDescGZIP(), []int{17}
 }
 
 // `look`: what this client holds of the parts near it, each at the version
@@ -1449,7 +1595,7 @@ type Look struct {
 
 func (x *Look) Reset() {
 	*x = Look{}
-	mi := &file_planet_parts_v1_parts_proto_msgTypes[17]
+	mi := &file_planet_parts_v1_parts_proto_msgTypes[18]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1461,7 +1607,7 @@ func (x *Look) String() string {
 func (*Look) ProtoMessage() {}
 
 func (x *Look) ProtoReflect() protoreflect.Message {
-	mi := &file_planet_parts_v1_parts_proto_msgTypes[17]
+	mi := &file_planet_parts_v1_parts_proto_msgTypes[18]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1474,7 +1620,7 @@ func (x *Look) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Look.ProtoReflect.Descriptor instead.
 func (*Look) Descriptor() ([]byte, []int) {
-	return file_planet_parts_v1_parts_proto_rawDescGZIP(), []int{17}
+	return file_planet_parts_v1_parts_proto_rawDescGZIP(), []int{18}
 }
 
 func (x *Look) GetHeld() []*Held {
@@ -1494,7 +1640,7 @@ type Held struct {
 
 func (x *Held) Reset() {
 	*x = Held{}
-	mi := &file_planet_parts_v1_parts_proto_msgTypes[18]
+	mi := &file_planet_parts_v1_parts_proto_msgTypes[19]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1506,7 +1652,7 @@ func (x *Held) String() string {
 func (*Held) ProtoMessage() {}
 
 func (x *Held) ProtoReflect() protoreflect.Message {
-	mi := &file_planet_parts_v1_parts_proto_msgTypes[18]
+	mi := &file_planet_parts_v1_parts_proto_msgTypes[19]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1519,7 +1665,7 @@ func (x *Held) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Held.ProtoReflect.Descriptor instead.
 func (*Held) Descriptor() ([]byte, []int) {
-	return file_planet_parts_v1_parts_proto_rawDescGZIP(), []int{18}
+	return file_planet_parts_v1_parts_proto_rawDescGZIP(), []int{19}
 }
 
 func (x *Held) GetId() uint64 {
@@ -1548,7 +1694,7 @@ type Placed struct {
 
 func (x *Placed) Reset() {
 	*x = Placed{}
-	mi := &file_planet_parts_v1_parts_proto_msgTypes[19]
+	mi := &file_planet_parts_v1_parts_proto_msgTypes[20]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1560,7 +1706,7 @@ func (x *Placed) String() string {
 func (*Placed) ProtoMessage() {}
 
 func (x *Placed) ProtoReflect() protoreflect.Message {
-	mi := &file_planet_parts_v1_parts_proto_msgTypes[19]
+	mi := &file_planet_parts_v1_parts_proto_msgTypes[20]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1573,7 +1719,7 @@ func (x *Placed) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Placed.ProtoReflect.Descriptor instead.
 func (*Placed) Descriptor() ([]byte, []int) {
-	return file_planet_parts_v1_parts_proto_rawDescGZIP(), []int{19}
+	return file_planet_parts_v1_parts_proto_rawDescGZIP(), []int{20}
 }
 
 func (x *Placed) GetSession() uint32 {
@@ -1601,7 +1747,7 @@ type Changed struct {
 
 func (x *Changed) Reset() {
 	*x = Changed{}
-	mi := &file_planet_parts_v1_parts_proto_msgTypes[20]
+	mi := &file_planet_parts_v1_parts_proto_msgTypes[21]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1613,7 +1759,7 @@ func (x *Changed) String() string {
 func (*Changed) ProtoMessage() {}
 
 func (x *Changed) ProtoReflect() protoreflect.Message {
-	mi := &file_planet_parts_v1_parts_proto_msgTypes[20]
+	mi := &file_planet_parts_v1_parts_proto_msgTypes[21]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1626,7 +1772,7 @@ func (x *Changed) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Changed.ProtoReflect.Descriptor instead.
 func (*Changed) Descriptor() ([]byte, []int) {
-	return file_planet_parts_v1_parts_proto_rawDescGZIP(), []int{20}
+	return file_planet_parts_v1_parts_proto_rawDescGZIP(), []int{21}
 }
 
 func (x *Changed) GetSession() uint32 {
@@ -1656,7 +1802,7 @@ type RemoveAll struct {
 
 func (x *RemoveAll) Reset() {
 	*x = RemoveAll{}
-	mi := &file_planet_parts_v1_parts_proto_msgTypes[21]
+	mi := &file_planet_parts_v1_parts_proto_msgTypes[22]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1668,7 +1814,7 @@ func (x *RemoveAll) String() string {
 func (*RemoveAll) ProtoMessage() {}
 
 func (x *RemoveAll) ProtoReflect() protoreflect.Message {
-	mi := &file_planet_parts_v1_parts_proto_msgTypes[21]
+	mi := &file_planet_parts_v1_parts_proto_msgTypes[22]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1681,7 +1827,7 @@ func (x *RemoveAll) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use RemoveAll.ProtoReflect.Descriptor instead.
 func (*RemoveAll) Descriptor() ([]byte, []int) {
-	return file_planet_parts_v1_parts_proto_rawDescGZIP(), []int{21}
+	return file_planet_parts_v1_parts_proto_rawDescGZIP(), []int{22}
 }
 
 func (x *RemoveAll) GetIds() []uint64 {
@@ -1709,7 +1855,7 @@ type Removed struct {
 
 func (x *Removed) Reset() {
 	*x = Removed{}
-	mi := &file_planet_parts_v1_parts_proto_msgTypes[22]
+	mi := &file_planet_parts_v1_parts_proto_msgTypes[23]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1721,7 +1867,7 @@ func (x *Removed) String() string {
 func (*Removed) ProtoMessage() {}
 
 func (x *Removed) ProtoReflect() protoreflect.Message {
-	mi := &file_planet_parts_v1_parts_proto_msgTypes[22]
+	mi := &file_planet_parts_v1_parts_proto_msgTypes[23]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1734,7 +1880,7 @@ func (x *Removed) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Removed.ProtoReflect.Descriptor instead.
 func (*Removed) Descriptor() ([]byte, []int) {
-	return file_planet_parts_v1_parts_proto_rawDescGZIP(), []int{22}
+	return file_planet_parts_v1_parts_proto_rawDescGZIP(), []int{23}
 }
 
 func (x *Removed) GetSession() uint32 {
@@ -1764,7 +1910,7 @@ type Seen struct {
 
 func (x *Seen) Reset() {
 	*x = Seen{}
-	mi := &file_planet_parts_v1_parts_proto_msgTypes[23]
+	mi := &file_planet_parts_v1_parts_proto_msgTypes[24]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1776,7 +1922,7 @@ func (x *Seen) String() string {
 func (*Seen) ProtoMessage() {}
 
 func (x *Seen) ProtoReflect() protoreflect.Message {
-	mi := &file_planet_parts_v1_parts_proto_msgTypes[23]
+	mi := &file_planet_parts_v1_parts_proto_msgTypes[24]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1789,7 +1935,7 @@ func (x *Seen) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Seen.ProtoReflect.Descriptor instead.
 func (*Seen) Descriptor() ([]byte, []int) {
-	return file_planet_parts_v1_parts_proto_rawDescGZIP(), []int{23}
+	return file_planet_parts_v1_parts_proto_rawDescGZIP(), []int{24}
 }
 
 func (x *Seen) GetRecords() []*Record {
@@ -1816,7 +1962,7 @@ type Chart struct {
 
 func (x *Chart) Reset() {
 	*x = Chart{}
-	mi := &file_planet_parts_v1_parts_proto_msgTypes[24]
+	mi := &file_planet_parts_v1_parts_proto_msgTypes[25]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1828,7 +1974,7 @@ func (x *Chart) String() string {
 func (*Chart) ProtoMessage() {}
 
 func (x *Chart) ProtoReflect() protoreflect.Message {
-	mi := &file_planet_parts_v1_parts_proto_msgTypes[24]
+	mi := &file_planet_parts_v1_parts_proto_msgTypes[25]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1841,7 +1987,7 @@ func (x *Chart) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Chart.ProtoReflect.Descriptor instead.
 func (*Chart) Descriptor() ([]byte, []int) {
-	return file_planet_parts_v1_parts_proto_rawDescGZIP(), []int{24}
+	return file_planet_parts_v1_parts_proto_rawDescGZIP(), []int{25}
 }
 
 // `charted`: the landmarks of the world as they stand, at most 256: the
@@ -1862,7 +2008,7 @@ type Charted struct {
 
 func (x *Charted) Reset() {
 	*x = Charted{}
-	mi := &file_planet_parts_v1_parts_proto_msgTypes[25]
+	mi := &file_planet_parts_v1_parts_proto_msgTypes[26]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1874,7 +2020,7 @@ func (x *Charted) String() string {
 func (*Charted) ProtoMessage() {}
 
 func (x *Charted) ProtoReflect() protoreflect.Message {
-	mi := &file_planet_parts_v1_parts_proto_msgTypes[25]
+	mi := &file_planet_parts_v1_parts_proto_msgTypes[26]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1887,7 +2033,7 @@ func (x *Charted) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Charted.ProtoReflect.Descriptor instead.
 func (*Charted) Descriptor() ([]byte, []int) {
-	return file_planet_parts_v1_parts_proto_rawDescGZIP(), []int{25}
+	return file_planet_parts_v1_parts_proto_rawDescGZIP(), []int{26}
 }
 
 func (x *Charted) GetRecords() []*Record {
@@ -1923,7 +2069,7 @@ type Favour struct {
 
 func (x *Favour) Reset() {
 	*x = Favour{}
-	mi := &file_planet_parts_v1_parts_proto_msgTypes[26]
+	mi := &file_planet_parts_v1_parts_proto_msgTypes[27]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1935,7 +2081,7 @@ func (x *Favour) String() string {
 func (*Favour) ProtoMessage() {}
 
 func (x *Favour) ProtoReflect() protoreflect.Message {
-	mi := &file_planet_parts_v1_parts_proto_msgTypes[26]
+	mi := &file_planet_parts_v1_parts_proto_msgTypes[27]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1948,7 +2094,7 @@ func (x *Favour) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Favour.ProtoReflect.Descriptor instead.
 func (*Favour) Descriptor() ([]byte, []int) {
-	return file_planet_parts_v1_parts_proto_rawDescGZIP(), []int{26}
+	return file_planet_parts_v1_parts_proto_rawDescGZIP(), []int{27}
 }
 
 func (x *Favour) GetId() uint64 {
@@ -1978,7 +2124,7 @@ type Home struct {
 
 func (x *Home) Reset() {
 	*x = Home{}
-	mi := &file_planet_parts_v1_parts_proto_msgTypes[27]
+	mi := &file_planet_parts_v1_parts_proto_msgTypes[28]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1990,7 +2136,7 @@ func (x *Home) String() string {
 func (*Home) ProtoMessage() {}
 
 func (x *Home) ProtoReflect() protoreflect.Message {
-	mi := &file_planet_parts_v1_parts_proto_msgTypes[27]
+	mi := &file_planet_parts_v1_parts_proto_msgTypes[28]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2003,7 +2149,7 @@ func (x *Home) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Home.ProtoReflect.Descriptor instead.
 func (*Home) Descriptor() ([]byte, []int) {
-	return file_planet_parts_v1_parts_proto_rawDescGZIP(), []int{27}
+	return file_planet_parts_v1_parts_proto_rawDescGZIP(), []int{28}
 }
 
 func (x *Home) GetId() uint64 {
@@ -2026,7 +2172,7 @@ type Choices struct {
 
 func (x *Choices) Reset() {
 	*x = Choices{}
-	mi := &file_planet_parts_v1_parts_proto_msgTypes[28]
+	mi := &file_planet_parts_v1_parts_proto_msgTypes[29]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2038,7 +2184,7 @@ func (x *Choices) String() string {
 func (*Choices) ProtoMessage() {}
 
 func (x *Choices) ProtoReflect() protoreflect.Message {
-	mi := &file_planet_parts_v1_parts_proto_msgTypes[28]
+	mi := &file_planet_parts_v1_parts_proto_msgTypes[29]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2051,7 +2197,7 @@ func (x *Choices) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Choices.ProtoReflect.Descriptor instead.
 func (*Choices) Descriptor() ([]byte, []int) {
-	return file_planet_parts_v1_parts_proto_rawDescGZIP(), []int{28}
+	return file_planet_parts_v1_parts_proto_rawDescGZIP(), []int{29}
 }
 
 func (x *Choices) GetHome() uint64 {
@@ -2115,7 +2261,7 @@ const file_planet_parts_v1_parts_proto_rawDesc = "" +
 	"\x02sx\x18\b \x01(\x01R\x02sx\x12\x0e\n" +
 	"\x02sy\x18\t \x01(\x01R\x02sy\x12\x0e\n" +
 	"\x02sz\x18\n" +
-	" \x01(\x01R\x02sz\"\xcf\x02\n" +
+	" \x01(\x01R\x02sz\"\x80\x03\n" +
 	"\x04Part\x12)\n" +
 	"\x04seat\x18\x01 \x01(\v2\x15.planet.cells.v1.SeatR\x04seat\x12)\n" +
 	"\x04pose\x18\x02 \x01(\v2\x15.planet.parts.v1.PoseR\x04pose\x12,\n" +
@@ -2128,7 +2274,21 @@ const file_planet_parts_v1_parts_proto_rawDesc = "" +
 	"\x05muted\x18\t \x01(\bR\x05muted\x12\x16\n" +
 	"\x06volume\x18\n" +
 	" \x01(\x02R\x06volume\x12&\n" +
-	"\x03met\x18\v \x01(\x0e2\x14.planet.parts.v1.MetR\x03met\"\xf7\x01\n" +
+	"\x03met\x18\v \x01(\x0e2\x14.planet.parts.v1.MetR\x03met\x12/\n" +
+	"\x06motion\x18\f \x01(\v2\x17.planet.parts.v1.MotionR\x06motion\"\x96\x02\n" +
+	"\x06Motion\x12\x15\n" +
+	"\x06turn_x\x18\x01 \x01(\x02R\x05turnX\x12\x15\n" +
+	"\x06turn_y\x18\x02 \x01(\x02R\x05turnY\x12\x15\n" +
+	"\x06turn_z\x18\x03 \x01(\x02R\x05turnZ\x12\x19\n" +
+	"\btravel_x\x18\x04 \x01(\x02R\atravelX\x12\x19\n" +
+	"\btravel_y\x18\x05 \x01(\x02R\atravelY\x12\x19\n" +
+	"\btravel_z\x18\x06 \x01(\x02R\atravelZ\x12\x19\n" +
+	"\bperiod_s\x18\a \x01(\x02R\aperiodS\x12\x17\n" +
+	"\apivot_x\x18\b \x01(\x02R\x06pivotX\x12\x17\n" +
+	"\apivot_y\x18\t \x01(\x02R\x06pivotY\x12\x17\n" +
+	"\apivot_z\x18\n" +
+	" \x01(\x02R\x06pivotZ\x12\x10\n" +
+	"\x03off\x18\v \x01(\bR\x03off\"\xf7\x01\n" +
 	"\x06Record\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\x04R\x02id\x12)\n" +
 	"\x04part\x18\x02 \x01(\v2\x15.planet.parts.v1.PartR\x04part\x12\x18\n" +
@@ -2221,7 +2381,7 @@ func file_planet_parts_v1_parts_proto_rawDescGZIP() []byte {
 }
 
 var file_planet_parts_v1_parts_proto_enumTypes = make([]protoimpl.EnumInfo, 3)
-var file_planet_parts_v1_parts_proto_msgTypes = make([]protoimpl.MessageInfo, 29)
+var file_planet_parts_v1_parts_proto_msgTypes = make([]protoimpl.MessageInfo, 30)
 var file_planet_parts_v1_parts_proto_goTypes = []any{
 	(ClipKind)(0),      // 0: planet.parts.v1.ClipKind
 	(ImageKind)(0),     // 1: planet.parts.v1.ImageKind
@@ -2235,27 +2395,28 @@ var file_planet_parts_v1_parts_proto_goTypes = []any{
 	(*Media)(nil),      // 9: planet.parts.v1.Media
 	(*Pose)(nil),       // 10: planet.parts.v1.Pose
 	(*Part)(nil),       // 11: planet.parts.v1.Part
-	(*Record)(nil),     // 12: planet.parts.v1.Record
-	(*By)(nil),         // 13: planet.parts.v1.By
-	(*Place)(nil),      // 14: planet.parts.v1.Place
-	(*PlaceAll)(nil),   // 15: planet.parts.v1.PlaceAll
-	(*Set)(nil),        // 16: planet.parts.v1.Set
-	(*Remove)(nil),     // 17: planet.parts.v1.Remove
-	(*TakeBack)(nil),   // 18: planet.parts.v1.TakeBack
-	(*PutBack)(nil),    // 19: planet.parts.v1.PutBack
-	(*Look)(nil),       // 20: planet.parts.v1.Look
-	(*Held)(nil),       // 21: planet.parts.v1.Held
-	(*Placed)(nil),     // 22: planet.parts.v1.Placed
-	(*Changed)(nil),    // 23: planet.parts.v1.Changed
-	(*RemoveAll)(nil),  // 24: planet.parts.v1.RemoveAll
-	(*Removed)(nil),    // 25: planet.parts.v1.Removed
-	(*Seen)(nil),       // 26: planet.parts.v1.Seen
-	(*Chart)(nil),      // 27: planet.parts.v1.Chart
-	(*Charted)(nil),    // 28: planet.parts.v1.Charted
-	(*Favour)(nil),     // 29: planet.parts.v1.Favour
-	(*Home)(nil),       // 30: planet.parts.v1.Home
-	(*Choices)(nil),    // 31: planet.parts.v1.Choices
-	(*cells.Seat)(nil), // 32: planet.cells.v1.Seat
+	(*Motion)(nil),     // 12: planet.parts.v1.Motion
+	(*Record)(nil),     // 13: planet.parts.v1.Record
+	(*By)(nil),         // 14: planet.parts.v1.By
+	(*Place)(nil),      // 15: planet.parts.v1.Place
+	(*PlaceAll)(nil),   // 16: planet.parts.v1.PlaceAll
+	(*Set)(nil),        // 17: planet.parts.v1.Set
+	(*Remove)(nil),     // 18: planet.parts.v1.Remove
+	(*TakeBack)(nil),   // 19: planet.parts.v1.TakeBack
+	(*PutBack)(nil),    // 20: planet.parts.v1.PutBack
+	(*Look)(nil),       // 21: planet.parts.v1.Look
+	(*Held)(nil),       // 22: planet.parts.v1.Held
+	(*Placed)(nil),     // 23: planet.parts.v1.Placed
+	(*Changed)(nil),    // 24: planet.parts.v1.Changed
+	(*RemoveAll)(nil),  // 25: planet.parts.v1.RemoveAll
+	(*Removed)(nil),    // 26: planet.parts.v1.Removed
+	(*Seen)(nil),       // 27: planet.parts.v1.Seen
+	(*Chart)(nil),      // 28: planet.parts.v1.Chart
+	(*Charted)(nil),    // 29: planet.parts.v1.Charted
+	(*Favour)(nil),     // 30: planet.parts.v1.Favour
+	(*Home)(nil),       // 31: planet.parts.v1.Home
+	(*Choices)(nil),    // 32: planet.parts.v1.Choices
+	(*cells.Seat)(nil), // 33: planet.cells.v1.Seat
 }
 var file_planet_parts_v1_parts_proto_depIdxs = []int32{
 	6,  // 0: planet.parts.v1.Shape.cube:type_name -> planet.parts.v1.Cube
@@ -2267,26 +2428,27 @@ var file_planet_parts_v1_parts_proto_depIdxs = []int32{
 	9,  // 6: planet.parts.v1.Cabinet.skin:type_name -> planet.parts.v1.Media
 	0,  // 7: planet.parts.v1.Clip.kind:type_name -> planet.parts.v1.ClipKind
 	1,  // 8: planet.parts.v1.Media.kind:type_name -> planet.parts.v1.ImageKind
-	32, // 9: planet.parts.v1.Part.seat:type_name -> planet.cells.v1.Seat
+	33, // 9: planet.parts.v1.Part.seat:type_name -> planet.cells.v1.Seat
 	10, // 10: planet.parts.v1.Part.pose:type_name -> planet.parts.v1.Pose
 	3,  // 11: planet.parts.v1.Part.shape:type_name -> planet.parts.v1.Shape
 	2,  // 12: planet.parts.v1.Part.met:type_name -> planet.parts.v1.Met
-	11, // 13: planet.parts.v1.Record.part:type_name -> planet.parts.v1.Part
-	13, // 14: planet.parts.v1.Record.placed_by:type_name -> planet.parts.v1.By
-	13, // 15: planet.parts.v1.Record.set_by:type_name -> planet.parts.v1.By
-	11, // 16: planet.parts.v1.Place.part:type_name -> planet.parts.v1.Part
-	11, // 17: planet.parts.v1.PlaceAll.parts:type_name -> planet.parts.v1.Part
-	11, // 18: planet.parts.v1.Set.part:type_name -> planet.parts.v1.Part
-	21, // 19: planet.parts.v1.Look.held:type_name -> planet.parts.v1.Held
-	12, // 20: planet.parts.v1.Placed.record:type_name -> planet.parts.v1.Record
-	12, // 21: planet.parts.v1.Changed.record:type_name -> planet.parts.v1.Record
-	12, // 22: planet.parts.v1.Seen.records:type_name -> planet.parts.v1.Record
-	12, // 23: planet.parts.v1.Charted.records:type_name -> planet.parts.v1.Record
-	24, // [24:24] is the sub-list for method output_type
-	24, // [24:24] is the sub-list for method input_type
-	24, // [24:24] is the sub-list for extension type_name
-	24, // [24:24] is the sub-list for extension extendee
-	0,  // [0:24] is the sub-list for field type_name
+	12, // 13: planet.parts.v1.Part.motion:type_name -> planet.parts.v1.Motion
+	11, // 14: planet.parts.v1.Record.part:type_name -> planet.parts.v1.Part
+	14, // 15: planet.parts.v1.Record.placed_by:type_name -> planet.parts.v1.By
+	14, // 16: planet.parts.v1.Record.set_by:type_name -> planet.parts.v1.By
+	11, // 17: planet.parts.v1.Place.part:type_name -> planet.parts.v1.Part
+	11, // 18: planet.parts.v1.PlaceAll.parts:type_name -> planet.parts.v1.Part
+	11, // 19: planet.parts.v1.Set.part:type_name -> planet.parts.v1.Part
+	22, // 20: planet.parts.v1.Look.held:type_name -> planet.parts.v1.Held
+	13, // 21: planet.parts.v1.Placed.record:type_name -> planet.parts.v1.Record
+	13, // 22: planet.parts.v1.Changed.record:type_name -> planet.parts.v1.Record
+	13, // 23: planet.parts.v1.Seen.records:type_name -> planet.parts.v1.Record
+	13, // 24: planet.parts.v1.Charted.records:type_name -> planet.parts.v1.Record
+	25, // [25:25] is the sub-list for method output_type
+	25, // [25:25] is the sub-list for method input_type
+	25, // [25:25] is the sub-list for extension type_name
+	25, // [25:25] is the sub-list for extension extendee
+	0,  // [0:25] is the sub-list for field type_name
 }
 
 func init() { file_planet_parts_v1_parts_proto_init() }
@@ -2310,7 +2472,7 @@ func file_planet_parts_v1_parts_proto_init() {
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_planet_parts_v1_parts_proto_rawDesc), len(file_planet_parts_v1_parts_proto_rawDesc)),
 			NumEnums:      3,
-			NumMessages:   29,
+			NumMessages:   30,
 			NumExtensions: 0,
 			NumServices:   0,
 		},
